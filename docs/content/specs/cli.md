@@ -18,6 +18,9 @@ scheduler: cron (or a manual run) calling `lodo schedule` is the intended deploy
 | `lodo forecast` | none alone; creates the Time Maps page only on confirmation | Dry run: compute and print the Schedule that *would* be written, with shortfall reasons including dependency blocks. |
 | `lodo schedule` | calendar + SQLite | The workhorse. Reconciles the calendar, computes, and creates/updates/removes Managed Events. |
 | `lodo refresh` | SQLite only | Pull-only: read the calendar and fold the user's moves and deletes into local state, without recomputing. |
+| `lodo state show` | none | Inspect the SQLite state path, bound write calendar identity, row counts, and last run. |
+| `lodo state verify` | none | Resolve the configured write calendar, compare it against the bound SQLite identity, and verify stored bindings on the calendar. |
+| `lodo state bind` | SQLite | Verify and bind an unbound legacy SQLite state file to the resolved write calendar (`--yes` for zero-binding stores, `--force` if bindings are missing). |
 | `lodo explain <task-id\|uuid\|query>` | none alone; creates the Time Maps page only on confirmation | Read-only: explain why a Task was placed, moved, left short, or blocked. Uses the same reconcile + planner logic as `check`/`schedule` (calendar busy time and stored dispositions when available; degrades like `check` without calendar). Shows eligibility, effective/inherited properties, dependency gate, plan/window, Time Maps/tiers, rejection/comparator reasons (ADR 0010/0014), and final blocks or shortfall. |
 | `lodo auth google` | credentials | One-time OAuth; stores the refresh token. |
 
@@ -66,7 +69,8 @@ pipes, CI, or `--json` runs.
 | `--google-refresh-token TOKEN` | `auth google` | Store this grant directly without running the browser flow. |
 | `--strict` | `check`, `schedule` | Treat reported problems as a non-zero exit. |
 | `--verbose` | all | Show placement reasoning: `check`/`forecast`/`schedule` add per-task decision summaries (consideration order, tie-break, outcome); `explain` is always full detail and `--verbose` adds the whole consideration order. Full per-task detail lives in `lodo explain <task-id>`. |
-| `--yes`, `-y` | `check`, `forecast`, `schedule`, `explain` | Answer yes to prompts: create a missing Time Maps page without asking. Not persisted. |
+| `--yes`, `-y` | `check`, `forecast`, `schedule`, `explain`, `state bind` | Answer yes to prompts: create a missing Time Maps page or confirm binding a zero-binding unbound store without asking. Not persisted. |
+| `--force` | `state bind` | Bind an unbound legacy state file even if some stored bindings are absent or unmanaged on the target calendar. |
 
 ### Missing Time Maps page
 
@@ -130,6 +134,7 @@ with `schema_version`, whose value is per command:
 | `forecast`, `schedule --dry-run` | `1` | `blocks`, `shortfalls`, `suggestions`, `explanations` (with `--verbose`), `managed_left_out`, `busy_sources` |
 | `schedule` | `1` | `blocks`, `shortfalls`, `suggestions`, `explanations` and `reconciled`/`dispositions` (with `--verbose`), `writes`, `orphaned`, `busy_sources` |
 | `refresh` | `1` | `dispositions`, `adopted`, `captured`, `busy_sources`, `conflicts` |
+| `state show`, `state verify`, `state bind` | `1` | `path`, `write_calendar_id`, `configured_id`, `resolved_id`, `status`, `bindings`, `snapshots`, `dispositions`, `pending_deletes`, `runs`, `last_run_*`, `verified_bindings` |
 | `explain` | `2` | `context`, `task`, the planner decision trace (`eligibility`, `ordering`, `effective_properties`, `dependency_gate`, `plan_window`, `time_maps`, `placement`, `final_blocks`, `outcome`), `dispositions`, `consideration_order_before`, `spillover`, `graph_issues`, `report`, `busy_sources` |
 | `auth google` | `1` | `stored` |
 

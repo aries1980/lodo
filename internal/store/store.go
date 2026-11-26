@@ -10,10 +10,12 @@ package store
 import (
 	"cmp"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -82,11 +84,62 @@ func Open(path string) (*Store, error) {
 // Close releases the file.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Path returns the SQLite file path this store was opened at.
+func (s *Store) Path() string { return s.path }
+
+const metaWriteCalendarID = "write_calendar_id"
+
+// StateSummary describes the local SQLite database for inspection and
+// verification.
+type StateSummary struct {
+	Path            string
+	WriteCalendarID string
+	Bindings        int
+	Snapshots       int
+	Dispositions    int
+	PendingDeletes  int
+	Runs            int
+	LastRun         *RunRecord
+}
+
+// CalendarMismatchError reports that the store is bound to a different resolved
+// write calendar than the active run targets.
+type CalendarMismatchError struct {
+	Path     string
+	Bound    string
+	Resolved string
+}
+
+func (e *CalendarMismatchError) Error() string {
+	return fmt.Sprintf(
+		"state %s is bound to calendar %q, not %q; stopped before reconciliation or calendar writes — pass --state <path> for a separate calendar or inspect with `lodo state show`",
+		e.Path, e.Bound, e.Resolved,
+	)
+}
+
+// UnboundStateError reports a non-empty legacy store that lacks a bound write
+// calendar identity.
+type UnboundStateError struct {
+	Summary  StateSummary
+	Resolved string
+}
+
+func (e *UnboundStateError) Error() string {
+	return fmt.Sprintf(
+		"state %s has existing scheduling data (%d binding(s), %d disposition(s), %d snapshot(s), %d run(s)) with no bound calendar identity for %q; stopped before reconciliation or calendar writes — run `lodo state verify` or `lodo state bind` to verify and bind it, or pass --state <path>",
+		e.Summary.Path, e.Summary.Bindings, e.Summary.Dispositions, e.Summary.Snapshots, e.Summary.Runs, e.Resolved,
+	)
+}
+
 // migrate creates the v0.1 tables when they do not exist. There is no
 // migration framework: schema changes mean drop-and-adopt, acceptable
 // because the calendar carries the identities.
 func (s *Store) migrate() error {
 	const schema = `
+CREATE TABLE IF NOT EXISTS store_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS bindings (
   task_id TEXT NOT NULL,
   block_index INTEGER NOT NULL,
@@ -128,6 +181,165 @@ CREATE TABLE IF NOT EXISTS pending_deletes (
 		return fmt.Errorf("store %s: migrate: %w", s.path, err)
 	}
 	return nil
+}
+
+// WriteCalendarID returns the resolved write-calendar identity bound to this
+// store, or "" when unbound.
+func (s *Store) WriteCalendarID() (string, error) {
+	var val string
+	err := s.db.QueryRow(`SELECT value FROM store_meta WHERE key=?`, metaWriteCalendarID).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read write_calendar_id: %w", err)
+	}
+	return strings.TrimSpace(val), nil
+}
+
+// Summary returns row counts, bound calendar identity, and last run info.
+func (s *Store) Summary() (StateSummary, error) {
+	sum := StateSummary{Path: s.path}
+	id, err := s.WriteCalendarID()
+	if err != nil {
+		return StateSummary{}, err
+	}
+	sum.WriteCalendarID = id
+	counts := []struct {
+		table string
+		dst   *int
+	}{
+		{"bindings", &sum.Bindings},
+		{"tasks_snapshot", &sum.Snapshots},
+		{"dispositions", &sum.Dispositions},
+		{"pending_deletes", &sum.PendingDeletes},
+		{"runs", &sum.Runs},
+	}
+	for _, c := range counts {
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + c.table).Scan(c.dst); err != nil {
+			return StateSummary{}, fmt.Errorf("store: count %s: %w", c.table, err)
+		}
+	}
+	if sum.Runs > 0 {
+		rec, err := s.LastRun()
+		if err != nil {
+			return StateSummary{}, err
+		}
+		sum.LastRun = &rec
+	}
+	return sum, nil
+}
+
+// EnsureWriteCalendar verifies that this store matches resolvedID. An empty
+// store automatically binds to resolvedID; a mismatched store or non-empty
+// unbound store returns an actionable error before reconciliation runs.
+func (s *Store) EnsureWriteCalendar(resolvedID string) error {
+	resolvedID = strings.TrimSpace(resolvedID)
+	if resolvedID == "" {
+		return fmt.Errorf("store: missing write calendar identity")
+	}
+	var mismatch *CalendarMismatchError
+	var unbound *UnboundStateError
+	err := s.execTx("ensure write calendar", func(tx *sql.Tx) error {
+		bound, err := readWriteCalendarTx(tx)
+		if err != nil {
+			return err
+		}
+		if bound != "" {
+			if bound != resolvedID {
+				mismatch = &CalendarMismatchError{Path: s.path, Bound: bound, Resolved: resolvedID}
+				return mismatch
+			}
+			return nil
+		}
+		sum, err := summaryTx(tx, s.path)
+		if err != nil {
+			return err
+		}
+		if sum.Bindings > 0 || sum.Snapshots > 0 || sum.Dispositions > 0 || sum.PendingDeletes > 0 || sum.Runs > 0 {
+			unbound = &UnboundStateError{Summary: sum, Resolved: resolvedID}
+			return unbound
+		}
+		return writeCalendarTx(tx, resolvedID)
+	})
+	if mismatch != nil {
+		return mismatch
+	}
+	if unbound != nil {
+		return unbound
+	}
+	return err
+}
+
+// BindWriteCalendar binds an unbound store to resolvedID. It refuses to
+// overwrite an existing binding to a different calendar.
+func (s *Store) BindWriteCalendar(resolvedID string) error {
+	resolvedID = strings.TrimSpace(resolvedID)
+	if resolvedID == "" {
+		return fmt.Errorf("store: missing write calendar identity")
+	}
+	var mismatch *CalendarMismatchError
+	err := s.execTx("bind write calendar", func(tx *sql.Tx) error {
+		bound, err := readWriteCalendarTx(tx)
+		if err != nil {
+			return err
+		}
+		if bound != "" {
+			if bound != resolvedID {
+				mismatch = &CalendarMismatchError{Path: s.path, Bound: bound, Resolved: resolvedID}
+				return mismatch
+			}
+			return nil
+		}
+		return writeCalendarTx(tx, resolvedID)
+	})
+	if mismatch != nil {
+		return mismatch
+	}
+	return err
+}
+
+func readWriteCalendarTx(tx *sql.Tx) (string, error) {
+	var val string
+	err := tx.QueryRow(`SELECT value FROM store_meta WHERE key=?`, metaWriteCalendarID).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read write_calendar_id: %w", err)
+	}
+	return strings.TrimSpace(val), nil
+}
+
+func writeCalendarTx(tx *sql.Tx, resolvedID string) error {
+	if _, err := tx.Exec(
+		`INSERT INTO store_meta(key, value) VALUES(?,?)
+     ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		metaWriteCalendarID, resolvedID,
+	); err != nil {
+		return fmt.Errorf("store: bind write_calendar_id: %w", err)
+	}
+	return nil
+}
+
+func summaryTx(tx *sql.Tx, path string) (StateSummary, error) {
+	sum := StateSummary{Path: path}
+	counts := []struct {
+		table string
+		dst   *int
+	}{
+		{"bindings", &sum.Bindings},
+		{"tasks_snapshot", &sum.Snapshots},
+		{"dispositions", &sum.Dispositions},
+		{"pending_deletes", &sum.PendingDeletes},
+		{"runs", &sum.Runs},
+	}
+	for _, c := range counts {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM ` + c.table).Scan(c.dst); err != nil {
+			return StateSummary{}, fmt.Errorf("store: count %s: %w", c.table, err)
+		}
+	}
+	return sum, nil
 }
 
 // RunSource is one read calendar's audit row for the run record.

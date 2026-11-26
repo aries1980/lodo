@@ -177,6 +177,20 @@ refresh token), fail the run with `write calendar "<id>"` or `read calendar "<id
 and the fix — run `lodo auth google` again to re-authorize. Unlike 403/404, a 401 on
 a read calendar never warns-and-continues.
 
+## Write-calendar identity binding
+
+Each SQLite state file binds to the **canonical resolved calendar ID** of the
+configured write calendar (fetched via `GET /calendars/{id}`, so an alias like
+`primary` resolves to the underlying calendar ID).
+
+- An empty store binds automatically on the first calendar-backed run.
+- If the resolved calendar does not match the bound identity, or if a non-empty
+  legacy store has no bound identity yet, `check`, `refresh`, `explain`, and
+  `schedule` stop **before** reconciliation or any calendar write.
+- Use `lodo state show`, `lodo state verify`, and `lodo state bind` to inspect,
+  verify, and bind state files, or pass `--state <path>` for a separate
+  calendar.
+
 ## Reconciliation on `refresh`
 
 ```mermaid
@@ -253,7 +267,12 @@ instead of inventing a user move. See
 
 `schedule` applies its batch in delete, patch, insert phases. Each phase runs up to four
 writes concurrently; later phases wait for earlier ones, so a delete always completes
-before an insert of the same deterministic id. A failure stops the remaining phases and
+before an insert of the same deterministic id. Patches and deletes are conditional
+(`If-Match` with the observed event's ETag): HTTP `412 Precondition Failed`,
+`404`/`410` on patch (never silently recreating a concurrently deleted event), or
+a `409` insert collision with a live future Managed event triggers a fresh calendar
+read and re-reconciliation before retrying (up to 3 attempts). A `409` on a
+non-managed event is always refused. A failure stops the remaining phases and
 the store is not committed; a later run reconciles whatever landed (see
 [ADR 0025](../ADRs/0025-calendar-writes-fan-out-by-phase.md)).
 

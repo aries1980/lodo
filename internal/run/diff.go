@@ -49,7 +49,7 @@ func diffPlan(tasks []model.Task, schedule planner.Schedule, managed []calendar.
 		taskID, index, ok := reconcile.TaskRef(observed)
 		if !ok {
 			orphans = append(orphans, Orphan{EventID: observed.ID, TaskID: "", Block: -1, Summary: observed.Summary})
-			writes = append(writes, WriteOp{Op: "delete", EventID: observed.ID})
+			writes = append(writes, WriteOp{Op: "delete", EventID: observed.ID, ETag: observed.ETag})
 			continue
 		}
 		obsByKey[norm.BlockKey(taskID, index)] = observed
@@ -70,7 +70,7 @@ func diffPlan(tasks []model.Task, schedule planner.Schedule, managed []calendar.
 			// the plan. The calendar layer already refuses such spans for
 			// busy; here honesty means repairing, not skipping.
 			writes = append(writes, WriteOp{
-				Op: "patch", EventID: observed.ID,
+				Op: "patch", EventID: observed.ID, ETag: observed.ETag,
 				TaskID: planBlock.TaskID, Graph: graphByTask[planBlock.TaskID], BlockIndex: planBlock.Index, Start: planBlock.Start, End: planBlock.End,
 				Summary: textByTask[planBlock.TaskID],
 			})
@@ -81,7 +81,7 @@ func diffPlan(tasks []model.Task, schedule planner.Schedule, managed []calendar.
 			continue // untouched: the no-op rule
 		}
 		writes = append(writes, WriteOp{
-			Op: "patch", EventID: observed.ID,
+			Op: "patch", EventID: observed.ID, ETag: observed.ETag,
 			TaskID: planBlock.TaskID, Graph: graphByTask[planBlock.TaskID], BlockIndex: planBlock.Index, Start: planBlock.Start, End: planBlock.End,
 			Summary: wantTitle,
 		})
@@ -92,7 +92,7 @@ func diffPlan(tasks []model.Task, schedule planner.Schedule, managed []calendar.
 		}
 		taskID, index, _ := reconcile.TaskRef(observed)
 		orphans = append(orphans, Orphan{EventID: observed.ID, TaskID: taskID, Block: index, Summary: observed.Summary})
-		writes = append(writes, WriteOp{Op: "delete", EventID: observed.ID})
+		writes = append(writes, WriteOp{Op: "delete", EventID: observed.ID, ETag: observed.ETag})
 	}
 	slices.SortFunc(writes, func(a, b WriteOp) int {
 		if a.Op != b.Op {

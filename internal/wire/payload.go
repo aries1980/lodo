@@ -19,3 +19,5 @@ func (Explain) wirePayload() {}
 func (ExplainError) wirePayload() {}
 
 func (Auth) wirePayload() {}
+
+func (State) wirePayload() {}

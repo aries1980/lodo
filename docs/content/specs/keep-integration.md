@@ -124,5 +124,11 @@ Backend limits, not bugs — Lodo reports instead of guessing:
 - Keep reminders, attachments, collaborators, colors and archive/trash
   states beyond the trashed/archived exclusion are ignored. Trashed and
   archived notes are never read.
-- Personal flavour only: the sync transport may break without warning;
-  re-setup follows the same steps, and failures always name the docs.
+- Personal flavour only: the sync transport is experimental and blocked from
+  write-enabled `lodo schedule` (`lodo forecast`, `lodo check`, and
+  `lodo schedule --dry-run` remain allowed). Failures always name the docs.
+- Workspace flavour only: the published Keep REST v1 API exposes no `notes.patch`
+  endpoint and does not guarantee list item IDs or label metadata. Lodo fails
+  closed on missing item IDs, nested checklist items (`childListItems`), or
+  unverified label filters, and refuses note-update mutations with an explicit
+  unsupported error rather than falling back silently.

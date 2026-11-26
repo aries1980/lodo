@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -56,6 +57,9 @@ type Client struct {
 	// label names the calendar in errors: `calendar "id"` standalone,
 	// `write calendar "id"` / `read calendar "id"` inside a MultiClient.
 	label string
+
+	resolveMu  sync.Mutex
+	resolvedID string
 }
 
 // NewClient starts one reader for the calendar id names (for example the
@@ -86,6 +90,7 @@ func NewClient(hc *http.Client, id, base string) (*Client, error) {
 // its id, and every timed event its start and end.
 type Event struct {
 	ID                 string     `json:"id"`
+	ETag               string     `json:"etag,omitempty"`
 	Summary            string     `json:"summary,omitempty"`
 	Status             string     `json:"status,omitempty"`
 	Transparency       string     `json:"transparency,omitempty"`
@@ -281,13 +286,55 @@ func (c *Client) Insert(ctx context.Context, e Event) (Event, error) {
 	return out, nil
 }
 
+// ResolveID fetches the calendar's metadata (GET /calendars/{id}) and returns
+// its canonical Google Calendar ID, resolving aliases such as "primary".
+func (c *Client) ResolveID(ctx context.Context) (string, error) {
+	c.resolveMu.Lock()
+	if c.resolvedID != "" {
+		id := c.resolvedID
+		c.resolveMu.Unlock()
+		return id, nil
+	}
+	c.resolveMu.Unlock()
+
+	var meta struct {
+		ID string `json:"id"`
+	}
+	if err := c.get(ctx, []string{"calendars", c.id}, nil, &meta); err != nil {
+		if code, ok := StatusCodeOf(err); ok && code == http.StatusForbidden {
+			return "", fmt.Errorf("%w; run `lodo auth google` again to grant calendar metadata access", err)
+		}
+		return "", err
+	}
+	id := strings.TrimSpace(meta.ID)
+	if id == "" {
+		return "", fmt.Errorf("google calendar api: %s (calendars/%s): empty calendar id in metadata response", c.label, c.id)
+	}
+
+	c.resolveMu.Lock()
+	c.resolvedID = id
+	c.resolveMu.Unlock()
+	return id, nil
+}
+
+// ResolveWriteID satisfies run.WriteCalendarResolver on a standalone Client.
+func (c *Client) ResolveWriteID(ctx context.Context) (string, error) {
+	return c.ResolveID(ctx)
+}
+
 // Patch updates one Managed event's times (and refreshes its summary to
 // the Task's current text; Pinned Blocks adopt the text without gaining
 // markers). Times only shape the move; the summary refresh is what keeps a
 // renamed Task's events titled.
 func (c *Client) Patch(ctx context.Context, id string, e Event) (Event, error) {
+	return c.PatchIfMatch(ctx, id, "", e)
+}
+
+// PatchIfMatch updates one Managed event only when its current ETag matches
+// etag (sending If-Match when non-empty).
+func (c *Client) PatchIfMatch(ctx context.Context, id, etag string, e Event) (Event, error) {
 	var out Event
-	if err := c.write(ctx, http.MethodPatch, []string{"calendars", c.id, "events", id}, e, &out); err != nil {
+	if err := c.writeIfMatch(ctx, http.MethodPatch, []string{"calendars", c.id, "events", id}, etag, e, &out); err != nil {
 		return Event{}, err
 	}
 	return out, nil
@@ -296,7 +343,13 @@ func (c *Client) Patch(ctx context.Context, id string, e Event) (Event, error) {
 // Delete removes one Managed event (events.delete): the Task gone from the
 // graph, or a Block no longer in the plan.
 func (c *Client) Delete(ctx context.Context, id string) error {
-	return c.write(ctx, http.MethodDelete, []string{"calendars", c.id, "events", id}, nil, nil)
+	return c.DeleteIfMatch(ctx, id, "")
+}
+
+// DeleteIfMatch removes one Managed event only when its current ETag matches
+// etag (sending If-Match when non-empty).
+func (c *Client) DeleteIfMatch(ctx context.Context, id, etag string) error {
+	return c.writeIfMatch(ctx, http.MethodDelete, []string{"calendars", c.id, "events", id}, etag, nil, nil)
 }
 
 // Busy is the run's calendar read: list the events that overlap the
@@ -369,6 +422,10 @@ func (c *Client) get(ctx context.Context, path []string, q url.Values, out any) 
 // delete is surfaced as the API's 404, which the caller treats as already
 // gone. Every failure reads Google's error body, {"error": …}.
 func (c *Client) write(ctx context.Context, method string, path []string, in any, out any) error {
+	return c.writeIfMatch(ctx, method, path, "", in, out)
+}
+
+func (c *Client) writeIfMatch(ctx context.Context, method string, path []string, etag string, in any, out any) error {
 	u := c.base.JoinPath(path...)
 
 	var body io.Reader
@@ -385,6 +442,9 @@ func (c *Client) write(ctx context.Context, method string, path []string, in any
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if etag != "" {
+		req.Header.Set("If-Match", etag)
 	}
 	return c.do(req, strings.Join(path, "/"), out, http.StatusOK, http.StatusCreated, http.StatusNoContent)
 }

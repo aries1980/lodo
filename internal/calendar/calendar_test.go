@@ -437,3 +437,77 @@ func TestAPI401HintsReauth(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveIDAndIfMatchWrites(t *testing.T) {
+	var seenIfMatch []string
+	var metaCalls int
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/calendars/primary":
+			metaCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "user@example.com"})
+		case r.Method == http.MethodPatch && r.URL.Path == "/calendars/primary/events/e1":
+			seenIfMatch = append(seenIfMatch, "PATCH "+r.Header.Get("If-Match"))
+			if r.Header.Get("If-Match") != `"etag-1"` {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = w.Write([]byte(`{"error":{"code":412,"message":"Precondition Failed"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(Event{ID: "e1", ETag: `"etag-2"`})
+		case r.Method == http.MethodDelete && r.URL.Path == "/calendars/primary/events/e1":
+			seenIfMatch = append(seenIfMatch, "DELETE "+r.Header.Get("If-Match"))
+			if r.Header.Get("If-Match") != `"etag-2"` {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = w.Write([]byte(`{"error":{"code":412,"message":"Precondition Failed"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	srv.Start()
+
+	c, err := NewClient(nil, "primary", srv.URL)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	id1, err := c.ResolveID(t.Context())
+	if err != nil {
+		t.Fatalf("ResolveID: %v", err)
+	}
+	id2, err := c.ResolveID(t.Context())
+	if err != nil {
+		t.Fatalf("ResolveID cached: %v", err)
+	}
+	if id1 != "user@example.com" || id2 != "user@example.com" || metaCalls != 1 {
+		t.Fatalf("ResolveID = (%q, %q), metaCalls=%d, want user@example.com cached once", id1, id2, metaCalls)
+	}
+
+	if _, err := c.PatchIfMatch(t.Context(), "e1", `"stale"`, Event{Summary: "x"}); err == nil {
+		t.Fatal("PatchIfMatch with stale etag succeeded, want 412")
+	} else if code, ok := StatusCodeOf(err); !ok || code != http.StatusPreconditionFailed {
+		t.Fatalf("PatchIfMatch err = %v, want 412", err)
+	}
+	patched, err := c.PatchIfMatch(t.Context(), "e1", `"etag-1"`, Event{Summary: "x"})
+	if err != nil {
+		t.Fatalf("PatchIfMatch with matching etag: %v", err)
+	}
+	if patched.ETag != `"etag-2"` {
+		t.Fatalf("patched ETag = %q, want etag-2", patched.ETag)
+	}
+	if err := c.DeleteIfMatch(t.Context(), "e1", `"etag-1"`); err == nil {
+		t.Fatal("DeleteIfMatch with stale etag succeeded, want 412")
+	}
+	if err := c.DeleteIfMatch(t.Context(), "e1", `"etag-2"`); err != nil {
+		t.Fatalf("DeleteIfMatch with matching etag: %v", err)
+	}
+	want := []string{`PATCH "stale"`, `PATCH "etag-1"`, `DELETE "etag-1"`, `DELETE "etag-2"`}
+	if diff := cmp.Diff(want, seenIfMatch); diff != "" {
+		t.Fatalf("If-Match headers (-want +got):\n%s", diff)
+	}
+}

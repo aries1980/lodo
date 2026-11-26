@@ -43,6 +43,7 @@ type options struct {
 	json          bool
 	verbose       bool
 	config        string
+	state         string
 	logFormat     string
 	disableColors bool
 	lang          string
@@ -127,6 +128,7 @@ func newRootCmd(opts *options) *cobra.Command {
 	root.PersistentFlags().BoolVar(&opts.json, "json", false, i18n.T("machine-readable output"))
 	root.PersistentFlags().BoolVar(&opts.verbose, "verbose", false, i18n.T("show placement reasoning (full detail: lodo explain <task-id>)"))
 	root.PersistentFlags().StringVar(&opts.config, "config", "", i18n.T("config file (default: $XDG_CONFIG_HOME/lodo/config.yaml)"))
+	root.PersistentFlags().StringVar(&opts.state, "state", "", i18n.T("SQLite state file (default: $XDG_STATE_HOME/lodo/lodo.db; also LODO_STATE)"))
 	root.PersistentFlags().StringVar(&opts.logFormat, "log-format", logFormatDefault(), i18n.T("diagnostic log format: auto|text|json (auto is text; json is JSONL on stderr for CI/cron)"))
 	root.PersistentFlags().BoolVar(&opts.disableColors, "disable-colors", false, i18n.T("disable colors in human-readable output (also NO_COLOR, TERM=dumb, non-TTY)"))
 	root.PersistentFlags().StringVar(&opts.lang, "lang", "", i18n.T("select language (also LODO_LANG, LANG, LC_ALL, LC_MESSAGES)"))
@@ -139,6 +141,7 @@ func newRootCmd(opts *options) *cobra.Command {
 		newScheduleCmd(opts),
 		newRefreshCmd(opts),
 		newExplainCmd(opts),
+		newStateCmd(opts),
 		newAuthCmd(opts),
 	)
 

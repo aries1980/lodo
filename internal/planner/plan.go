@@ -42,6 +42,7 @@ type Input struct {
 	TimeMaps     []model.TimeMap
 	Busy         grid.Mask
 	Dispositions []model.Disposition
+	ActiveBlocks []model.Block
 	Now          time.Time
 	Granularity  time.Duration
 	WindowDays   int
@@ -241,6 +242,38 @@ func emitPinned(plans []*taskPlan, planBuilder *builder, granularity time.Durati
 	}
 }
 
+// emitActive keeps already-started managed blocks at their exact span and marks
+// their remaining slots busy so routine reruns neither shift them nor book
+// over their remaining time.
+func emitActive(plans []*taskPlan, planBuilder *builder, granularity time.Duration) {
+	for _, plan := range plans {
+		if plan.task.Container {
+			continue
+		}
+		slices.SortFunc(plan.activeBlocks, func(a, b model.Block) int {
+			return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.Index, b.Index))
+		})
+		for _, blk := range plan.activeBlocks {
+			slots := blk.Slots
+			if slots <= 0 {
+				slots = norm.Units(blk.End.Sub(blk.Start), granularity)
+			}
+			kind := blk.Kind
+			if kind == "" {
+				kind = model.BlockFlexible
+			}
+			planBuilder.addExact(model.Block{
+				TaskID: plan.task.ID,
+				Index:  blk.Index,
+				Start:  blk.Start,
+				End:    blk.End,
+				Slots:  slots,
+				Kind:   kind,
+			})
+		}
+	}
+}
+
 func indexPlans(plans []*taskPlan) planLookup {
 	byID := make(map[string]*taskPlan, len(plans))
 	for _, plan := range plans {
@@ -297,6 +330,18 @@ func initialEnds(pins, plans []*taskPlan) map[string]time.Time {
 			for _, d := range plan.pinnedDisps {
 				if !found || d.End.After(max) {
 					max = d.End
+					found = true
+				}
+			}
+			if found {
+				ends[plan.task.ID] = max
+			}
+		}
+		if len(plan.activeBlocks) > 0 {
+			max, found := ends[plan.task.ID]
+			for _, blk := range plan.activeBlocks {
+				if !found || blk.End.After(max) {
+					max = blk.End
 					found = true
 				}
 			}

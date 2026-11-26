@@ -59,6 +59,19 @@ type RunRecorder interface {
 	RecordRun(command, writeCalendar string, writeEvents int, sources []store.RunSource, recordedAt time.Time) error
 }
 
+// WriteCalendarResolver is the optional calendar capability that resolves a
+// configured write calendar (e.g. "primary") to its canonical calendar ID.
+type WriteCalendarResolver interface {
+	ResolveWriteID(ctx context.Context) (string, error)
+}
+
+// CalendarBinder is the optional store surface that binds scheduling state to
+// a resolved write-calendar identity and rejects mismatches before
+// reconciliation or calendar writes.
+type CalendarBinder interface {
+	EnsureWriteCalendar(resolvedID string) error
+}
+
 // pendingDeletes returns Lodo-initiated deletes recorded before calendar
 // writes but not yet committed. Empty when the store does not support it.
 func pendingDeletes(runStore Store) []store.BindingKey {
@@ -115,6 +128,10 @@ type calendarState struct {
 // loadCalendarState reads busy time and stored rows, then reconciles in
 // memory. It never resolves the graph and never writes.
 func loadCalendarState(ctx context.Context, cal CalendarReader, runStore Store, cfg config.Config, now time.Time) (calendarState, error) {
+	return loadCalendarStateWithHints(ctx, cal, runStore, cfg, now, nil)
+}
+
+func loadCalendarStateWithHints(ctx context.Context, cal CalendarReader, runStore Store, cfg config.Config, now time.Time, extraIDs []string) (calendarState, error) {
 	var state calendarState
 	granularity, err := config.ParseGranularity(cfg.Scheduling.Granularity)
 	if err != nil {
@@ -123,6 +140,17 @@ func loadCalendarState(ctx context.Context, cal CalendarReader, runStore Store, 
 	location, err := cfg.Scheduling.Location()
 	if err != nil {
 		return calendarState{}, err
+	}
+	if resolver, ok := cal.(WriteCalendarResolver); ok {
+		if binder, ok := runStore.(CalendarBinder); ok {
+			resolvedID, err := resolver.ResolveWriteID(ctx)
+			if err != nil {
+				return calendarState{}, err
+			}
+			if err := binder.EnsureWriteCalendar(resolvedID); err != nil {
+				return calendarState{}, err
+			}
+		}
 	}
 	g := grid.Build(now, location, granularity, cfg.Scheduling.WindowDays)
 	busyMask, managed, busyReport, err := cal.Busy(ctx, g, now)
@@ -141,7 +169,7 @@ func loadCalendarState(ctx context.Context, cal CalendarReader, runStore Store, 
 	// has ended is expired: reconcile it as absent so the past Block stands
 	// down rather than being recreated. Only a genuinely missing event is a
 	// user deletion.
-	managed, reconcileBindings, outOfRange, err := collectReconcileBindings(ctx, cal, managed, bindings, location, now)
+	managed, reconcileBindings, outOfRange, err := collectReconcileBindings(ctx, cal, managed, bindings, location, now, extraIDs)
 	if err != nil {
 		return calendarState{}, err
 	}
@@ -167,7 +195,7 @@ func loadCalendarState(ctx context.Context, cal CalendarReader, runStore Store, 
 // an ended event is expired; only a genuinely missing event is a deletion.
 //
 // List is bounded to [now, windowEnd), so absence alone proves nothing.
-func collectReconcileBindings(ctx context.Context, cal CalendarReader, managed []calendar.Event, bindings []store.Binding, location *time.Location, now time.Time) ([]calendar.Event, []store.Binding, []calendar.Event, error) {
+func collectReconcileBindings(ctx context.Context, cal CalendarReader, managed []calendar.Event, bindings []store.Binding, location *time.Location, now time.Time, extraIDs []string) ([]calendar.Event, []store.Binding, []calendar.Event, error) {
 	managedByID := make(set.Set[string], len(managed))
 	for _, event := range managed {
 		managedByID.Add(event.ID)
@@ -208,6 +236,34 @@ func collectReconcileBindings(ctx context.Context, cal CalendarReader, managed [
 			reconcileBindings = append(reconcileBindings, binding)
 		default:
 			return nil, nil, nil, fmt.Errorf("read managed event %s: %w", binding.EventID, err)
+		}
+	}
+	for _, id := range extraIDs {
+		if id == "" || managedByID.Has(id) {
+			continue
+		}
+		event, err := cal.Get(ctx, id)
+		switch {
+		case err == nil:
+			if !event.Managed() || event.Cancelled() {
+				continue
+			}
+			_, end, spanErr := event.Span(location)
+			if spanErr != nil {
+				return nil, nil, nil, spanErr
+			}
+			if _, _, ok := reconcile.TaskRef(event); !ok {
+				continue
+			}
+			if end.After(now) {
+				managed = append(managed, event)
+				managedByID.Add(event.ID)
+				outOfRange = append(outOfRange, event)
+			}
+		case isNotFound(err):
+			continue
+		default:
+			return nil, nil, nil, fmt.Errorf("read managed event %s: %w", id, err)
 		}
 	}
 	return managed, reconcileBindings, outOfRange, nil

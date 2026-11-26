@@ -9,6 +9,7 @@ import (
 
 	"github.com/aries1980/lodo/internal/calendar"
 	"github.com/aries1980/lodo/internal/config"
+	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/store"
 	"github.com/aries1980/lodo/internal/theme"
@@ -48,12 +49,14 @@ type needs struct {
 
 // commandNeeds is the one table of what each command touches.
 var commandNeeds = map[string]needs{
-	"check":    {graph: true, timeMaps: true, store: true, calendar: calendarOptional},
-	"forecast": {graph: true, timeMaps: true, calendar: calendarRequired},
-	"schedule": {graph: true, timeMaps: true, store: true, calendar: calendarRequired},
-	"explain":  {graph: true, timeMaps: true, store: true, calendar: calendarOptional},
-	"refresh":  {store: true, calendar: calendarRequired},
-	"tui":      {graph: true},
+	"check":        {graph: true, timeMaps: true, store: true, calendar: calendarOptional},
+	"forecast":     {graph: true, timeMaps: true, calendar: calendarRequired},
+	"schedule":     {graph: true, timeMaps: true, store: true, calendar: calendarRequired},
+	"explain":      {graph: true, timeMaps: true, store: true, calendar: calendarOptional},
+	"refresh":      {store: true, calendar: calendarRequired},
+	"state verify": {store: true, calendar: calendarRequired},
+	"state bind":   {store: true, calendar: calendarRequired},
+	"tui":          {graph: true},
 }
 
 // command is one handler's opened world: the config and credentials it was
@@ -90,6 +93,13 @@ func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, n
 	cfg, creds, err := loadConfig(opts, ov)
 	if err != nil {
 		return nil, err
+	}
+	if name == "schedule" {
+		for _, ks := range cfg.Keep.Sources {
+			if ks.Backend == keep.BackendPersonal {
+				return nil, fmt.Errorf("keep source %q uses %s, whose sync transport is unverified and blocked from write-enabled `lodo schedule` (use `lodo forecast` or `lodo schedule --dry-run`; see issue #29)", ks.Name, ks.Backend)
+			}
+		}
 	}
 	c := &command{
 		opts:  opts,
@@ -134,7 +144,7 @@ func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, n
 		}
 	}
 	if n.store {
-		st, err := openStore()
+		st, err := openStore(opts)
 		if err != nil {
 			return nil, err
 		}

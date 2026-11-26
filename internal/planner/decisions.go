@@ -126,7 +126,13 @@ func eligibilityFor(plan *taskPlan, r *planRun) Eligibility {
 	case stateDownstream:
 		e.SkipReason = "blocked by dependency"
 	case stateSatisfied:
-		e.SkipReason = "fully satisfied by pinned/stood-down dispositions"
+		if plan.activeSlots > 0 && plan.pinnedSlots == 0 && plan.stoodDown == 0 {
+			e.SkipReason = "fully satisfied by active block(s)"
+		} else if plan.activeSlots > 0 {
+			e.SkipReason = "fully satisfied by active, pinned, or stood-down blocks"
+		} else {
+			e.SkipReason = "fully satisfied by pinned/stood-down dispositions"
+		}
 	}
 	return e
 }
@@ -178,7 +184,11 @@ func orderingFor(plan *taskPlan, r *planRun) Ordering {
 	case stateSatisfied:
 		o.Kind = kindFor(plan)
 		o.TieBreak = "satisfied"
-		o.TieBreakDetail = "fully satisfied by pinned/stood-down dispositions; no flexible hours remain"
+		if plan.activeSlots > 0 && plan.pinnedSlots == 0 && plan.stoodDown == 0 {
+			o.TieBreakDetail = "fully satisfied by active in-progress block(s); no flexible hours remain"
+		} else {
+			o.TieBreakDetail = "fully satisfied by pinned/stood-down dispositions; no flexible hours remain"
+		}
 	}
 	return o
 }

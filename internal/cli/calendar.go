@@ -6,6 +6,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"golang.org/x/oauth2"
 
@@ -42,12 +44,25 @@ func calendarFull(ctx context.Context, creds config.Credentials, cfg config.Conf
 	})
 }
 
-// openStore opens the system of record at its XDG path, creating it when
-// absent. The store is opened per run; there is no daemon.
-func openStore() (*store.Store, error) {
-	path, err := config.DefaultStorePath()
-	if err != nil {
-		return nil, fmt.Errorf("locate the store file: %w", err)
+const envStatePath = "LODO_STATE"
+
+// openStore opens the system of record at --state, LODO_STATE, or its XDG
+// path, creating it when absent. The store is opened per run; there is no
+// daemon.
+func openStore(opts *options) (*store.Store, error) {
+	var path string
+	if opts != nil {
+		path = strings.TrimSpace(opts.state)
+	}
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv(envStatePath))
+	}
+	if path == "" {
+		var err error
+		path, err = config.DefaultStorePath()
+		if err != nil {
+			return nil, fmt.Errorf("locate the store file: %w", err)
+		}
 	}
 	return store.Open(path)
 }

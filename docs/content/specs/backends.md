@@ -36,8 +36,10 @@ for why the seam looks the way it does.
   Keep. Checklist items are Tasks; one label-filtered note set is one
   source. No hierarchy: every item is top-level.
 - **Keep Personal** fits a personal `@gmail.com` account with the same
-  mapping and the same flatness, plus the experimental caveat: budget for
-  re-setup when Google changes the sync protocol.
+  mapping and the same flatness, plus the experimental caveat: write-enabled
+  `lodo schedule` is blocked (`lodo forecast`, `lodo check`, and
+  `lodo schedule --dry-run` remain supported), and budget for re-setup when
+  Google changes the sync protocol.
 
 Backends mix freely: `logseq.graphs` and `keep.sources` merge into one
 run, ordered Logseq-first, then Keep. Canonical Time Maps still come from

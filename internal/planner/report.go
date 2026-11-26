@@ -185,7 +185,7 @@ func (r *planRun) buildReport() Report {
 			continue
 		}
 		reason := ReasonPartialFit
-		if plan.placed == plan.pinnedSlots {
+		if plan.placed == plan.pinnedSlots+plan.activeSlots {
 			reason = ReasonNoEligibleTime
 		}
 		var blockers []string

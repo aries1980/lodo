@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -77,9 +76,10 @@ type wireText struct {
 
 // wireItem is one checklist entry on the wire.
 type wireItem struct {
-	Name    string    `json:"name,omitempty"`
-	Text    *wireText `json:"text,omitempty"`
-	Checked bool      `json:"checked,omitempty"`
+	Name           string     `json:"name,omitempty"`
+	Text           *wireText  `json:"text,omitempty"`
+	Checked        bool       `json:"checked,omitempty"`
+	ChildListItems []wireItem `json:"childListItems,omitempty"`
 }
 
 // wireList is a list note body.
@@ -121,12 +121,21 @@ type wireLabelsOut struct {
 	NextPageToken string `json:"nextPageToken,omitempty"`
 }
 
-// toNote converts the wire shape to the protocol-neutral note.
-func toNote(w wireNote) keep.Note {
+// toNote validates and converts the wire shape to the protocol-neutral note.
+func toNote(w wireNote) (keep.Note, error) {
+	if strings.TrimSpace(w.Name) == "" {
+		return keep.Note{}, fmt.Errorf("keep workspace: note %q has empty resource name", w.Title)
+	}
 	n := keep.Note{ID: w.Name, Title: w.Title}
 	if w.Body != nil && w.Body.List != nil {
 		n.IsList = true
-		for _, it := range w.Body.List.ListItems {
+		for i, it := range w.Body.List.ListItems {
+			if len(it.ChildListItems) > 0 {
+				return keep.Note{}, fmt.Errorf("keep workspace: note %q (%s) contains nested checklist items (childListItems), which are unsupported; see issue #29", w.Title, w.Name)
+			}
+			if strings.TrimSpace(it.Name) == "" {
+				return keep.Note{}, fmt.Errorf("keep workspace: note %q (%s) checklist item %d has no item ID (the published Keep REST v1 Note schema does not expose list item IDs); see issue #29", w.Title, w.Name, i)
+			}
 			text := ""
 			if it.Text != nil {
 				text = it.Text.Text
@@ -149,22 +158,7 @@ func toNote(w wireNote) keep.Note {
 		}
 	}
 	n.Labels = append(n.Labels, w.LabelIDs...)
-	return n
-}
-
-// fromNote converts back, preserving ids so updates address items.
-func fromNote(n keep.Note) wireNote {
-	w := wireNote{Name: n.ID, Title: n.Title}
-	if n.IsList {
-		body := &wireBody{List: &wireList{}}
-		for _, it := range n.Items {
-			body.List.ListItems = append(body.List.ListItems, wireItem{Name: it.ID, Text: &wireText{Text: it.Text}, Checked: it.Checked})
-		}
-		w.Body = body
-	} else {
-		w.Body = &wireBody{Text: &wireText{Text: n.Text}}
-	}
-	return w
+	return n, nil
 }
 
 // call issues one JSON request and decodes out (which may be nil).
@@ -220,16 +214,15 @@ func snippet(data []byte) string {
 }
 
 // labelID resolves the configured label to its id via labels.list, or ""
-// when no label filter is configured.
+// when no label filter is configured. Any failed lookup or missing label is an
+// actionable error rather than falling back to an empty task list.
 func (c *Client) labelID(ctx context.Context) (string, error) {
 	if c.filter.label == "" {
 		return "", nil
 	}
 	var out wireLabelsOut
 	if err := c.call(ctx, http.MethodGet, "/v1/labels", nil, nil, &out); err != nil {
-		// labels.list is best-effort: when the endpoint is absent the
-		// name match below still applies to inline label names.
-		return "", nil
+		return "", fmt.Errorf("keep workspace: resolve label %q via /v1/labels: %w (the published Keep REST API v1 does not expose labels; see issue #29)", c.filter.label, err)
 	}
 	want := norm.ID(c.filter.label)
 	for _, l := range out.Labels {
@@ -240,7 +233,7 @@ func (c *Client) labelID(ctx context.Context) (string, error) {
 			return l.Title, nil
 		}
 	}
-	return "", nil
+	return "", fmt.Errorf("keep workspace: label %q not found in /v1/labels; see issue #29", c.filter.label)
 }
 
 func lastSegment(s string) string {
@@ -248,6 +241,15 @@ func lastSegment(s string) string {
 		return s[i+1:]
 	}
 	return s
+}
+
+func anyNoteHasLabels(notes []keep.Note) bool {
+	for _, n := range notes {
+		if len(n.Labels) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // listNotes returns every visible note in the source: untrashed,
@@ -271,13 +273,23 @@ func (c *Client) listNotes(ctx context.Context) ([]keep.Note, error) {
 		}
 		pageToken = out.NextPageToken
 	}
-	id, _ := c.labelID(ctx)
+	id, err := c.labelID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var visible []keep.Note
 	for _, w := range all {
 		if w.Trashed || w.Archived {
 			continue
 		}
-		visible = append(visible, toNote(w))
+		n, err := toNote(w)
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, n)
+	}
+	if c.filter.label != "" && len(visible) > 0 && !anyNoteHasLabels(visible) {
+		return nil, fmt.Errorf("keep workspace: label filter %q cannot be verified because notes carry no label metadata (published Keep REST v1 omits labels; see issue #29)", c.filter.label)
 	}
 	return keep.SelectNotes(visible, c.filter.label, id), nil
 }
@@ -288,7 +300,7 @@ func (c *Client) getNote(ctx context.Context, name string) (keep.Note, error) {
 	if err := c.call(ctx, http.MethodGet, "/v1/"+name, nil, nil, &w); err != nil {
 		return keep.Note{}, err
 	}
-	return toNote(w), nil
+	return toNote(w)
 }
 
 // visibleNote fetches one note by id for a page read. A missing note and
@@ -306,22 +318,6 @@ func (c *Client) visibleNote(ctx context.Context, id string) (*wireNote, error) 
 		return nil, nil
 	}
 	return &w, nil
-}
-
-// putNote replaces one note's title and body.
-func (c *Client) putNote(ctx context.Context, n keep.Note, mask string) (keep.Note, error) {
-	q := url.Values{}
-	if mask != "" {
-		q.Set("updateMask", mask)
-	}
-	var w wireNote
-	if err := c.call(ctx, http.MethodPatch, "/v1/"+n.ID, q, fromNote(n), &w); err != nil {
-		return keep.Note{}, err
-	}
-	if w.Name == "" {
-		return n, nil
-	}
-	return toNote(w), nil
 }
 
 // Ping probes whether the API answers at all.
@@ -357,7 +353,11 @@ func (c *Client) Page(ctx context.Context, uuid, name string) (*graph.Page, erro
 		if err != nil || w == nil {
 			return nil, err
 		}
-		return keep.NoteToPage(toNote(*w)), nil
+		n, err := toNote(*w)
+		if err != nil {
+			return nil, err
+		}
+		return keep.NoteToPage(n), nil
 	}
 	notes, err := c.listNotes(ctx)
 	if err != nil {
@@ -382,7 +382,11 @@ func (c *Client) Tree(ctx context.Context, uuid, name string) ([]*graph.Block, e
 		if err != nil || w == nil {
 			return nil, err
 		}
-		tree := keep.NoteToTree(toNote(*w))
+		n, err := toNote(*w)
+		if err != nil {
+			return nil, err
+		}
+		tree := keep.NoteToTree(n)
 		if len(tree) == 0 {
 			return nil, nil
 		}
@@ -418,213 +422,40 @@ func (c *Client) CreatePage(ctx context.Context, name string) (*graph.Page, erro
 	if err := c.call(ctx, http.MethodPost, "/v1/notes", nil, in, &w); err != nil {
 		return nil, err
 	}
-	n := toNote(w)
-	if n.ID == "" {
-		n.ID = w.Name
-		n.Title = name
+	if strings.TrimSpace(w.Name) == "" {
+		return nil, fmt.Errorf("keep workspace: create note %q returned no resource name", name)
+	}
+	n, err := toNote(w)
+	if err != nil {
+		return nil, err
 	}
 	return keep.NoteToPage(n), nil
 }
 
-// AppendBlock appends one top-level block: a text line on the Time Maps
-// note, a checklist item on task notes.
-func (c *Client) AppendBlock(ctx context.Context, page, content string) (*graph.Block, error) {
-	notes, err := c.listNotes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	n, err := keep.FindByTitle(notes, page)
-	if err != nil {
-		return nil, err
-	}
-	full, err := c.getNote(ctx, n.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !full.IsList {
-		tree := keep.ParseTextNote(full.ID, full.Text)
-		b := &graph.Block{Content: content}
-		if props := keep.ParsePropLines(content); len(props) > 0 {
-			b.PropsText = props
-		}
-		tree = append(tree, b)
-		full.Text = keep.RenderTextNote(tree)
-		if _, err := c.putNote(ctx, full, "body.text.text"); err != nil {
-			return nil, err
-		}
-		return freshness(full, len(tree)-1)
-	}
-	id := newItemID(full)
-	full.Items = append(full.Items, keep.Item{ID: id, Text: content, Checked: keep.CheckedFor(content)})
-	updated, err := c.putNote(ctx, full, "body.list.listItems")
-	if err != nil {
-		return nil, err
-	}
-	return keep.ItemToBlock(updated.ID, keep.Item{ID: id, Text: content, Checked: keep.CheckedFor(content)}), nil
+func errNoteUpdateUnsupported(op string) error {
+	return fmt.Errorf("keep workspace: %s: note updates are unsupported by the published Keep REST API v1 (no notes.patch endpoint); see issue #29", op)
 }
 
-// freshness returns the block just appended to a text note tree.
-func freshness(n keep.Note, index int) (*graph.Block, error) {
-	tree := keep.ParseTextNote(n.ID, n.Text)
-	if index < 0 || index >= len(tree) {
-		return nil, fmt.Errorf("keep: appended block is not in the note tree")
-	}
-	return tree[index], nil
+// AppendBlock reports that note updates are unsupported on the published Keep
+// REST API v1.
+func (c *Client) AppendBlock(context.Context, string, string) (*graph.Block, error) {
+	return nil, errNoteUpdateUnsupported("append block")
 }
 
-// newItemID synthesizes a client-side item id for an appended item; the
-// API answers with the canonical one, which putNote reconciles.
-func newItemID(n keep.Note) string {
-	return "items/" + strconv.Itoa(len(n.Items)+1)
+// UpdateBlock reports that note updates are unsupported on the published Keep
+// REST API v1.
+func (c *Client) UpdateBlock(context.Context, string, string) error {
+	return errNoteUpdateUnsupported("update block")
 }
 
-// UpdateBlock replaces a block's content in place, syncing the checklist
-// state from the text marker on list notes.
-func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
-	if noteID, idx, ok := keep.SplitTextUUID(uuid); ok {
-		return c.updateTextBlock(ctx, noteID, idx, func(b *graph.Block) {
-			b.Content = content
-			b.PropsText = keep.ParsePropLines(content)
-		})
-	}
-	noteID, itemID, ok := keep.SplitItemID(uuid)
-	if !ok {
-		return fmt.Errorf("keep: block %q: malformed block id", uuid)
-	}
-	n, err := c.getNote(ctx, noteID)
-	if err != nil {
-		return err
-	}
-	if !n.IsList {
-		return fmt.Errorf("keep: block %q: not a checklist item", uuid)
-	}
-	at := -1
-	for i := range n.Items {
-		if n.Items[i].ID == itemID || lastSegment(n.Items[i].ID) == lastSegment(itemID) {
-			at = i
-			break
-		}
-	}
-	if at < 0 {
-		return fmt.Errorf("keep: block %q: no such item", uuid)
-	}
-	n.Items[at].Text = content
-	n.Items[at].Checked = keep.CheckedFor(content)
-	_, err = c.putNote(ctx, n, "body.list.listItems")
-	return err
+// InsertBlock reports that note updates are unsupported on the published Keep
+// REST API v1.
+func (c *Client) InsertBlock(context.Context, string, string) (*graph.Block, error) {
+	return nil, errNoteUpdateUnsupported("insert block")
 }
 
-// InsertBlock inserts a block as the last child of its parent. List
-// notes have no nesting: the block lands as a top-level item instead
-// (keep-integration.md). Text notes (Time Maps) nest via indentation.
-func (c *Client) InsertBlock(ctx context.Context, parentUUID, content string) (*graph.Block, error) {
-	if noteID, idx, ok := keep.SplitTextUUID(parentUUID); ok {
-		var child *graph.Block
-		err := c.updateTextBlock(ctx, noteID, idx, func(b *graph.Block) {
-			child = &graph.Block{Content: content}
-			if props := keep.ParsePropLines(content); len(props) > 0 {
-				child.PropsText = props
-			}
-			b.Children = append(b.Children, child)
-		})
-		if err != nil {
-			return nil, err
-		}
-		return child, nil
-	}
-	noteID, _, ok := keep.SplitItemID(parentUUID)
-	if !ok {
-		return nil, fmt.Errorf("keep: block %q: malformed block id", parentUUID)
-	}
-	n, err := c.getNote(ctx, noteID)
-	if err != nil {
-		return nil, err
-	}
-	if !n.IsList {
-		return nil, fmt.Errorf("keep: block %q: not a checklist item", parentUUID)
-	}
-	return c.AppendBlock(ctx, n.Title, content)
-}
-
-// SetBlockProperty sets one block property: a key:: line on text notes,
-// a key:: line inside the item text on list notes.
-func (c *Client) SetBlockProperty(ctx context.Context, uuid, key string, value any) error {
-	if noteID, idx, ok := keep.SplitTextUUID(uuid); ok {
-		return c.updateTextBlock(ctx, noteID, idx, func(b *graph.Block) {
-			if b.PropsText == nil {
-				b.PropsText = map[string]any{}
-			}
-			if s, ok := propText(value); ok {
-				b.PropsText[strings.TrimSpace(key)] = s
-			}
-			b.Content = keep.AppendPropLine(b.Content, strings.TrimSpace(key), value)
-		})
-	}
-	noteID, itemID, ok := keep.SplitItemID(uuid)
-	if !ok {
-		return fmt.Errorf("keep: block %q: malformed block id", uuid)
-	}
-	n, err := c.getNote(ctx, noteID)
-	if err != nil {
-		return err
-	}
-	at := -1
-	for i := range n.Items {
-		if n.Items[i].ID == itemID || lastSegment(n.Items[i].ID) == lastSegment(itemID) {
-			at = i
-			break
-		}
-	}
-	if at < 0 {
-		return fmt.Errorf("keep: block %q: no such item", uuid)
-	}
-	n.Items[at].Text = keep.SetItemProp(n.Items[at].Text, key, value)
-	_, err = c.putNote(ctx, n, "body.list.listItems")
-	return err
-}
-
-// propText renders a property value the way the source would carry it.
-func propText(value any) (string, bool) {
-	switch t := value.(type) {
-	case nil:
-		return "", false
-	case string:
-		return t, true
-	case bool:
-		if t {
-			return "true", true
-		}
-		return "false", true
-	default:
-		return "", false
-	}
-}
-
-// updateTextBlock reads a text note, applies mutate to its idx-th
-// preorder block, and writes the note back.
-func (c *Client) updateTextBlock(ctx context.Context, noteID string, idx int, mutate func(*graph.Block)) error {
-	n, err := c.getNote(ctx, noteID)
-	if err != nil {
-		return err
-	}
-	if n.IsList {
-		return fmt.Errorf("keep: note %s is a checklist; want the outline note", noteID)
-	}
-	tree := keep.ParseTextNote(n.ID, n.Text)
-	var flat []*graph.Block
-	var walk func(bs []*graph.Block)
-	walk = func(bs []*graph.Block) {
-		for _, b := range bs {
-			flat = append(flat, b)
-			walk(b.Children)
-		}
-	}
-	walk(tree)
-	if idx < 0 || idx >= len(flat) {
-		return fmt.Errorf("keep: block %q: no such block", keep.TextUUID(noteID, idx))
-	}
-	mutate(flat[idx])
-	n.Text = keep.RenderTextNote(tree)
-	_, err = c.putNote(ctx, n, "body.text.text")
-	return err
+// SetBlockProperty reports that note updates are unsupported on the published
+// Keep REST API v1.
+func (c *Client) SetBlockProperty(context.Context, string, string, any) error {
+	return errNoteUpdateUnsupported("set block property")
 }

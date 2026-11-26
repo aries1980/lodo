@@ -196,6 +196,9 @@ func seedExplainDisposition(t *testing.T, credPath string, d model.Disposition) 
 		t.Fatalf("open store: %v", err)
 	}
 	defer func() { _ = st.Close() }()
+	if err := st.EnsureWriteCalendar("primary"); err != nil {
+		t.Fatalf("bind test store: %v", err)
+	}
 	if err := st.Commit(nil, nil, []store.TimedDisposition{{Disposition: d, RecordedAt: e2eNow}}, nil); err != nil {
 		t.Fatalf("seed disposition: %v", err)
 	}

@@ -9,22 +9,23 @@ import (
 	"github.com/aries1980/lodo/internal/set"
 )
 
-func buildPlans(tasks []model.Task, dispositions map[string][]model.Disposition, granularity time.Duration) ([]*taskPlan, error) {
+func buildPlans(tasks []model.Task, dispositions map[string][]model.Disposition, activeBlocks map[string][]model.Block, granularity time.Duration) ([]*taskPlan, error) {
 	plans := make([]*taskPlan, len(tasks))
 	for i, task := range tasks {
 		if task.Container {
-			plans[i] = newTaskPlan(task, nil, granularity)
+			plans[i] = newTaskPlan(task, nil, nil, granularity)
 			plans[i].n = 0
 			plans[i].placed = 0
 			plans[i].shortfall = 0
 			plans[i].stoodDown = 0
 			plans[i].pinnedSlots = 0
+			plans[i].activeSlots = 0
 			continue
 		}
 		if task.Duration <= 0 {
 			return nil, fmt.Errorf("planner: task %s: duration must be positive", task.ID)
 		}
-		plans[i] = newTaskPlan(task, dispositions[task.ID], granularity)
+		plans[i] = newTaskPlan(task, dispositions[task.ID], activeBlocks[task.ID], granularity)
 	}
 	return plans, nil
 }
@@ -32,16 +33,18 @@ func buildPlans(tasks []model.Task, dispositions map[string][]model.Disposition,
 // taskPlan accumulates one Task's placement state.
 //
 // Invariant: n is the whole duration in granularity units; required =
-// n - stoodDown - pinnedSlots is what flexible placement must still place.
+// n - stoodDown - pinnedSlots - activeSlots is what flexible placement must still place.
 type taskPlan struct {
 	task           model.Task
 	n              int
 	stoodDown      int
 	pinnedSlots    int
+	activeSlots    int
 	placed         int
 	shortfall      int
 	pinnedDisps    []model.Disposition
 	stoodDownDisps []model.Disposition
+	activeBlocks   []model.Block
 	reserved       set.Set[int]
 	facts          planFacts
 }
@@ -89,7 +92,7 @@ func (plan *taskPlan) markLowerBound(end time.Time) {
 
 func (plan *taskPlan) markSearch(result searchResult) { plan.facts.search = &result }
 
-func newTaskPlan(task model.Task, dispositions []model.Disposition, granularity time.Duration) *taskPlan {
+func newTaskPlan(task model.Task, dispositions []model.Disposition, activeBlocks []model.Block, granularity time.Duration) *taskPlan {
 	plan := &taskPlan{task: task, n: norm.Units(task.Duration, granularity), reserved: set.New[int]()}
 
 	stoodDown := 0
@@ -106,10 +109,25 @@ func newTaskPlan(task model.Task, dispositions []model.Disposition, granularity 
 		}
 	}
 
+	active := 0
+	for _, blk := range activeBlocks {
+		if plan.reserved.Has(blk.Index) {
+			continue
+		}
+		plan.reserved.Add(blk.Index)
+		plan.activeBlocks = append(plan.activeBlocks, blk)
+		slots := blk.Slots
+		if slots <= 0 {
+			slots = norm.Units(blk.End.Sub(blk.Start), granularity)
+		}
+		active += slots
+	}
+
 	if task.Pin != nil {
-		// A Pin overrides Plan, Priority and any recorded dispositions.
+		// A Pin overrides Plan, Priority and any recorded dispositions or active blocks.
 		plan.pinnedDisps = nil
 		plan.stoodDownDisps = nil
+		plan.activeBlocks = nil
 		clear(plan.reserved)
 		plan.pinnedSlots = plan.n
 		plan.placed = plan.n
@@ -118,12 +136,37 @@ func newTaskPlan(task model.Task, dispositions []model.Disposition, granularity 
 
 	plan.stoodDown = min(stoodDown, plan.n)
 	plan.pinnedSlots = min(pinned, plan.n-plan.stoodDown)
-	plan.placed = plan.pinnedSlots
+	plan.activeSlots = min(active, plan.n-plan.stoodDown-plan.pinnedSlots)
+	plan.placed = plan.pinnedSlots + plan.activeSlots
 	return plan
 }
 
 // required returns the units still to place flexibly.
-func (plan *taskPlan) required() int { return plan.n - plan.stoodDown - plan.pinnedSlots }
+func (plan *taskPlan) required() int {
+	return plan.n - plan.stoodDown - plan.pinnedSlots - plan.activeSlots
+}
+
+func indexActiveBlocks(blocks []model.Block) (map[string][]model.Block, error) {
+	out := make(map[string][]model.Block)
+	type key struct {
+		task  string
+		block int
+	}
+	seen := set.New[key]()
+	for _, blk := range blocks {
+		if !blk.Start.Before(blk.End) {
+			return nil, fmt.Errorf("planner: active block %s/%d has an empty span", blk.TaskID, blk.Index)
+		}
+		if blk.Index < 0 {
+			return nil, fmt.Errorf("planner: active block %s has negative block index %d", blk.TaskID, blk.Index)
+		}
+		if !seen.Add(key{task: blk.TaskID, block: blk.Index}) {
+			return nil, fmt.Errorf("planner: task %s: more than one active block for index %d", blk.TaskID, blk.Index)
+		}
+		out[blk.TaskID] = append(out[blk.TaskID], blk)
+	}
+	return out, nil
+}
 
 func indexDispositions(dispositions []model.Disposition) (map[string][]model.Disposition, error) {
 	out := make(map[string][]model.Disposition)

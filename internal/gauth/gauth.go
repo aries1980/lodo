@@ -30,6 +30,11 @@ import (
 // on the calendar the config names.
 const Scope = "https://www.googleapis.com/auth/calendar.events"
 
+// CalendarMetaScope allows resolving calendar aliases (such as "primary") to
+// their canonical calendar ID via GET /calendars/{id} so local state binds to
+// the actual calendar rather than the alias.
+const CalendarMetaScope = "https://www.googleapis.com/auth/calendar.calendars.readonly"
+
 // KeepScope is what the official Keep backend needs: full access to the
 // user's Keep notes (keep-integration.md). It is granted through the same
 // `lodo auth google` loopback flow as the Calendar scope; adding Keep to
@@ -161,7 +166,7 @@ func Run(ctx context.Context, in Inputs) (Result, error) {
 		ClientID:     in.Client.ClientID,
 		ClientSecret: in.Client.ClientSecret,
 		Endpoint:     in.Endpoint,
-		Scopes:       []string{Scope, KeepScope},
+		Scopes:       []string{Scope, CalendarMetaScope, KeepScope},
 		RedirectURL:  redirect,
 	}
 	authURL := conf.AuthCodeURL(state,

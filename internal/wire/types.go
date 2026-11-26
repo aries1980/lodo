@@ -15,6 +15,7 @@ const (
 	RefreshVersion  = 1
 	ExplainVersion  = 2
 	AuthVersion     = 1
+	StateVersion    = 1
 )
 
 // BusySource is one read calendar's audit row.
@@ -301,4 +302,32 @@ type ExplainError struct {
 	Error         string      `json:"error"`
 	Query         string      `json:"query"`
 	Matches       []TaskMatch `json:"matches"`
+}
+
+// StateBindingCheck is one stored binding verified against the live write
+// calendar by `lodo state verify` / `lodo state bind`.
+type StateBindingCheck struct {
+	TaskID     string `json:"task_id"`
+	BlockIndex int    `json:"block_index"`
+	EventID    string `json:"event_id"`
+	Status     string `json:"status"`
+}
+
+// State is the `lodo state show|verify|bind` command payload.
+type State struct {
+	SchemaVersion    int                 `json:"schema_version"`
+	Path             string              `json:"path"`
+	WriteCalendarID  string              `json:"write_calendar_id,omitempty"`
+	ConfiguredID     string              `json:"configured_calendar_id,omitempty"`
+	ResolvedID       string              `json:"resolved_calendar_id,omitempty"`
+	Status           string              `json:"status"`
+	Bindings         int                 `json:"bindings"`
+	Snapshots        int                 `json:"snapshots"`
+	Dispositions     int                 `json:"dispositions"`
+	PendingDeletes   int                 `json:"pending_deletes"`
+	Runs             int                 `json:"runs"`
+	LastRunAt        *time.Time          `json:"last_run_at,omitempty"`
+	LastRunCommand   string              `json:"last_run_command,omitempty"`
+	LastRunCalendar  string              `json:"last_run_calendar,omitempty"`
+	VerifiedBindings []StateBindingCheck `json:"verified_bindings,omitempty"`
 }

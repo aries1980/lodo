@@ -210,31 +210,12 @@ func TestLabelFilter(t *testing.T) {
 	}
 }
 
-func TestTimeMapsBootstrap(t *testing.T) {
+func TestTimeMapsOutlineRead(t *testing.T) {
 	fk := newFakeKeep()
+	fk.add(wireNote{Title: "Time Maps", Body: &wireBody{Text: &wireText{Text: "Deep Work\n  default:: true\n  Mon-Fri 09:00-11:00\n  Sat 10:00-12:00 yellow\nErrands"}}})
 	c := testClient(t, fk, "")
-	ctx := context.Background()
 
-	if _, err := c.CreatePage(ctx, "Time Maps"); err != nil {
-		t.Fatal(err)
-	}
-	deep, err := c.AppendBlock(ctx, "Time Maps", "Deep Work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetBlockProperty(ctx, deep.UUID, "default", true); err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range []string{"Mon-Fri 09:00-11:00", "Sat 10:00-12:00 yellow"} {
-		if _, err := c.InsertBlock(ctx, deep.UUID, w); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := c.AppendBlock(ctx, "Time Maps", "Errands"); err != nil {
-		t.Fatal(err)
-	}
-
-	tree, err := c.Tree(ctx, "", "Time Maps")
+	tree, err := c.Tree(context.Background(), "", "Time Maps")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,50 +230,61 @@ func TestTimeMapsBootstrap(t *testing.T) {
 	}
 }
 
-func TestTextUpdate(t *testing.T) {
+func TestNoteUpdatesUnsupported(t *testing.T) {
 	fk := newFakeKeep()
-	fk.add(wireNote{Title: "Time Maps", Body: &wireBody{Text: &wireText{Text: "Deep Work\n  Mon-Fri 09:00-11:00"}}})
 	c := testClient(t, fk, "")
 	ctx := context.Background()
 
-	tree, err := c.Tree(ctx, "", "Time Maps")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := c.AppendBlock(ctx, "Time Maps", "Deep Work"); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("AppendBlock err = %v, want unsupported", err)
 	}
-	if len(tree) != 1 || len(tree[0].Children) != 1 {
-		t.Fatalf("tree: %+v", tree)
+	if err := c.UpdateBlock(ctx, "b1", "new"); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("UpdateBlock err = %v, want unsupported", err)
 	}
-	if err := c.UpdateBlock(ctx, tree[0].Children[0].UUID, "Mon-Fri 09:00-12:00"); err != nil {
-		t.Fatal(err)
+	if _, err := c.InsertBlock(ctx, "b1", "child"); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("InsertBlock err = %v, want unsupported", err)
 	}
-	again, err := c.Tree(ctx, "", "Time Maps")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again[0].Children[0].Content != "Mon-Fri 09:00-12:00" {
-		t.Fatalf("window: %q", again[0].Children[0].Content)
+	if err := c.SetBlockProperty(ctx, "b1", "default", true); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("SetBlockProperty err = %v, want unsupported", err)
 	}
 }
 
-func TestItemUpdateSyncsChecked(t *testing.T) {
+func TestChecklistItemWithoutIDRejected(t *testing.T) {
 	fk := newFakeKeep()
-	fk.add(listNote("day", li("notes/1/listItems/1", "TODO Write\nduration:: 30m", false)))
+	fk.add(listNote("day", li("", "TODO Write", false)))
 	c := testClient(t, fk, "")
-	ctx := context.Background()
+	if _, err := c.Pages(context.Background()); err == nil || !strings.Contains(err.Error(), "no item ID") {
+		t.Fatalf("Pages err = %v, want missing item ID error", err)
+	}
+}
 
-	tree, err := c.Tree(ctx, "", "day")
-	if err != nil {
-		t.Fatal(err)
+func TestNestedChecklistRejected(t *testing.T) {
+	fk := newFakeKeep()
+	fk.add(listNote("day", wireItem{
+		Name: "notes/1/listItems/1",
+		Text: &wireText{Text: "TODO Parent"},
+		ChildListItems: []wireItem{{
+			Name: "notes/1/listItems/2",
+			Text: &wireText{Text: "TODO Child"},
+		}},
+	}))
+	c := testClient(t, fk, "")
+	if _, err := c.Pages(context.Background()); err == nil || !strings.Contains(err.Error(), "childListItems") {
+		t.Fatalf("Pages err = %v, want nested checklist error", err)
 	}
-	if err := c.UpdateBlock(ctx, tree[0].UUID, "DONE Write\nduration:: 30m"); err != nil {
-		t.Fatal(err)
+}
+
+func TestLabelFilterFailsClosed(t *testing.T) {
+	fk := newFakeKeep()
+	fk.add(wireNote{Title: "a", Body: &wireBody{List: &wireList{}}})
+	c := testClient(t, fk, "lodo")
+	if _, err := c.Pages(context.Background()); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("Pages err = %v, want missing label error", err)
 	}
-	again, err := c.Tree(ctx, "", "day")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again[0].Marker != "DONE" {
-		t.Fatalf("marker: %q", again[0].Marker)
+
+	fk.labels["labels/1"] = "lodo"
+	if _, err := c.Pages(context.Background()); err == nil || !strings.Contains(err.Error(), "no label metadata") {
+		t.Fatalf("Pages err = %v, want missing note label metadata error", err)
 	}
 }
 

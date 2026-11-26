@@ -147,6 +147,24 @@ func (m *MultiClient) Delete(ctx context.Context, id string) error {
 	return m.write.Delete(ctx, id)
 }
 
+// ResolveWriteID resolves the configured write calendar (e.g. "primary") to its
+// canonical Google Calendar ID.
+func (m *MultiClient) ResolveWriteID(ctx context.Context) (string, error) {
+	return m.write.ResolveID(ctx)
+}
+
+// PatchIfMatch updates one Managed event on the write calendar only when its
+// current ETag matches etag.
+func (m *MultiClient) PatchIfMatch(ctx context.Context, id, etag string, e Event) (Event, error) {
+	return m.write.PatchIfMatch(ctx, id, etag, e)
+}
+
+// DeleteIfMatch removes one Managed event on the write calendar only when its
+// current ETag matches etag.
+func (m *MultiClient) DeleteIfMatch(ctx context.Context, id, etag string) error {
+	return m.write.DeleteIfMatch(ctx, id, etag)
+}
+
 // readResult is one read calendar's concurrent result: its audit row,
 // warnings in event order, and busy contribution over the run grid.
 type readResult struct {

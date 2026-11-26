@@ -44,6 +44,10 @@ func (f *fakeCal) mount(t *testing.T) string {
 		defer f.mu.Unlock()
 		path := r.URL.Path
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/calendars/") && !strings.Contains(path, "/events"):
+			_, id, _ := strings.CutLast(path, "/")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id})
 		case r.Method == http.MethodGet && strings.Contains(path, "/events/"):
 			_, id, _ := strings.CutLast(path, "/")
 			e, ok := f.events[id]

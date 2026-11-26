@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -304,5 +305,56 @@ func TestPendingDeletesRollBackOnError(t *testing.T) {
 	}
 	if pending, err := s.PendingDeletes(); err != nil || len(pending) != 0 {
 		t.Fatalf("delete commit did not clear pending intent: %v, %v", pending, err)
+	}
+}
+
+func TestWriteCalendarBindingLifecycle(t *testing.T) {
+	// Fresh empty store binds automatically on EnsureWriteCalendar.
+	s, err := Open(tempPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	if err := s.EnsureWriteCalendar("work@example.com"); err != nil {
+		t.Fatalf("EnsureWriteCalendar on empty store: %v", err)
+	}
+	if err := s.EnsureWriteCalendar("work@example.com"); err != nil {
+		t.Fatalf("EnsureWriteCalendar matching: %v", err)
+	}
+	err = s.EnsureWriteCalendar("other@example.com")
+	var mismatch *CalendarMismatchError
+	if !errors.As(err, &mismatch) || mismatch.Bound != "work@example.com" || mismatch.Resolved != "other@example.com" {
+		t.Fatalf("mismatch err = %v, want CalendarMismatchError", err)
+	}
+
+	// Non-empty legacy unbound store fails closed until explicitly bound.
+	legacy, err := Open(tempPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = legacy.Close() }()
+
+	start := time.Date(2026, time.November, 9, 9, 0, 0, 0, time.UTC)
+	if err := legacy.Commit([]Binding{{
+		TaskID: "t1", BlockIndex: 0, EventID: "e1",
+		Start: start, End: start.Add(30 * time.Minute), Slots: 2,
+	}}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	err = legacy.EnsureWriteCalendar("work@example.com")
+	var unbound *UnboundStateError
+	if !errors.As(err, &unbound) || unbound.Summary.Bindings != 1 || unbound.Resolved != "work@example.com" {
+		t.Fatalf("unbound err = %v, want UnboundStateError", err)
+	}
+	if err := legacy.BindWriteCalendar("work@example.com"); err != nil {
+		t.Fatalf("BindWriteCalendar: %v", err)
+	}
+	if err := legacy.EnsureWriteCalendar("work@example.com"); err != nil {
+		t.Fatalf("EnsureWriteCalendar after bind: %v", err)
+	}
+	if err := legacy.BindWriteCalendar("other@example.com"); !errors.As(err, &mismatch) {
+		t.Fatalf("BindWriteCalendar overwrite err = %v, want CalendarMismatchError", err)
 	}
 }

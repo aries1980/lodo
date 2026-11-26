@@ -50,7 +50,12 @@ func newPlanRun(in Input) (*planRun, error) {
 		return nil, err
 	}
 
-	plans, err := buildPlans(in.Tasks, dispositions, in.Granularity)
+	activeBlocks, err := indexActiveBlocks(in.ActiveBlocks)
+	if err != nil {
+		return nil, err
+	}
+
+	plans, err := buildPlans(in.Tasks, dispositions, activeBlocks, in.Granularity)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +85,7 @@ func (r *planRun) emitPins() {
 	r.b.pinMask = r.b.busy.AndNot(r.b.external)
 	emitPinned(r.plans, r.b, r.in.Granularity)
 	r.b.pinnedMask = r.b.busy.AndNot(r.b.external).AndNot(r.b.pinMask)
+	emitActive(r.plans, r.b, r.in.Granularity)
 	r.b.baseBusy = r.b.busy.Clone()
 }
 

@@ -185,6 +185,10 @@ is never clobbered. `refresh` stops after reconciliation (SQLite only).
   [ADR 0006](../ADRs/0006-schedule-is-a-pure-function-of-intent.md).
 - **Immovable things never move.** Pins, Pinned Blocks, External Events, and time-bound
   Tasks whose `plan-*` window is still satisfiable are never disturbed by other work.
+- **In-progress blocks stay put.** Already-started, unended Managed events are preserved at
+  their exact span and hold their remaining slots busy across routine reruns without creating
+  permanent pins, while completing (`DONE`/`CANCELLED`) or removing a Task still removes its
+  block.
 
 ## Infeasibility
 

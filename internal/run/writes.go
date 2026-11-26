@@ -21,6 +21,30 @@ import (
 // (ADR 0025).
 const writeWorkers = 4
 
+// ConditionalCalendar is the optional conditional-write surface: updates
+// and deletes guarded by the observed event's ETag (If-Match).
+type ConditionalCalendar interface {
+	PatchIfMatch(ctx context.Context, id, etag string, e calendar.Event) (calendar.Event, error)
+	DeleteIfMatch(ctx context.Context, id, etag string) error
+}
+
+// staleWriteError means the calendar changed between List/Get and the write
+// (HTTP 412 Precondition Failed, 404/410 on patch, or a 409 insert collision
+// with a live future Managed event). The caller must re-read and re-reconcile
+// before writing again.
+type staleWriteError struct {
+	op      string
+	eventID string
+	adoptID string
+	cause   error
+}
+
+func (e *staleWriteError) Error() string {
+	return fmt.Sprintf("%s %s: calendar state changed concurrently (%v)", e.op, e.eventID, e.cause)
+}
+
+func (e *staleWriteError) Unwrap() error { return e.cause }
+
 // applyWrites issues the calendar mutations in stable phases: deletes,
 // patches, then inserts. Each phase runs independently with a bounded
 // fan-out; later phases wait for earlier ones. The barrier matters: a
@@ -29,20 +53,24 @@ const writeWorkers = 4
 // must finish before that insert, or the insert's 409 fallback patches the
 // event the delete then removes.
 //
-// A delete 404 is already-gone success; anything else is operational.
-// Inserts and patches cross-heal: an insert that hits an existing id (the
-// event lives on the calendar but outside the list window, e.g. in the
-// past) falls back to patch, and a patch that hits a missing event falls
-// back to insert. Either fallback covers the List-then-write race with an
-// external edit.
+// A delete 404 is already-gone success; a delete 412 means the event changed
+// since List and requires re-reconciliation. A patch 404/410 or 412 also
+// triggers re-reconciliation rather than blindly recreating a deleted event.
+// An insert 409 inspects the existing event via Get: non-managed events are
+// never overwritten, live future Managed events trigger re-reconciliation and
+// adoption, and expired past events are conditionally patched into place.
 func applyWrites(ctx context.Context, cal Calendar, writes []WriteOp) error {
+	return applyWritesAt(ctx, cal, writes, time.UTC, time.Time{})
+}
+
+func applyWritesAt(ctx context.Context, cal Calendar, writes []WriteOp, loc *time.Location, now time.Time) error {
 	for _, op := range []string{"delete", "patch", "insert"} {
 		batch := writesOfOp(writes, op)
 		if len(batch) == 0 {
 			continue
 		}
 		_, err := fanout.Do(ctx, len(batch), writeWorkers, func(ctx context.Context, i int) (struct{}, error) {
-			return struct{}{}, applyWrite(ctx, cal, batch[i])
+			return struct{}{}, applyWrite(ctx, cal, batch[i], loc, now)
 		})
 		if err != nil {
 			return err
@@ -65,75 +93,99 @@ func writesOfOp(writes []WriteOp, op string) []WriteOp {
 
 // applyWrite dispatches one calendar mutation to its per-op helper so each
 // path stays flat.
-func applyWrite(ctx context.Context, cal Calendar, op WriteOp) error {
+func applyWrite(ctx context.Context, cal Calendar, op WriteOp, loc *time.Location, now time.Time) error {
 	switch op.Op {
 	case "delete":
 		return applyDelete(ctx, cal, op)
 	case "patch":
 		return applyPatch(ctx, cal, op)
 	case "insert":
-		return applyInsert(ctx, cal, op)
+		return applyInsert(ctx, cal, op, loc, now)
 	default:
 		return fmt.Errorf("run: unknown write op %q", op.Op)
 	}
 }
 
+func patchEventWithETag(ctx context.Context, cal Calendar, id, etag string, e calendar.Event) (calendar.Event, error) {
+	if etag != "" {
+		if cc, ok := cal.(ConditionalCalendar); ok {
+			return cc.PatchIfMatch(ctx, id, etag, e)
+		}
+	}
+	return cal.Patch(ctx, id, e)
+}
+
+func deleteEventWithETag(ctx context.Context, cal Calendar, id, etag string) error {
+	if etag != "" {
+		if cc, ok := cal.(ConditionalCalendar); ok {
+			return cc.DeleteIfMatch(ctx, id, etag)
+		}
+	}
+	return cal.Delete(ctx, id)
+}
+
 // applyDelete removes one Managed event. A missing event is already-gone
-// success.
+// success; a 412 ETag mismatch means the event changed concurrently.
 func applyDelete(ctx context.Context, cal Calendar, op WriteOp) error {
-	err := cal.Delete(ctx, op.EventID)
+	err := deleteEventWithETag(ctx, cal, op.EventID, op.ETag)
 	if err == nil || isNotFound(err) {
 		return nil
 	}
+	if isPreconditionFailed(err) {
+		return &staleWriteError{op: "delete", eventID: op.EventID, cause: err}
+	}
 	return err
 }
 
-// applyInsert creates one Managed event. An existing id means the event
-// lives on the calendar outside the list window, so patch it into place.
-func applyInsert(ctx context.Context, cal Calendar, op WriteOp) error {
+// applyInsert creates one Managed event. On 409 Already Exists, inspect the
+// existing event via Get before deciding: refuse to overwrite non-managed
+// events, re-reconcile on live future Managed events, and conditionally patch
+// expired past events into place.
+func applyInsert(ctx context.Context, cal Calendar, op WriteOp, loc *time.Location, now time.Time) error {
 	if _, err := cal.Insert(ctx, insertPayload(op)); err == nil {
 		return nil
 	} else if !isAlreadyExists(err) {
 		return err
-	}
-	return patchExisting(ctx, cal, op)
-}
-
-// patchExisting is the insert fallback: move the already-present event to
-// the planned span. A miss means it was deleted between the failed insert
-// and this patch, so one insert retry converges.
-func patchExisting(ctx context.Context, cal Calendar, op WriteOp) error {
-	if _, err := cal.Patch(ctx, op.EventID, patchPayload(op)); err == nil {
+	} else {
+		cur, getErr := cal.Get(ctx, op.EventID)
+		if getErr != nil {
+			if isNotFound(getErr) {
+				return &staleWriteError{op: "insert", eventID: op.EventID, cause: err}
+			}
+			return getErr
+		}
+		if !cur.Managed() {
+			return fmt.Errorf("calendar event %s already exists without lodo=true ownership; refusing to overwrite", op.EventID)
+		}
+		if loc == nil {
+			loc = time.UTC
+		}
+		if !now.IsZero() {
+			if _, end, spanErr := cur.Span(loc); spanErr == nil && end.After(now) && !reconcile.OwnSpan(cur, op.Start, op.End) {
+				return &staleWriteError{op: "insert", eventID: op.EventID, adoptID: op.EventID, cause: err}
+			}
+		}
+		if _, patchErr := patchEventWithETag(ctx, cal, op.EventID, cur.ETag, patchPayload(op)); patchErr != nil {
+			if isPreconditionFailed(patchErr) || isNotFound(patchErr) {
+				return &staleWriteError{op: "insert", eventID: op.EventID, adoptID: op.EventID, cause: patchErr}
+			}
+			return patchErr
+		}
 		return nil
-	} else if !isNotFound(err) {
-		return err
 	}
-	_, err := cal.Insert(ctx, insertPayload(op))
-	return err
 }
 
-// applyPatch moves one Managed event to its planned span. A missing event
-// means it vanished after List, so create it.
+// applyPatch moves or updates one Managed event conditionally via its observed
+// ETag. A 412 ETag mismatch or 404/410 (user deleted concurrently) triggers
+// re-reconciliation rather than overwriting or recreating the event.
 func applyPatch(ctx context.Context, cal Calendar, op WriteOp) error {
-	if _, err := cal.Patch(ctx, op.EventID, patchPayload(op)); err == nil {
+	if _, err := patchEventWithETag(ctx, cal, op.EventID, op.ETag, patchPayload(op)); err == nil {
 		return nil
-	} else if !isNotFound(err) {
+	} else if isPreconditionFailed(err) || isNotFound(err) {
+		return &staleWriteError{op: "patch", eventID: op.EventID, cause: err}
+	} else {
 		return err
 	}
-	return insertMissing(ctx, cal, op)
-}
-
-// insertMissing is the patch fallback: recreate the vanished event. A
-// collision means it was recreated between the failed patch and this
-// insert, so one patch retry converges.
-func insertMissing(ctx context.Context, cal Calendar, op WriteOp) error {
-	if _, err := cal.Insert(ctx, insertPayload(op)); err == nil {
-		return nil
-	} else if !isAlreadyExists(err) {
-		return err
-	}
-	_, err := cal.Patch(ctx, op.EventID, patchPayload(op))
-	return err
 }
 
 func insertPayload(op WriteOp) calendar.Event {
@@ -207,4 +259,16 @@ func isAlreadyExists(err error) bool {
 	}
 	s := strings.ToLower(err.Error())
 	return strings.Contains(s, "already exists") || strings.Contains(s, "duplicate")
+}
+
+// isPreconditionFailed reports Google's ETag mismatch failure: HTTP 412.
+func isPreconditionFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	if code, ok := calendar.StatusCodeOf(err); ok && code == http.StatusPreconditionFailed {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "412") || strings.Contains(s, "precondition failed")
 }

@@ -383,17 +383,18 @@ func (f *logseqFake) Close() {
 // reads, per-calendar overrides and failures, and full CRUD with writes
 // recorded for the no-op assertions.
 type fakeCalendar struct {
-	mu        sync.Mutex
-	events    map[string]map[string]any
-	order     []string
-	reads     map[string]string
-	status    map[string]int
-	refreshes int
-	lists     int
-	readIDs   []string
-	tokenSeen []string
-	writes    []string
-	srv       *httptest.Server
+	mu         sync.Mutex
+	events     map[string]map[string]any
+	order      []string
+	reads      map[string]string
+	status     map[string]int
+	refreshes  int
+	lists      int
+	readIDs    []string
+	tokenSeen  []string
+	writes     []string
+	resolvedID string
+	srv        *httptest.Server
 }
 
 func newFakeCalendar() *fakeCalendar {
@@ -430,6 +431,12 @@ func (f *fakeCalendar) SetStatus(id string, status int) {
 	f.status[id] = status
 }
 
+func (f *fakeCalendar) SetResolvedID(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolvedID = id
+}
+
 // Mount starts the fake and points the CLI's Google endpoints at it.
 func (f *fakeCalendar) Mount(t testing.TB) {
 	t.Helper()
@@ -459,6 +466,13 @@ func (f *fakeCalendar) handle(w http.ResponseWriter, r *http.Request) {
 		f.refreshes++
 		f.tokenSeen = append(f.tokenSeen, r.Form.Get("refresh_token"))
 		writeJSON(w, map[string]any{"access_token": "1//fake-access", "token_type": "Bearer", "expires_in": 3600})
+
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/calendars/") && !strings.Contains(r.URL.Path, "/events"):
+		id := f.resolvedID
+		if id == "" {
+			id = calendarID(r.URL.Path)
+		}
+		writeJSON(w, map[string]any{"id": id})
 
 	case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/events/"):
 		_, id, _ := strings.CutLast(r.URL.Path, "/")
