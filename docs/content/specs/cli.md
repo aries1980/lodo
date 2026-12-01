@@ -20,6 +20,7 @@ scheduler: cron (or a manual run) calling `lodo schedule` is the intended deploy
 | `lodo refresh` | SQLite only | Pull-only: read the calendar and fold the user's moves and deletes into local state, without recomputing. |
 | `lodo explain <task-id\|uuid\|query>` | none alone; creates the Time Maps page only on confirmation | Read-only: explain why a Task was placed, moved, left short, or blocked. Uses the same reconcile + planner logic as `check`/`schedule` (calendar busy time and stored dispositions when available; degrades like `check` without calendar). Shows eligibility, effective/inherited properties, dependency gate, plan/window, Time Maps/tiers, rejection/comparator reasons (ADR 0010/0014), and final blocks or shortfall. |
 | `lodo auth google` | credentials | One-time OAuth; stores the refresh token. |
+| `lodo auth keep` | credentials | One-time personal Keep auth; stores an account's master token. |
 
 ### `lodo schedule` reconciles first
 
@@ -59,8 +60,11 @@ pipes, CI, or `--json` runs.
 | `--read-calendar ID` | `schedule`, `forecast`, `refresh` | Repeatable: replaces `calendar.read_calendars` for one run when given at least once. Not persisted. |
 | `--logseq-token TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | One-run Logseq token (overrides file and `LODO_LOGSEQ_TOKEN`). Not persisted. |
 | `--logseq-graph-token NAME=TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | Repeatable per-graph token (overrides file and `LODO_LOGSEQ_TOKEN_<GRAPH>`). Not persisted. |
-| `--keep-token TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | One-run unofficial Keep sync token (overrides file and `LODO_KEEP_TOKEN`). Not persisted. |
-| `--keep-source-token NAME=TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | Repeatable per-source Keep token (overrides file and `LODO_KEEP_TOKEN_<SOURCE>`). Not persisted. |
+| `--keep-token TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | One-run personal Keep master token (overrides file and `LODO_KEEP_TOKEN`). Not persisted. |
+| `--keep-source-token NAME=TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | Repeatable per-source Keep master token (overrides file and `LODO_KEEP_TOKEN_<SOURCE>`). Not persisted. |
+| `--source NAME`, `--email ADDRESS` | `auth keep` | Source name and Google account to authenticate. |
+| `--oauth-token COOKIE` | `auth keep` | Browser `oauth_token` cookie to exchange; otherwise prompted. |
+| `--master-token TOKEN` | `auth keep` | Store a master token minted elsewhere. |
 | `--google-client-id ID`, `--google-client-secret SECRET`, `--google-refresh-token TOKEN` | `check`, `schedule`, `forecast`, `refresh` | One-run Google credentials (override file and `LODO_GOOGLE_*`). Not persisted. |
 | `--google-client-id ID`, `--google-client-secret SECRET` | `auth google` | Client pair for the flow (overrides file and env). |
 | `--google-refresh-token TOKEN` | `auth google` | Store this grant directly without running the browser flow. |

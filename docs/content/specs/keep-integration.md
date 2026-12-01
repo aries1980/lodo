@@ -3,14 +3,28 @@ title: "Keep Integration"
 weight: 81
 ---
 
-> Status: **draft.**
+> Status: **personal accounts implemented; Workspace API not usable yet.**
 
-Google Keep as a task backend, in two flavours: `keep-workspace` (paid
-Google Workspace accounts, official REST API) and `keep-personal` (free
-personal accounts, token sync transport, experimental). They share one
+Google Keep as a task backend comes in two flavours: `keep-personal`
+(free `@gmail.com` accounts, mobile sync transport) and `keep-workspace`
+(paid Google Workspace accounts, official REST API). They share one
 mapping and differ only in transport. See [`backends.md`](./backends.md)
-for how to choose, and [ADR 0026](../ADRs/0026-task-backends-behind-a-graph-seam.md)
-for the architecture.
+for how to choose, [ADR 0026](../ADRs/0026-task-backends-behind-a-graph-seam.md)
+for the architecture, and [ADR 0027](../ADRs/0027-keep-personal-mobile-sync-transport.md)
+for the mobile transport and authentication decisions.
+
+## What works
+
+- Reads Tasks and Time Maps from one or more personal Keep accounts.
+- Unchecked items are `TODO`, checked items are `DONE`.
+- `lodo check`/`forecast`/`schedule` plan from Keep like any other source.
+- The Time Maps note is created on confirmation, and TUI saves write the
+  edited checklist item or outline block back to the right account.
+- Multiple accounts are separate sources, merged in config order.
+
+`keep-workspace` is scaffolding only. The published Keep REST v1 API
+exposes no list-item ids, no labels and no update endpoint, so it cannot
+represent Lodo's task mapping yet. Use `keep-personal` for now.
 
 ## Direction: reads, plus two explicit writes
 
@@ -31,7 +45,7 @@ and [ADR 0017](../ADRs/0017-tui-edits-logseq-blocks-on-explicit-save.md).
   run naming both).
 - One **checklist item** is one Task-candidate block: unchecked is
   `TODO`, checked is `DONE`. The block UUID is `{noteID}#{itemID}`,
-  stable across runs because both halves are Google-issued.
+  stable across runs because both are Keep node ids.
 - Item text carries the same `duration::`, `time-map::`, `priority::`,
   `plan-start::`, `plan-end::`, `scheduled::`, `depends::`, `order::`
   lines Logseq blocks carry; parsing is identical. A `DOING` or
@@ -39,7 +53,9 @@ and [ADR 0017](../ADRs/0017-tui-edits-logseq-blocks-on-explicit-save.md).
   checked items read as complete, exactly like the DONE/CANCELLED gate.
 - Notes carry no page properties, and items have no parents, so
   inheritance is page-level at most and in practice absent: put every
-  property the Task needs on the item itself.
+  property the Task needs on the item itself. Nested Keep items are
+  flattened in display order; Keep's one nesting level does not become a
+  Lodo container.
 - The **Time Maps note** (titled with `logseq.time_maps_page`, default
   `Time Maps`) is a *text* note, not a checklist: one top-level line per
   map, one indented line per window, `default:: true` on exactly one map.
@@ -52,56 +68,111 @@ and [ADR 0017](../ADRs/0017-tui-edits-logseq-blocks-on-explicit-save.md).
 ## Access
 
 One note set per source, filtered by Keep label: `label: lodo` reads only
-notes carrying that label; empty reads every untrashed, unarchived note.
-Sources merge in config order after the Logseq graphs; Time Maps always
-come from the first source overall.
+checklist notes carrying that label; empty reads every visible checklist
+note. Text notes are always visible so the Time Maps page cannot be
+hidden by a label filter. Sources merge in config order after the Logseq
+graphs; Time Maps always come from the first source overall.
 
-## Setup: Keep Workspace (paid account)
+## Setup: personal account
 
-1. In the Google Cloud project that owns your OAuth client, **enable the
-   Keep API** (APIs & Services → Enable APIs → Google Keep API).
-2. Re-run the grant so the new scope is consented:
-   `lodo auth google` (same loopback flow as Calendar; the authorization
-   URL now asks for the `keep` scope too). A Workspace admin's
-   third-party app policy must allow your own client.
-3. Label the notes Lodo should read in Keep (e.g. `lodo`), and title one
-   of them `Time Maps` — or let Lodo create it on confirmation.
-4. Configure one source per note set:
-   ```yaml
-   keep:
-     sources:
-       - name: personal
-         backend: keep-workspace
-         label: lodo
-   ```
-5. Run `lodo check`. A `keep denied access` naming the keep scope means
-   step 2 has not been re-run; a `400 invalid_scope` on a personal
-   `@gmail.com` means this flavour cannot work there — use Keep Personal.
+### 1. Authenticate one account
 
-## Setup: Keep Personal (free account, experimental)
+```sh
+lodo auth keep --source personal --email me@gmail.com
+```
 
-1. Create an app password on the Google account (Account → Security →
-   2-Step Verification → App passwords) and mint the sync token per the
-   printed flow; store it as `LODO_KEEP_TOKEN` (or per source,
-   `LODO_KEEP_TOKEN_<SOURCE>`), or in `credentials.json` under
-   `keep.token` / `keep.sources.<name>.token`.
-2. Set the sync endpoint root: `keep.sync_url` in `config.yaml`, or
-   `LODO_KEEP_SYNC_URL` for one environment. Without it every Keep
-   command fails closed naming this page and issue #29 — it never dials
-   a guessed host.
-3. Same `sources` shape with `backend: keep-personal`, same label rule,
-   same Time Maps title.
-   ```yaml
-   keep:
-     sync_url: https://<sync-host>
-     sources:
-       - name: personal
-         backend: keep-personal
-         label: lodo
-   ```
-4. Run `lodo check`. Expect breakage across Google-side changes: the
-   transport is reverse-engineered, and a dead sync is an operational
-   error with a fix hint, never a silently empty plan.
+The command prints the EmbeddedSetup instructions, accepts the browser
+`oauth_token` cookie, exchanges it for a master token, and stores the
+token with mode `0600`:
+
+```json
+{
+  "keep": {
+    "sources": {
+      "personal": { "token": "aas_et/…", "email": "me@gmail.com" }
+    }
+  }
+}
+```
+
+The master token grants full access to the Google account. Lodo never
+sees the account password or 2FA code, never logs the token, and uses it
+only to mint short-lived Keep OAuth tokens. If it is ever exposed, revoke
+it at `myaccount.google.com/permissions` and run the auth command again.
+App passwords do not work with Keep's mobile protocol.
+
+`--master-token` stores a token minted elsewhere; `--oauth-token` skips
+the prompt.
+
+### 2. Configure the source
+
+```yaml
+keep:
+  sources:
+    - name: personal
+      backend: keep-personal
+      email: me@gmail.com
+      label: lodo
+      # default_time_map: deep-work
+```
+
+`sync_url` is not required: the client talks to Google's production
+mobile endpoint. Set it only for a test or local proxy.
+
+### 3. Verify
+
+```sh
+lodo check
+```
+
+A missing or revoked token fails closed with the `lodo auth keep`
+command to re-run; it never looks like an empty plan.
+
+## Multiple accounts
+
+One source per account. Repeat the auth command with a different source
+name and email:
+
+```sh
+lodo auth keep --source personal --email me@gmail.com
+lodo auth keep --source family   --email family@gmail.com
+```
+
+```yaml
+keep:
+  sources:
+    - name: personal
+      backend: keep-personal
+      email: me@gmail.com
+      label: lodo
+    - name: family
+      backend: keep-personal
+      email: family@gmail.com
+      label: lodo
+      default_time_map: weekends
+```
+
+The accounts stay independent: each source has its own client, token and
+cached node graph. Tasks carry the source name in output and calendar
+metadata. Time Maps come from the first source; cross-source
+`depends::`/`order::` remain unsupported.
+
+Use separate browser profiles or incognito windows while authenticating
+if Google keeps selecting the wrong signed-in account.
+
+## Setup: Keep Workspace (not usable yet)
+
+The official Keep API is Workspace Enterprise only and its published
+schema exposes no list-item ids, no labels and no `notes.patch`. Lodo
+fails closed rather than inventing identity or silently dropping notes.
+The intended setup, once the adapter is reworked, is:
+
+1. Enable the Keep API in the Google Cloud project that owns the OAuth
+   client.
+2. Re-run `lodo auth google` so the `keep` scope is consented.
+3. Configure `backend: keep-workspace` sources.
+
+Do not rely on this flavour yet; use `keep-personal` or Logseq.
 
 ## Unsupported on Keep
 
@@ -109,20 +180,20 @@ Backend limits, not bugs — Lodo reports instead of guessing:
 
 - No hierarchy: no containers (a Task with Task children), no `order::
   sequential` chains, no nearest-ancestor inheritance. Every checklist
-  item is top-level.
+  item is top-level; nested Keep items are flattened.
 - No page properties: `time-map::`, `priority::`, `plan-start/end::`
   defaults cannot be set per note; each item carries its own.
 - No `DOING`/`CANCELLED` states: unchecked is TODO, checked is DONE.
   The words survive in text but change nothing.
-- No stable author-chosen ids: block identity is `{noteID}#{itemID}`,
-  so `depends::` is hand-written against Google-issued ids and only
-  within one note.
+- Block identity is `{noteID}#{itemID}`; `depends::` is hand-written
+  against Keep ids and only within one note.
 - No cross-note `depends::`/`order::`: refs to another note report
   `unknown-dependency`, like cross-graph chains.
-- Time Maps note only: outline text, not checklists; block ids there
-  are session-stable (`{noteID}#L{n}`), not cross-run.
+- Time Maps note only: outline text, not checklists; block ids there are
+  session-stable (`{noteID}#L{n}`), not cross-run.
 - Keep reminders, attachments, collaborators, colors and archive/trash
   states beyond the trashed/archived exclusion are ignored. Trashed and
   archived notes are never read.
-- Personal flavour only: the sync transport may break without warning;
-  re-setup follows the same steps, and failures always name the docs.
+- The mobile protocol is unofficial and can break on Google-side changes.
+  Failures are operational errors with a fix hint, never a silently
+  empty plan.
