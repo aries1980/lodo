@@ -59,7 +59,7 @@ func runAuthKeep(ctx context.Context, opts *options, source, email, masterToken,
 	}
 
 	if strings.TrimSpace(masterToken) == "" {
-		token := strings.TrimSpace(oauthToken)
+		token := normalizeOAuthToken(oauthToken)
 		if token == "" {
 			token = promptOAuthToken(opts, slug, email)
 			if token == "" {
@@ -102,7 +102,7 @@ func promptOAuthToken(opts *options, source, email string) string {
 1. Open https://accounts.google.com/EmbeddedSetup and sign in as %s.
    The page may spin forever afterwards; that is expected.
 2. Open DevTools (F12) -> Application -> Cookies -> https://accounts.google.com
-3. Copy the value of the oauth_token cookie.
+3. Copy the oauth_token value (the whole cookie line works too).
 
 `, email)
 	_, _ = fmt.Fprint(out, "Paste oauth_token: ")
@@ -110,7 +110,27 @@ func promptOAuthToken(opts *options, source, email string) string {
 	if err != nil && err != io.EOF {
 		return ""
 	}
-	return strings.TrimSpace(line)
+	return normalizeOAuthToken(line)
+}
+
+// normalizeOAuthToken accepts the bare oauth_token value, an
+// `oauth_token=...` pair, or a whole Cookie header pasted from DevTools.
+func normalizeOAuthToken(raw string) string {
+	token := strings.TrimSpace(raw)
+	if token == "" {
+		return ""
+	}
+	if len(token) >= 7 && strings.EqualFold(token[:7], "cookie:") {
+		token = strings.TrimSpace(token[7:])
+	}
+	for _, field := range strings.Split(token, ";") {
+		key, value, ok := strings.Cut(field, "=")
+		if ok && strings.TrimSpace(key) == "oauth_token" {
+			token = strings.TrimSpace(value)
+			break
+		}
+	}
+	return strings.Trim(token, `"'`)
 }
 
 func printKeepStored(opts *options, path, source, email string) error {

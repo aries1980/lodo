@@ -42,6 +42,21 @@ func TestAuthKeepStoresPerSourceToken(t *testing.T) {
 	}
 }
 
+func TestNormalizeOAuthToken(t *testing.T) {
+	cases := map[string]string{
+		"oauth2_4/abc-def":                                    "oauth2_4/abc-def",
+		"oauth_token=oauth2_4/abc-def":                        "oauth2_4/abc-def",
+		"Cookie: SID=1; oauth_token=oauth2_4/abc-def; HSID=2": "oauth2_4/abc-def",
+		`"oauth2_4/abc-def"`:                                  "oauth2_4/abc-def",
+		"":                                                    "",
+	}
+	for in, want := range cases {
+		if got := normalizeOAuthToken(in); got != want {
+			t.Errorf("normalizeOAuthToken(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestAuthKeepMasterTokenSkipsExchange(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)

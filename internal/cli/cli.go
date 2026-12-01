@@ -303,7 +303,7 @@ func newAuthCmd(opts *options) *cobra.Command {
 	keepCmd.Flags().StringVar(&keepSource, "source", "", i18n.T("Keep source name from keep.sources[] (e.g. personal)"))
 	keepCmd.Flags().StringVar(&keepEmail, "email", "", i18n.T("Google account for this source (also LODO_KEEP_EMAIL_<SOURCE>)"))
 	keepCmd.Flags().StringVar(&keepMaster, "master-token", "", i18n.T("store this master token directly instead of exchanging an oauth_token cookie"))
-	keepCmd.Flags().StringVar(&keepOAuth, "oauth-token", "", i18n.T("browser accounts.google.com oauth_token cookie to exchange (otherwise prompted)"))
+	keepCmd.Flags().StringVar(&keepOAuth, "oauth-token", "", i18n.T("browser accounts.google.com oauth_token cookie (value or whole cookie line) to exchange; otherwise prompted"))
 	auth.AddCommand(keepCmd)
 
 	return auth
