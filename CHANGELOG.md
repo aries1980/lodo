@@ -3,6 +3,46 @@
 All notable changes to Lodo, generated from the commit history by
 [git-cliff](https://git-cliff.org).
 
+## 0.3.0 - 2026-12-01
+
+### Features
+
+- Support DB graph flavour #32 ([f8c0202](https://github.com/aries1980/lodo/commit/f8c0202439e5eecce02e5830e0672af8421db997))
+- Add personal mobile sync transport #29 ([d1ed834](https://github.com/aries1980/lodo/commit/d1ed834e09ccd1ed16dad3b349352667cdf4dc44))
+- Google Keep backends behind a graph seam #29 ([7e5a9ac](https://github.com/aries1980/lodo/commit/7e5a9acdac744b9cc0f9bddebadca1ab2fb38d73))
+- Fan out graph, calendar, and calendar-write I/O ([c6bad4a](https://github.com/aries1980/lodo/commit/c6bad4a114cee5c9be9257c588470d4e47cfd65a))
+- Pin the scheduling clock with a hidden --now/LODO_NOW ([fb8710f](https://github.com/aries1980/lodo/commit/fb8710f795c01f61f41faa90f30b6e43e4a1d063))
+- Centralize and version the --json result schema ([e24383a](https://github.com/aries1980/lodo/commit/e24383aca2c3f496bbe63fbbb771657da34e99f1))
+- Selectable ui.theme schemes with theme files, concrete default ([74c0039](https://github.com/aries1980/lodo/commit/74c00394e5a970194f2f57e7dbb301df48b3ed94))
+- Bare lodo opens a validated $EDITOR task TUI ([5c01f78](https://github.com/aries1980/lodo/commit/5c01f78e093c4e11d819fd3ab3f7254282f0090d))
+
+### Bug fixes
+
+- Guard graph writes and TUI save validation #32 ([d50a05d](https://github.com/aries1980/lodo/commit/d50a05d33cdc394874e6bd4240d24a3915642616))
+- Assert hollow behavior steps, tighten calendar 404 mapping and bound parser recursion #32 ([de42cc9](https://github.com/aries1980/lodo/commit/de42cc9b3425acf474e5870529ffcaebbf8a419a))
+- Accept a pasted keep cookie line #29 ([12df39b](https://github.com/aries1980/lodo/commit/12df39bca7b366f7d6438e6b8beb04a1c99d101e))
+- Negotiate HTTP/2 with Google auth #29 ([80b5aa5](https://github.com/aries1980/lodo/commit/80b5aa546b3e8ae861ec9914507719a7104a4a1f))
+- Bind calendar state, gate Keep reads, and preserve active blocks #30 ([9d028d2](https://github.com/aries1980/lodo/commit/9d028d2a160738ffd79384c419464f000a017a0d))
+- Emit explain dispositions in the shared wire shape ([7fc922e](https://github.com/aries1980/lodo/commit/7fc922e3c377fd954ed6db1b2d03690afc7b6994))
+- Warn once for invalid ui.theme in check without calendar ([0e7b08c](https://github.com/aries1980/lodo/commit/0e7b08c7c7cf4b99bcd0116690e902c8b6d91475))
+
+### Documentation
+
+- Authoring guidance for lists, cards and labels #29 ([2d52d74](https://github.com/aries1980/lodo/commit/2d52d744d12cfdbdcd99af47b4c32e419ec778c7))
+- Note the browserless auth path #29 ([31b6581](https://github.com/aries1980/lodo/commit/31b6581913149745c89e9c5ad4ca858ff5757928))
+- Document personal auth and multiple accounts #29 ([64154da](https://github.com/aries1980/lodo/commit/64154da10f7318dce59cae0bb6e7b29ed651b345))
+- Document the pinned scheduling clock ([b6db2d8](https://github.com/aries1980/lodo/commit/b6db2d8396ddd6ed34e6611caf58b3883ea8fbea))
+- Document the JSON wire boundary (ADR 0023) ([f21de12](https://github.com/aries1980/lodo/commit/f21de127b60bfb1922e172b3241853013f5f0336))
+- Record the TUI as a place intent is authored ([5802a98](https://github.com/aries1980/lodo/commit/5802a98aebb3963253b93d343c3aeaf19568ac68))
+
+### Maintenance
+
+- Bump golangci/golangci-lint-action from 8 to 9 (#26) ([7ef1d3d](https://github.com/aries1980/lodo/commit/7ef1d3dc2b884312ce6bcca0d377af5c460f7e61))
+- Bump golang.org/x/oauth2 from 0.37.0 to 0.38.0 (#27) ([fee31a5](https://github.com/aries1980/lodo/commit/fee31a550fbf4cebd9526ea5d8a020ae5527c4b1))
+- Bump modernc.org/sqlite from 1.61.1 to 1.63.0 (#31) ([5876ebe](https://github.com/aries1980/lodo/commit/5876ebe9a5af37bee9c061a846d1a2fb8ca0bff4))
+
+[Full changelog](https://github.com/aries1980/lodo/compare/0.2.1...0.3.0)
+
 ## 0.2.1 - 2026-11-15
 
 ### Features
