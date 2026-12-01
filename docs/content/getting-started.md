@@ -30,6 +30,16 @@ All tooling runs in containers — no local Go install needed:
 
 Time Map format and tiers: [Time Maps](specs/time-maps.md).
 
+{{< hint type="info" title="Using Google Keep instead" >}}
+`keep-personal` is an alternative backend for personal `@gmail.com`
+accounts: each checklist item is a Task, each list note a page, and a Keep
+label selects the notes Lodo reads. It is flat — no containers, no
+inheritance, no `depends::` — and write-enabled `lodo schedule` is blocked
+while the transport is unverified. Authoring guide:
+[Entering Tasks in Keep](guides/entering-tasks-keep.md); mapping and setup:
+[Keep Integration](specs/keep-integration.md).
+{{< /hint >}}
+
 ## 3. Google — one-time OAuth
 
 Create a **Desktop app** OAuth client (Calendar API enabled, redirect

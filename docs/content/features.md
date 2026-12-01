@@ -22,9 +22,10 @@ flowchart LR
     LODO <-->|assignments| DB
 ```
 
-* **Logseq and the TUI are the interfaces for intent.** Tasks and Time Maps live in
-  the graph. The TUI authors a Task and writes the block on save. A missing Time
-  Maps page is created on confirmation. The Schedule is not written back.
+* **Logseq, Google Keep and the TUI are the interfaces for intent.** Tasks and
+  Time Maps live in the backend. The TUI authors a Task and writes the block on
+  save. A missing Time Maps page is created on confirmation. The Schedule is
+  not written back to any backend.
 * **The Schedule lives in SQLite.** The calendar is a projection of it.
 * **A CLI you invoke.** `check`, `forecast`, `schedule`, `refresh`, `explain <query>`,
   `auth google`. Cron calling `lodo schedule` is the intended deployment; `explain`
@@ -32,6 +33,21 @@ flowchart LR
 
 See [Specifications](specs/) for the full language — start with the
 [Glossary](specs/glossary.md) — and [Guides](../guides/) for task entry.
+
+## Task backends
+
+Intent lives in one or more **task backends**, merged into one Schedule:
+
+* **Logseq** (default) — full hierarchy, native markers, `depends::`,
+  page-level property inheritance.
+* **Google Keep Personal** (`keep-personal`) — checklist items are Tasks,
+  one label-filtered note set per source, multiple accounts supported. Flat:
+  no containers, no `depends::`, no inheritance; each item carries its own
+  properties. Write-enabled `schedule` is blocked while the unofficial
+  transport is unverified.
+
+See [Backends](specs/backends.md), [Keep Integration](specs/keep-integration.md)
+and [Entering Tasks in Keep](guides/entering-tasks-keep.md).
 
 ## Tasks, Plans, Pins
 
@@ -48,7 +64,7 @@ Spec: [Tasks](specs/tasks.md), [Scheduling](specs/scheduling.md).
 ## Time Maps — which hours of the week
 
 Named weekly patterns (`Deep Work`, `Errands`, `Weekends`), authored on the
-`Time Maps` page in the graph:
+`Time Maps` page: a graph page in Logseq, a text note in Keep.
 
 ```markdown
 - Deep Work
@@ -60,7 +76,8 @@ Named weekly patterns (`Deep Work`, `Errands`, `Weekends`), authored on the
 
 Each window carries a tier: green first, then yellow, then red.
 A Task names its maps with `time-map:: deep-work` (or inherits from parent
-blocks / page / default map) and spills into the default map when full.
+blocks / page / default map in Logseq) and spills into the default map when
+full.
 
 Spec: [Time Maps](specs/time-maps.md).
 

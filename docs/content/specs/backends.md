@@ -34,16 +34,18 @@ for why the seam looks like this.
   HTTP reads. Use it unless you want your Tasks in Keep.
 - **Keep Personal** fits personal `@gmail.com` accounts. Checklist items
   are Tasks; one label-filtered note set is one source. Multiple accounts
-  are separate sources. The transport is unofficial, so budget for
-  re-authentication if Google changes it. Write-enabled `lodo schedule` is
-  blocked until the transport is verified (`lodo forecast`, `lodo check`,
-  and `lodo schedule --dry-run` remain supported).
+  are separate sources. Each item carries its own properties: there is no
+  inheritance, no hierarchy, and no usable `depends::`/`order::`. The
+  transport is unofficial, so budget for re-authentication if Google
+  changes it. Write-enabled `lodo schedule` is blocked until the transport
+  is verified (`lodo forecast`, `lodo check`, and `lodo schedule --dry-run`
+  remain supported).
 - **Keep Workspace** is not usable yet; the official API does not expose
   list-item ids, labels or note updates.
 
 Backends mix freely: `logseq.graphs` and `keep.sources` merge into one
 run, ordered Logseq-first, then Keep. Canonical Time Maps still come from
-the first source; cross-source `depends::`/`order::` stay unsupported,
+the first source; cross-source dependencies and chains stay unsupported,
 like cross-graph chains today.
 
 ## Keep limitations (both flavours)
@@ -52,12 +54,13 @@ Keep has no hierarchy, no markers beyond checked/unchecked, no per-item
 ids you choose, and no page properties. The full list lives in
 [`keep-integration.md`](./keep-integration.md#unsupported-on-keep): read
 it before moving Tasks to Keep, because several Logseq shapes
-(containers, sequential chains, `DOING`/`CANCELLED`, `depends::` across
-notes) do not survive the move.
+(containers, sequential chains, `DOING`/`CANCELLED`, `depends::` between
+items) do not survive the move.
 
 ## Setup
 
 - Logseq: [`logseq-integration.md`](./logseq-integration.md) and
   [`configuration.md`](./configuration.md).
 - Keep Personal, step by step with multiple accounts:
-  [`keep-integration.md`](./keep-integration.md).
+  [`keep-integration.md`](./keep-integration.md), and the authoring
+  walkthrough: [Entering Tasks in Keep](../guides/entering-tasks-keep.md).

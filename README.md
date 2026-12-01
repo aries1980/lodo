@@ -135,8 +135,11 @@ demand. The pages:
 - [`docs/content/specs/scheduling.md`](docs/content/specs/scheduling.md) — ordering, objective, infeasibility.
 - [`docs/content/specs/calendar.md`](docs/content/specs/calendar.md) — Google Calendar integration.
 - [`docs/content/specs/logseq-integration.md`](docs/content/specs/logseq-integration.md) — reading the graph.
+- [`docs/content/specs/keep-integration.md`](docs/content/specs/keep-integration.md) — Google Keep mapping, labels, and setup.
 - [`docs/content/specs/configuration.md`](docs/content/specs/configuration.md) — config and secrets.
 - [`docs/content/specs/cli.md`](docs/content/specs/cli.md) — commands and flags.
+- [`docs/content/guides/entering-tasks.md`](docs/content/guides/entering-tasks.md) — writing Tasks in Logseq.
+- [`docs/content/guides/entering-tasks-keep.md`](docs/content/guides/entering-tasks-keep.md) — writing Tasks in Keep.
 - [`docs/content/ADRs/`](docs/content/ADRs/) — the decisions worth remembering, with reasons.
 
 ## Previewing the documentation site
