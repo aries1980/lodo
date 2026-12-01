@@ -1,6 +1,7 @@
 package keep
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,9 @@ func TestOutlineRoundTrip(t *testing.T) {
 		t.Fatalf("props: %v", tree[0].PropsText)
 	}
 	back := RenderTextNote(tree)
+	if strings.Count(back, "default::") != 1 {
+		t.Fatalf("property rendered twice: %q", back)
+	}
 	again := ParseTextNote("notes/1", back)
 	if len(again) != 2 || len(again[0].Children) != 2 || again[0].PropsText["default"] != "true" {
 		t.Fatalf("round trip: %q", back)

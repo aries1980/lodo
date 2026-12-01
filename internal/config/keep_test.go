@@ -18,6 +18,7 @@ keep:
   sources:
     - name: personal
       backend: keep-personal
+      email: me@gmail.com
       label: lodo
       default_time_map: deep-work
     - name: shared
@@ -40,6 +41,9 @@ func TestKeepSourcesLoad(t *testing.T) {
 	}
 	if cfg.Keep.SyncURL != "https://sync.example" {
 		t.Fatalf("SyncURL = %q", cfg.Keep.SyncURL)
+	}
+	if got := cfg.Keep.Sources[0].Email; got != "me@gmail.com" {
+		t.Fatalf("Email = %q", got)
 	}
 	if got := cfg.SourceDefault("personal"); got != "deep-work" {
 		t.Fatalf("SourceDefault(personal) = %q", got)
@@ -156,6 +160,30 @@ func TestTokenForKeepSource(t *testing.T) {
 	}
 	if c.HasAnyKeepToken() != true {
 		t.Fatal("HasAnyKeepToken must be true")
+	}
+}
+
+func TestEmailForKeepSource(t *testing.T) {
+	t.Setenv("LODO_KEEP_EMAIL", "fallback@example.com")
+	t.Setenv("LODO_KEEP_EMAIL_PERSONAL", " personal@example.com ")
+	c := config.Credentials{
+		Keep: config.KeepCredentials{
+			Sources: map[string]config.KeepSourceCredentials{
+				"shared": {Email: "file-shared@example.com"},
+			},
+		},
+	}
+	if got := c.EmailForKeepSource("personal"); got != "personal@example.com" {
+		t.Fatalf("personal email = %q, want trimmed env", got)
+	}
+	if got := c.EmailForKeepSource("SHARED"); got != "file-shared@example.com" {
+		t.Fatalf("shared email = %q, want file", got)
+	}
+	if got := c.EmailForKeepSource("other"); got != "fallback@example.com" {
+		t.Fatalf("other email = %q, want global fallback", got)
+	}
+	if got := config.KeepEmailEnvVar("my-notes"); got != "LODO_KEEP_EMAIL_MY_NOTES" {
+		t.Fatalf("env var = %q", got)
 	}
 }
 
