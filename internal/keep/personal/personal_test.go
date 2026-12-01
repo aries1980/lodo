@@ -2,6 +2,7 @@ package personal
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -176,6 +177,34 @@ func newTestClient(t *testing.T, fk *fakeKeep, label string) *Client {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// TestDefaultHTTPClientNegotiatesHTTP2 pins the ALPN behaviour the Android
+// auth endpoint requires. Without an ALPN offer Google answers with an HTTP/2
+// connection preface, which Go reports as a malformed HTTP response.
+func TestDefaultHTTPClientNegotiatesHTTP2(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := defaultHTTPClient(5 * time.Second)
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport type %T", client.Transport)
+	}
+	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // self-signed test server
+
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("negotiated %s, want HTTP/2", resp.Proto)
+	}
 }
 
 func TestAuthExchange(t *testing.T) {

@@ -3,7 +3,6 @@ package personal
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -204,24 +203,17 @@ func authFailure(prefix string, values url.Values) error {
 	}
 }
 
-// defaultHTTPClient builds the transport the Android auth endpoint expects:
-// no ALPN/HTTP2 offer, ordinary certificate validation, and session tickets
-// left at the Go defaults. The mobile notes API shares it.
+// defaultHTTPClient builds the client the Android auth endpoint and the
+// mobile notes API expect. It must keep ALPN and HTTP/2 enabled: Google's
+// frontend answers an ALPN-less TLS connection with an HTTP/2 connection
+// preface, which an HTTP/1.1 parser reports as a malformed response.
 func defaultHTTPClient(timeout time.Duration) *http.Client {
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return &http.Client{Timeout: timeout}
 	}
 	tr := transport.Clone()
-	tr.ForceAttemptHTTP2 = false
-	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
-	if tr.TLSClientConfig == nil {
-		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	} else {
-		cfg := tr.TLSClientConfig.Clone()
-		cfg.MinVersion = tls.VersionTLS12
-		tr.TLSClientConfig = cfg
-	}
+	tr.ForceAttemptHTTP2 = true
 	return &http.Client{Timeout: timeout, Transport: tr}
 }
 
