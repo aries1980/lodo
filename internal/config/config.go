@@ -43,7 +43,7 @@ type UI struct {
 }
 
 // Logseq flavour selection: which graph API the adapter speaks.
-// FlavourAuto detects per response (tolerant reads); file and db pin one.
+// FlavourAuto detects unambiguous response shapes; file and db pin one.
 const (
 	FlavourAuto = "auto"
 	FlavourFile = "file"
@@ -61,8 +61,9 @@ type Logseq struct {
 	// certificate. It is machine-bound, so it lives in the file (ADR 0005),
 	// never as a flag: whoever wrote the config accepted that certificate.
 	Insecure bool `yaml:"insecure"`
-	// Flavour selects the graph API: auto (detect per response), file
-	// (file-based graph), or db (DB graph). Empty means auto.
+	// Flavour selects the graph API: auto (detect response shapes), file
+	// (file-based graph), or db (DB graph). Auto refuses writes until it
+	// has identified the graph. Empty means auto.
 	Flavour string `yaml:"flavour"`
 	// Graphs lists the Logseq graphs to merge, in priority order. Empty
 	// means single-graph mode (APIURL alone). When non-empty, each entry

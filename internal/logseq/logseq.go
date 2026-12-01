@@ -10,8 +10,8 @@
 // The Client is an interface with one behaviour per graph flavour: the
 // file-based graph (Logseq OG) and the DB graph (Logseq DB 2.x). One
 // apiClient speaks both via tolerant decoding (content/title,
-// marker/Status, plain/namespaced properties); the configured flavour
-// (auto/file/db) only tunes write args and probe diagnostics. The
+// marker/Status, plain/namespaced properties); auto detects response
+// shapes and requires a known flavour before writes. The
 // adapter must stay a swap, not a rewrite of everything above it, so it
 // exposes dumb query primitives with no domain logic: what to read (all
 // pages, page properties, block trees) is decided by the caller, and the

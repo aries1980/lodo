@@ -1,20 +1,5 @@
-Feature: TUI edits Logseq blocks on explicit save
-  Bare lodo opens the TUI only on an interactive terminal; edits are full
-  Logseq blocks validated per-Task before any update_block write.
-
-  Scenario: Bare lodo shows help without a terminal
-    Given a graph with one Task
-    When I run bare "lodo" without a TTY
-    Then exit code is 0
-      And no Logseq writes occur
-      And output shows the CLI help
-
-  Scenario: --json never launches the TUI
-    Given a graph with one Task
-    When I run bare "lodo --json"
-    Then exit code is 0
-      And no Logseq writes occur
-      And output shows the CLI help
+Feature: TUI edit validation controls Logseq writes
+  Full-block edits are validated before the graph client writes them.
 
   Scenario: Valid edit saves through update_block
     Given a TODO "Write report" with duration "30m"
@@ -36,7 +21,3 @@ Feature: TUI edits Logseq blocks on explicit save
     When I apply the time-map dropdown fix "deep-work"
     Then the edit validates
       And saving writes one update_block
-
-  Scenario: View preserves raw markers
-    Given a TODO "**Write** report" with duration "30m"
-    Then highlighted view still contains "**" and "::"

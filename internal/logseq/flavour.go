@@ -1,8 +1,8 @@
 package logseq
 
 // Flavour names which graph API the adapter speaks. The file-based graph
-// is Logseq OG; the DB graph is Logseq DB 2.x. Auto detects per response
-// by accepting both shapes.
+// is Logseq OG; the DB graph is Logseq DB 2.x. Auto detects unambiguous
+// response shapes and refuses writes while the shape is unknown.
 const (
 	FlavourAuto = "auto"
 	FlavourFile = "file"
@@ -17,8 +17,8 @@ const (
 )
 
 // BackendForFlavour maps a configured flavour to its probe backend id.
-// Auto reports as the file id until a response proves otherwise; the
-// adapter normalizes both shapes either way.
+// Auto uses the file id for the initial probe; the client detects response
+// shapes separately before allowing writes.
 func BackendForFlavour(flavour string) string {
 	if flavour == FlavourDB {
 		return BackendDB

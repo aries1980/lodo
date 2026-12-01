@@ -30,6 +30,39 @@ type blockDTO struct {
 	Children  []*blockDTO    `json:"children"`
 }
 
+func pageResponseFlavour(d *pageDTO) string {
+	hasFileShape := strings.TrimSpace(d.Name) != "" || strings.TrimSpace(d.OriginalName) != ""
+	hasDBShape := strings.TrimSpace(d.Title) != ""
+	if hasFileShape == hasDBShape {
+		return FlavourAuto
+	}
+	if hasDBShape {
+		return FlavourDB
+	}
+	return FlavourFile
+}
+
+func blockResponseFlavour(d *blockDTO) string {
+	hasFileShape := d.Content != nil || d.Marker != nil
+	hasDBShape := d.Title != nil || hasStatusProperty(d.Props) || hasStatusProperty(d.PropsText)
+	if hasFileShape == hasDBShape {
+		return FlavourAuto
+	}
+	if hasDBShape {
+		return FlavourDB
+	}
+	return FlavourFile
+}
+
+func hasStatusProperty(props map[string]any) bool {
+	for key := range props {
+		if strings.EqualFold(normalizePropKey(key), "status") {
+			return true
+		}
+	}
+	return false
+}
+
 // normalizePage maps a DTO to the canonical Page: the first non-empty of
 // name/originalName/title wins, preserving the file adapter's behaviour
 // (name first) while accepting DB rows that only carry a title.

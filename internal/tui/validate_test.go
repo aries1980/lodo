@@ -97,6 +97,107 @@ func TestValidateEditedRejectsUnknownTimeMapThenPatchFixes(t *testing.T) {
 	}
 }
 
+func TestValidateEditedDoesNotMatchLongerBlockIDPrefix(t *testing.T) {
+	d := testData()
+	target := &logseq.Block{
+		UUID:    "listItems/1",
+		Content: "TODO Target\nduration:: 30m",
+		Marker:  "TODO",
+	}
+	other := &logseq.Block{
+		UUID:    "listItems/10",
+		Content: "TODO Other\nduration:: banana",
+		Marker:  "TODO",
+	}
+	input := d.Inputs[""]
+	input.Trees["2026-01-01"] = []*logseq.Block{target, other}
+	d.Inputs[""] = input
+	d.GraphOf = map[string]string{target.UUID: ""}
+
+	_, issues, ok := ValidateEdited(&d, target.UUID, "TODO Target updated\nduration:: 45m")
+	if !ok {
+		t.Fatalf("issue for %q blocked %q: %+v", other.UUID, target.UUID, issues)
+	}
+}
+
+func TestValidateEditedMissingBlockReturnsVisibleIssue(t *testing.T) {
+	d := testData()
+	delete(d.GraphOf, "task-1")
+
+	_, issues, ok := ValidateEdited(&d, "task-1", "TODO Write the note\nduration:: 30m")
+	if ok || len(issues) == 0 {
+		t.Fatalf("ValidateEdited() = (%v, %v), want a visible validation failure", ok, issues)
+	}
+}
+
+func TestIssueReferencesBlockMatchesContextAndDetailExactly(t *testing.T) {
+	tests := []struct {
+		name  string
+		issue resolve.Issue
+		want  bool
+	}{
+		{
+			name:  "context exact",
+			issue: resolve.Issue{Context: "page 2026-01-01, block listItems/1"},
+			want:  true,
+		},
+		{
+			name:  "detail exact",
+			issue: resolve.Issue{Context: "block another", Detail: "depends:: listItems/1."},
+			want:  true,
+		},
+		{
+			name:  "longer id in context",
+			issue: resolve.Issue{Context: "page 2026-01-01, block listItems/10"},
+			want:  false,
+		},
+		{
+			name:  "longer id in detail",
+			issue: resolve.Issue{Context: "block another", Detail: "depends:: listItems/10"},
+			want:  false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := issueReferencesBlock(tt.issue, "listItems/1"); got != tt.want {
+				t.Fatalf("issueReferencesBlock() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateEditedRejectsDemotionAndMissingDuration(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "demote to DONE", content: "DONE Write the note\nduration:: 30m"},
+		{name: "TODO without duration", content: "TODO Write the note"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testData()
+			_, issues, ok := ValidateEdited(&d, "task-1", tt.content)
+			if ok || len(issues) == 0 {
+				t.Fatalf("ValidateEdited() = (%v, %v), want a visible validation failure", ok, issues)
+			}
+		})
+	}
+}
+
+func TestStripHintLinesStripsIndentedHints(t *testing.T) {
+	content := "TODO Write the note\nduration:: 30m\n  # lodo-tui: editor hint"
+	got := stripHintLines(content)
+	if strings.Contains(got, "lodo-tui:") {
+		t.Fatalf("hint line survived stripping:\n%s", got)
+	}
+	d := testData()
+	_, issues, ok := ValidateEdited(&d, "task-1", content)
+	if !ok {
+		t.Fatalf("indented hint caused validation failure: %+v", issues)
+	}
+}
+
 func TestHighlightPreservesRaw(t *testing.T) {
 	in := "TODO **Write** the note\nduration:: 30m\n[[Link]] ((12345678-1234-1234-1234-123456789012))"
 	out := Highlight(in, theme.For(theme.Concrete))

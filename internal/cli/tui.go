@@ -30,10 +30,10 @@ func runTUI(ctx context.Context, opts *options, ov configOverrides) error {
 	if err != nil {
 		return fail(err)
 	}
-	reload := func() (tui.Data, error) {
+	reload := func(ctx context.Context) (tui.Data, error) {
 		return tui.Load(ctx, cmd.cfg, cmd.sources)
 	}
-	if err := tui.RunProgram(data, reload, cmd.theme); err != nil {
+	if err := tui.RunProgram(ctx, data, reload, cmd.theme); err != nil {
 		return fail(err)
 	}
 	cmd.finish(nil)

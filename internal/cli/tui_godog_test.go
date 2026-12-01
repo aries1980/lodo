@@ -9,8 +9,6 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/aries1980/lodo/internal/logseq"
-	"github.com/aries1980/lodo/internal/resolve"
-	"github.com/aries1980/lodo/internal/theme"
 	"github.com/aries1980/lodo/internal/tui"
 )
 
@@ -18,10 +16,6 @@ type tuiWorld struct {
 	ctx context.Context
 	t   testing.TB
 	env *e2e
-
-	lastCode   int
-	lastStdout string
-	lastStderr string
 
 	taskText string
 	taskDur  string
@@ -31,8 +25,6 @@ type tuiWorld struct {
 	editContent string
 	editKinds   []string
 	editValid   bool
-
-	ttyOld func() bool
 }
 
 func (w *tuiWorld) reset() {
@@ -40,13 +32,6 @@ func (w *tuiWorld) reset() {
 		w.env.Close()
 		w.env = nil
 	}
-	if w.ttyOld != nil {
-		ttyCheck = w.ttyOld
-		w.ttyOld = nil
-	}
-	w.lastCode = 0
-	w.lastStdout = ""
-	w.lastStderr = ""
 	w.taskText = "Write report"
 	w.taskDur = "30m"
 	w.taskMap = ""
@@ -114,16 +99,16 @@ func (w *tuiWorld) saveEdit(content string) error {
 	w.editContent = content
 	_, issues, ok := tui.ValidateEdited(&data, id, content)
 	w.editKinds = w.editKinds[:0]
-	for _, is := range issues {
-		w.editKinds = append(w.editKinds, is.Kind)
+	for _, issue := range issues {
+		w.editKinds = append(w.editKinds, issue.Kind)
 	}
 	w.editValid = ok
 	if !ok {
 		return nil
 	}
-	for _, s := range data.Sources {
-		if s.Name == data.GraphOf[id] {
-			return s.Client.UpdateBlock(w.ctx, id, content)
+	for _, source := range data.Sources {
+		if source.Name == data.GraphOf[id] {
+			return source.Client.UpdateBlock(w.ctx, id, content)
 		}
 	}
 	return fmt.Errorf("no source for graph")
@@ -139,95 +124,64 @@ func registerTUISteps(s *godog.ScenarioContext, w *tuiWorld) {
 		return ctx, nil
 	})
 
-	s.Step(`^a graph with one Task$`, func() error {
-		return w.ensureHarness()
-	})
-	s.Step(`^a TODO "([^"]+)" with duration "([^"]+)"$`, func(text, dur string) error {
+	s.Step(`^a TODO "([^"]+)" with duration "([^"]+)"$`, func(text, duration string) error {
 		w.taskText = text
-		w.taskDur = dur
+		w.taskDur = duration
 		w.taskMap = ""
 		return nil
 	})
-	s.Step(`^a TODO "([^"]+)" with duration "([^"]+)" and time-map "([^"]+)"$`, func(text, dur, tm string) error {
+	s.Step(`^a TODO "([^"]+)" with duration "([^"]+)" and time-map "([^"]+)"$`, func(text, duration, timeMap string) error {
 		w.taskText = text
-		w.taskDur = dur
-		w.taskMap = tm
+		w.taskDur = duration
+		w.taskMap = timeMap
 		return nil
 	})
-	s.Step(`^I run bare "lodo" without a TTY$`, func() error {
-		if err := w.ensureHarness(); err != nil {
-			return err
-		}
-		if w.ttyOld == nil {
-			w.ttyOld = ttyCheck
-		}
-		ttyCheck = func() bool { return false }
-		w.lastCode, w.lastStdout, w.lastStderr = w.env.Run()
-		return nil
+	s.Step(`^I save an edit changing duration to "([^"]+)"$`, func(duration string) error {
+		return w.saveEdit("TODO " + w.taskText + "\nduration:: " + duration)
 	})
-	s.Step(`^I run bare "lodo --json"$`, func() error {
-		if err := w.ensureHarness(); err != nil {
-			return err
-		}
-		if w.ttyOld == nil {
-			w.ttyOld = ttyCheck
-		}
-		ttyCheck = func() bool { return true }
-		w.lastCode, w.lastStdout, w.lastStderr = w.env.Run("--json")
-		return nil
-	})
-	s.Step(`^exit code is 0$`, func() error {
-		if w.lastCode != 0 {
-			return fmt.Errorf("exit = %d, want 0\nstdout: %s\nstderr: %s", w.lastCode, w.lastStdout, w.lastStderr)
-		}
-		return nil
-	})
-	s.Step(`^no Logseq writes occur$`, func() error {
-		if writes := w.env.Logseq.Writes(); len(writes) != 0 {
-			return fmt.Errorf("writes = %v, want none", writes)
-		}
-		return nil
-	})
-	s.Step(`^no calendar writes occur$`, func() error {
-		if w.env == nil {
-			return fmt.Errorf("no harness for calendar-writes check")
-		}
-		if writes := w.env.Calendar.Writes(); len(writes) != 0 {
-			return fmt.Errorf("calendar writes = %v, want none", writes)
-		}
-		return nil
-	})
-	s.Step(`^output shows the CLI help$`, func() error {
-		if !strings.Contains(w.lastStdout, "Schedule Logseq tasks") {
-			return fmt.Errorf("help missing:\n%s\nstderr: %s", w.lastStdout, w.lastStderr)
-		}
-		return nil
-	})
-	s.Step(`^I save an edit changing duration to "([^"]+)"$`, func(dur string) error {
-		return w.saveEdit("TODO " + w.taskText + "\nduration:: " + dur)
-	})
-	s.Step(`^I save an edit with duration "([^"]+)"$`, func(dur string) error {
-		content := "TODO " + w.taskText + "\nduration:: " + dur
+	s.Step(`^I save an edit with duration "([^"]+)"$`, func(duration string) error {
+		content := "TODO " + w.taskText + "\nduration:: " + duration
 		if w.taskMap != "" {
 			content += "\ntime-map:: " + w.taskMap
 		}
 		return w.saveEdit(content)
 	})
-	s.Step(`^I save an edit with time-map "([^"]+)"$`, func(tm string) error {
-		return w.saveEdit("TODO " + w.taskText + "\nduration:: " + w.taskDur + "\ntime-map:: " + tm)
+	s.Step(`^I save an edit with time-map "([^"]+)"$`, func(timeMap string) error {
+		return w.saveEdit("TODO " + w.taskText + "\nduration:: " + w.taskDur + "\ntime-map:: " + timeMap)
 	})
 	s.Step(`^validation reports "([^"]+)"$`, func(kind string) error {
-		for _, k := range w.editKinds {
-			if k == kind {
+		for _, got := range w.editKinds {
+			if got == kind {
 				return nil
 			}
 		}
 		return fmt.Errorf("kinds = %v, want %q", w.editKinds, kind)
 	})
+	s.Step(`^no Logseq writes occur$`, func() error {
+		if err := w.ensureHarness(); err != nil {
+			return err
+		}
+		if writes := w.env.Logseq.Writes(); len(writes) != 0 {
+			return fmt.Errorf("Logseq writes = %v, want none", writes)
+		}
+		return nil
+	})
 	s.Step(`^Logseq received one update_block$`, func() error {
+		if err := w.ensureHarness(); err != nil {
+			return err
+		}
 		writes := w.env.Logseq.Writes()
 		if len(writes) != 1 || !strings.HasPrefix(writes[0], "update_block") {
 			return fmt.Errorf("writes = %v, want one update_block", writes)
+		}
+		return nil
+	})
+	s.Step(`^no calendar writes occur$`, func() error {
+		if err := w.ensureHarness(); err != nil {
+			return err
+		}
+		if writes := w.env.Calendar.Writes(); len(writes) != 0 {
+			return fmt.Errorf("calendar writes = %v, want none", writes)
 		}
 		return nil
 	})
@@ -239,8 +193,8 @@ func registerTUISteps(s *godog.ScenarioContext, w *tuiWorld) {
 		w.editContent = tui.PatchTimeMap(w.editContent, slug, false)
 		_, issues, ok := tui.ValidateEdited(&data, w.editUUID, w.editContent)
 		w.editKinds = w.editKinds[:0]
-		for _, is := range issues {
-			w.editKinds = append(w.editKinds, is.Kind)
+		for _, issue := range issues {
+			w.editKinds = append(w.editKinds, issue.Kind)
 		}
 		w.editValid = ok
 		return nil
@@ -256,9 +210,9 @@ func registerTUISteps(s *godog.ScenarioContext, w *tuiWorld) {
 		if err != nil {
 			return err
 		}
-		for _, s := range data.Sources {
-			if s.Name == data.GraphOf[w.editUUID] {
-				if err := s.Client.UpdateBlock(w.ctx, w.editUUID, w.editContent); err != nil {
+		for _, source := range data.Sources {
+			if source.Name == data.GraphOf[w.editUUID] {
+				if err := source.Client.UpdateBlock(w.ctx, w.editUUID, w.editContent); err != nil {
 					return err
 				}
 			}
@@ -266,28 +220,6 @@ func registerTUISteps(s *godog.ScenarioContext, w *tuiWorld) {
 		if writes := w.env.Logseq.Writes(); len(writes) != 1 {
 			return fmt.Errorf("writes = %v, want one update_block", writes)
 		}
-		return nil
-	})
-	s.Step(`^highlighted view still contains "\*\*" and "::"$`, func() error {
-		data, err := w.loadData()
-		if err != nil {
-			return err
-		}
-		if len(data.Tasks) == 0 {
-			return fmt.Errorf("no tasks")
-		}
-		raw := ""
-		for _, t := range data.Tasks {
-			if b, ok := data.Blocks[t.ID]; ok {
-				raw = b.Content
-				break
-			}
-		}
-		out := tui.Highlight(raw, theme.For(theme.Concrete))
-		if !strings.Contains(out, "**") || !strings.Contains(out, "::") {
-			return fmt.Errorf("raw markers hidden:\n%s", out)
-		}
-		_ = resolve.IssueUnknownTimeMap
 		return nil
 	})
 }

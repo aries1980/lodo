@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/wire"
 )
 
@@ -81,6 +82,42 @@ func TestScheduleDryRunEqualsForecast(t *testing.T) {
 	}
 	if got := e.Calendar.WriteCount(); got != 0 {
 		t.Fatalf("dry-run issued %d writes, want 0", got)
+	}
+}
+
+func TestScheduleDryRunStrictFailsOnShortfallsWithoutWrites(t *testing.T) {
+	e := mustE2E(t, e2eOptions{
+		Google: true,
+		Tasks: []*logseq.Block{{
+			UUID:       "strict-task",
+			Content:    "TODO Task without eligible time",
+			Marker:     "TODO",
+			Properties: map[string]any{"duration": "30m"},
+		}},
+		Maps: []*logseq.Block{{
+			UUID:       "empty-map",
+			Content:    "Empty",
+			Properties: map[string]any{"default": true},
+		}},
+	})
+
+	code, out, errOut := e.Run("--json", "schedule", "--dry-run", "--strict")
+	if code != codeValidation {
+		t.Fatalf("dry-run strict exit = %d, want %d (stderr %q, stdout %q)", code, codeValidation, errOut, out)
+	}
+	if got := e.Calendar.WriteCount(); got != 0 {
+		t.Fatalf("dry-run strict issued %d calendar writes, want 0", got)
+	}
+}
+
+func TestScheduleDryRunStrictSucceedsWithoutShortfalls(t *testing.T) {
+	e := mustE2E(t, e2eOptions{Google: true})
+	code, _, errOut := e.Run("--json", "schedule", "--dry-run", "--strict")
+	if code != 0 {
+		t.Fatalf("dry-run strict exit = %d, want 0 (stderr %q)", code, errOut)
+	}
+	if got := e.Calendar.WriteCount(); got != 0 {
+		t.Fatalf("dry-run strict issued %d calendar writes, want 0", got)
 	}
 }
 

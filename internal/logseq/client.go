@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"encoding/json/jsontext"
@@ -28,22 +29,24 @@ const DefaultTimeout = 30 * time.Second
 // property, and tolerant decoding accepts either shape. Every call is
 // POST {base}/api with a {"method", "args"} body and a Bearer token.
 type apiClient struct {
-	base    *url.URL
-	token   string
-	hc      *http.Client
-	flavour string
+	base      *url.URL
+	token     string
+	hc        *http.Client
+	flavourMu sync.RWMutex
+	flavour   string
+	auto      bool
 }
 
 // NewClient starts one adapter against the Logseq app's API endpoint (the
 // config's logseq.api_url) using the credentials.json token. hc nil means
 // the default transport with DefaultTimeout. Flavour defaults to auto
-// (accept either graph shape).
+// (detect the graph shape from a response).
 func NewClient(apiURL, token string, hc *http.Client) (*apiClient, error) {
 	return NewClientForFlavour(apiURL, token, hc, FlavourAuto)
 }
 
-// NewClientForFlavour starts one adapter pinned to a graph flavour:
-// auto accepts either shape, file and db tune write args for their API.
+// NewClientForFlavour starts one adapter for a graph flavour. Auto accepts
+// either read shape and detects an unambiguous response before writing.
 func NewClientForFlavour(apiURL, token string, hc *http.Client, flavour string) (*apiClient, error) {
 	u, err := url.Parse(apiURL)
 	if err != nil {
@@ -62,12 +65,49 @@ func NewClientForFlavour(apiURL, token string, hc *http.Client, flavour string) 
 	default:
 		return nil, fmt.Errorf("logseq client: flavour %q: want %q, %q, or %q", flavour, FlavourAuto, FlavourFile, FlavourDB)
 	}
-	return &apiClient{base: u, token: token, hc: hc, flavour: flavour}, nil
+	return &apiClient{
+		base:    u,
+		token:   token,
+		hc:      hc,
+		flavour: flavour,
+		auto:    flavour == FlavourAuto,
+	}, nil
 }
 
-// Flavour reports the client's pinned flavour.
+// Flavour reports the configured or detected flavour.
 func (c *apiClient) Flavour() string {
+	c.flavourMu.RLock()
+	defer c.flavourMu.RUnlock()
 	return c.flavour
+}
+
+func (c *apiClient) observeFlavour(observed string) error {
+	if observed == "" || observed == FlavourAuto {
+		return nil
+	}
+	c.flavourMu.Lock()
+	defer c.flavourMu.Unlock()
+	if !c.auto {
+		return nil
+	}
+	if c.flavour == FlavourAuto {
+		c.flavour = observed
+		return nil
+	}
+	if c.flavour != observed {
+		return fmt.Errorf("logseq api: mixed graph flavours: detected %q and %q", c.flavour, observed)
+	}
+	return nil
+}
+
+func (c *apiClient) requireFlavour(method string) (string, error) {
+	flavour := c.Flavour()
+	if flavour == FlavourAuto {
+		return "", fmt.Errorf(
+			"logseq api: %s: graph flavour is unknown; set logseq.flavour to %q or %q before writing",
+			method, FlavourFile, FlavourDB)
+	}
+	return flavour, nil
 }
 
 // request is the one HTTP API call shape: {"method": "…", "args": […]}.
@@ -170,14 +210,26 @@ func snippet(data []byte) string {
 }
 
 // Ping probes whether the app answers at all by calling
-// editor_get_all_pages and discarding the payload. It reuses the read
-// path the resolvers already depend on, so no new API surface is assumed
-// (App.getCurrentGraph is read-only but version-skewed); decoding into a
-// raw message keeps the probe cheap however large the graph is.
+// editor_get_all_pages. It also uses any unambiguous page shape to pin an
+// auto-flavour client before a later write.
 func (c *apiClient) Ping(ctx context.Context) error {
 	var raw jsontext.Value
 	if err := c.call(ctx, "logseq.Editor.get_all_pages", []any{}, &raw); err != nil {
 		return err
+	}
+	if c.Flavour() != FlavourAuto {
+		return nil
+	}
+	var rows []*pageDTO
+	if err := jsonx.Unmarshal(raw, &rows); err == nil {
+		for _, row := range rows {
+			if row == nil {
+				continue
+			}
+			if err := c.observeFlavour(pageResponseFlavour(row)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -191,6 +243,12 @@ func (c *apiClient) Pages(ctx context.Context) ([]*Page, error) {
 	}
 	pages := make([]*Page, 0, len(rows))
 	for _, r := range rows {
+		if r == nil {
+			continue
+		}
+		if err := c.observeFlavour(pageResponseFlavour(r)); err != nil {
+			return nil, err
+		}
 		if p := normalizePage(r); p != nil {
 			pages = append(pages, p)
 		}
@@ -210,6 +268,9 @@ func (c *apiClient) Page(ctx context.Context, _, name string) (*Page, error) {
 	if p == nil {
 		return nil, nil
 	}
+	if err := c.observeFlavour(pageResponseFlavour(p)); err != nil {
+		return nil, err
+	}
 	return normalizePage(p), nil
 }
 
@@ -221,6 +282,9 @@ func (c *apiClient) Page(ctx context.Context, _, name string) (*Page, error) {
 func (c *apiClient) Tree(ctx context.Context, _, name string) ([]*Block, error) {
 	var rows []*blockDTO
 	if err := c.call(ctx, "logseq.Editor.get_page_blocks_tree", []any{name}, &rows); err != nil {
+		return nil, err
+	}
+	if err := c.observeTreeFlavours(rows); err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -266,8 +330,12 @@ func canonTree(tree []*Block) {
 // File graphs take the 3-arg form with redirect/format options; DB graphs
 // take the bare name. The response is decoded tolerantly (name or title).
 func (c *apiClient) CreatePage(ctx context.Context, name string) (*Page, error) {
+	flavour, err := c.requireFlavour("logseq.Editor.create_page")
+	if err != nil {
+		return nil, err
+	}
 	args := []any{name}
-	if c.flavour != FlavourDB {
+	if flavour != FlavourDB {
 		args = []any{name, nil, map[string]any{"redirect": false, "format": "markdown"}}
 	}
 	var raw *pageDTO
@@ -280,6 +348,9 @@ func (c *apiClient) CreatePage(ctx context.Context, name string) (*Page, error) 
 // AppendBlock appends one top-level block to a page
 // (logseq.Editor.append_block_in_page) and returns it.
 func (c *apiClient) AppendBlock(ctx context.Context, page, content string) (*Block, error) {
+	if _, err := c.requireFlavour("logseq.Editor.append_block_in_page"); err != nil {
+		return nil, err
+	}
 	var raw *blockDTO
 	if err := c.call(ctx, "logseq.Editor.append_block_in_page", []any{page, content, nil}, &raw); err != nil {
 		return nil, err
@@ -293,10 +364,14 @@ func (c *apiClient) AppendBlock(ctx context.Context, page, content string) (*Blo
 // in the saved content is also upserted as Status to keep scheduling
 // meaning identical across flavours.
 func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error {
+	flavour, err := c.requireFlavour("logseq.Editor.update_block")
+	if err != nil {
+		return err
+	}
 	if err := c.call(ctx, "logseq.Editor.update_block", []any{uuid, content, nil}, nil); err != nil {
 		return err
 	}
-	if c.flavour != FlavourDB {
+	if flavour != FlavourDB {
 		return nil
 	}
 	marker := markerFromContentPrefix(content)
@@ -304,15 +379,21 @@ func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error
 	if status == "" {
 		return nil
 	}
-	// Best effort: the title write already landed; a Status sync failure
-	// must not hide behind success.
-	return c.call(ctx, "logseq.Editor.upsert_block_property",
-		[]any{uuid, "logseq.property/status", status, nil}, nil)
+	// The block content is already written; report a failed Status sync as a
+	// partial update.
+	if err := c.call(ctx, "logseq.Editor.upsert_block_property",
+		[]any{uuid, "logseq.property/status", status, nil}, nil); err != nil {
+		return fmt.Errorf("logseq api: block content was updated, but DB Status sync failed: %w", err)
+	}
+	return nil
 }
 
 // InsertBlock inserts a block as the last child of its parent
 // (logseq.Editor.insert_block) and returns it.
 func (c *apiClient) InsertBlock(ctx context.Context, parentUUID, content string) (*Block, error) {
+	if _, err := c.requireFlavour("logseq.Editor.insert_block"); err != nil {
+		return nil, err
+	}
 	var raw *blockDTO
 	if err := c.call(ctx, "logseq.Editor.insert_block",
 		[]any{parentUUID, content, map[string]any{"sibling": false}}, &raw); err != nil {
@@ -324,5 +405,24 @@ func (c *apiClient) InsertBlock(ctx context.Context, parentUUID, content string)
 // SetBlockProperty sets one block property, e.g. default:: true
 // (logseq.Editor.upsert_block_property).
 func (c *apiClient) SetBlockProperty(ctx context.Context, uuid, key string, value any) error {
+	if _, err := c.requireFlavour("logseq.Editor.upsert_block_property"); err != nil {
+		return err
+	}
 	return c.call(ctx, "logseq.Editor.upsert_block_property", []any{uuid, key, value, nil}, nil)
+}
+
+func (c *apiClient) observeTreeFlavours(rows []*blockDTO) error {
+	stack := append([]*blockDTO(nil), rows...)
+	for len(stack) > 0 {
+		block := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if block == nil {
+			continue
+		}
+		if err := c.observeFlavour(blockResponseFlavour(block)); err != nil {
+			return err
+		}
+		stack = append(stack, block.Children...)
+	}
+	return nil
 }

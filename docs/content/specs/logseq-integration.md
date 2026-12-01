@@ -81,8 +81,9 @@ probes.
 ## Flavours
 
 Logseq OG (file-based) and Logseq DB (2.x) expose the same HTTP methods
-with different payload shapes. Lodo accepts both on every read and
-explicit save, so scheduling meaning never changes:
+with different payload shapes. Lodo accepts both on reads and selects
+the write shape from a configured or detected flavour, so scheduling
+meaning never changes:
 
 - Pages: `name`/`originalName` (file) or `title` (DB).
 - Blocks: `content`/`marker` (file) or `title` plus a `Status` property
@@ -108,10 +109,13 @@ logseq:
       flavour: db
 ```
 
-`auto` accepts either shape and is the compatible default. Pin `file`
-or `db` when detection must not guess. The TUI save and the Time Maps
-bootstrap use the same seam: a DB save writes the block then syncs
-`Status` from the marker prefix, so `TODO`/`DOING` round-trips.
+`auto` accepts either shape on reads and pins the client after an
+unambiguous response. It refuses writes if the graph is empty or its
+response shape is ambiguous; set `flavour: file` or `flavour: db` in that
+case. The TUI save and the Time Maps bootstrap use the same seam: a DB save
+writes the block then syncs `Status` from the marker prefix, so
+`TODO`/`DOING` round-trips. If the Status sync fails after the block write,
+the error explicitly reports that the content update already landed.
 
 ## What Lodo reads
 

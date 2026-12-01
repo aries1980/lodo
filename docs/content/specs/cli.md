@@ -71,7 +71,7 @@ pipes, CI, or `--json` runs.
 | `--google-client-id ID`, `--google-client-secret SECRET`, `--google-refresh-token TOKEN` | `check`, `schedule`, `forecast`, `refresh` | One-run Google credentials (override file and `LODO_GOOGLE_*`). Not persisted. |
 | `--google-client-id ID`, `--google-client-secret SECRET` | `auth google` | Client pair for the flow (overrides file and env). |
 | `--google-refresh-token TOKEN` | `auth google` | Store this grant directly without running the browser flow. |
-| `--strict` | `check`, `schedule` | Treat reported problems as a non-zero exit. |
+| `--strict` | `check`, `schedule` (including `schedule --dry-run`) | Treat reported problems as a non-zero exit. Dry-run strict checks forecast shortfalls without writing to the calendar. |
 | `--verbose` | all | Show placement reasoning: `check`/`forecast`/`schedule` add per-task decision summaries (consideration order, tie-break, outcome); `explain` is always full detail and `--verbose` adds the whole consideration order. Full per-task detail lives in `lodo explain <task-id>`. |
 | `--yes`, `-y` | `check`, `forecast`, `schedule`, `explain`, `state bind` | Answer yes to prompts: create a missing Time Maps page or confirm binding a zero-binding unbound store without asking. Not persisted. |
 | `--force` | `state bind` | Bind an unbound legacy state file even if some stored bindings are absent or unmanaged on the target calendar. |

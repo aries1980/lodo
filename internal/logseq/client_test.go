@@ -352,7 +352,7 @@ func TestInsecureTransportSkipsVerify(t *testing.T) {
 }
 
 func TestWriteMethodsShapeAndDecode(t *testing.T) {
-	client, calls := newStubApp(t, func(c stubCall) (string, int) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourFile, func(c stubCall) (string, int) {
 		switch c.Method {
 		case "logseq.Editor.create_page":
 			return `{"name":"time maps","originalName":"Time Maps","uuid":"tm-new"}`, http.StatusOK

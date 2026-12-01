@@ -86,7 +86,7 @@ ui:
 - **`logseq.insecure`** — skip TLS verification for an app serving a self-signed
   certificate. It is machine-bound, so it lives in this file rather than a flag: writing
   `true` here is the acceptance of that one certificate.
-- **`logseq.flavour`** — which Logseq graph API to speak: `auto` (default, accepts file and DB shapes), `file` (Logseq OG), or `db` (Logseq DB 2.x). Scheduling meaning is identical; see [logseq-integration](./logseq-integration.md#flavours). A DB failure names the flavour, so the flavour in use is visible in probe errors.
+- **`logseq.flavour`** — which Logseq graph API to speak: `auto` (default, detects an unambiguous file or DB response and refuses writes if it cannot), `file` (Logseq OG), or `db` (Logseq DB 2.x). Scheduling meaning is identical; see [logseq-integration](./logseq-integration.md#flavours). A DB failure names the flavour, so the flavour in use is visible in probe errors.
 - **`keep.sources`** — Keep note sets to merge, in priority order after
   the Logseq graphs ([`backends.md`](./backends.md),
   [`keep-integration.md`](./keep-integration.md)). Each entry needs

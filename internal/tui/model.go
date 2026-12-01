@@ -26,6 +26,7 @@ const (
 	stateInvalid
 	stateFixMap
 	stateSaving
+	stateReloadFailed
 )
 
 type editorFinishedMsg struct {
@@ -47,7 +48,9 @@ type reloadedMsg struct {
 
 type Model struct {
 	data          Data
-	reload        func() (Data, error)
+	ctx           context.Context
+	cancel        context.CancelFunc
+	reload        func(context.Context) (Data, error)
 	table         table.Model
 	viewport      viewport.Model
 	state         state
@@ -146,10 +149,13 @@ func buildTable(tasks []model.Task, th theme.Theme) table.Model {
 	return tb
 }
 
-func NewModel(data Data, reload func() (Data, error), th theme.Theme) Model {
+func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data, error), th theme.Theme) Model {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tb := buildTable(data.Tasks, th)
 	vp := viewport.New(80, 20)
-	return Model{data: data, reload: reload, table: tb, viewport: vp, state: stateList, width: 80, height: 24, th: th, st: stylesFor(th)}
+	return Model{data: data, ctx: ctx, reload: reload, table: tb, viewport: vp, state: stateList, width: 80, height: 24, th: th, st: stylesFor(th)}
 }
 
 func (m Model) Init() tea.Cmd {
@@ -231,13 +237,13 @@ func editorCmd(id, content string) (string, tea.Cmd) {
 	})
 }
 
-func saveCmd(data Data, id, content string) tea.Cmd {
+func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
 	return func() tea.Msg {
 		graph := data.GraphOf[id]
 		var found bool
 		for _, s := range data.Sources {
 			if s.Name == graph {
-				if err := s.Client.UpdateBlock(context.Background(), id, stripHintLines(content)); err != nil {
+				if err := s.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
 					return saveFinishedMsg{id: id, content: content, err: err}
 				}
 				found = true
@@ -251,11 +257,30 @@ func saveCmd(data Data, id, content string) tea.Cmd {
 	}
 }
 
-func reloadCmd(reload func() (Data, error)) tea.Cmd {
+func reloadCmd(ctx context.Context, reload func(context.Context) (Data, error)) tea.Cmd {
 	return func() tea.Msg {
-		d, err := reload()
+		d, err := reload(ctx)
 		return reloadedMsg{data: d, err: err}
 	}
+}
+
+func (m *Model) cleanupEditorFile(path string) {
+	if path != "" {
+		_ = os.Remove(path)
+	}
+	if m.pendingTmp == path {
+		m.pendingTmp = ""
+	}
+}
+
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	if m.pendingTmp != "" {
+		_ = os.Remove(m.pendingTmp)
+	}
+	return m, tea.Quit
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -273,20 +298,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.viewport.Height = h
 		return m, nil
 	case editorFinishedMsg:
-		m.pendingTmp = ""
 		if msg.err != nil {
+			m.cleanupEditorFile(msg.path)
 			m.state = stateInvalid
 			m.selectedID = msg.id
 			m.issues = []resolve.Issue{{Kind: "editor", Context: "editor", Detail: msg.err.Error()}}
 			m.status = "editor failed: " + msg.err.Error()
+			m.viewport.SetContent(issuesText(m.issues, m.st))
+			m.viewport.GotoTop()
 			return m, nil
 		}
 		raw, err := os.ReadFile(msg.path)
-		_ = os.Remove(msg.path)
+		m.cleanupEditorFile(msg.path)
 		if err != nil {
 			m.state = stateInvalid
 			m.selectedID = msg.id
+			m.issues = []resolve.Issue{{Kind: "editor-read", Context: "editor", Detail: err.Error()}}
 			m.status = "cannot read temp file: " + err.Error()
+			m.viewport.SetContent(issuesText(m.issues, m.st))
+			m.viewport.GotoTop()
 			return m, nil
 		}
 		edited := string(raw)
@@ -296,11 +326,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.state = stateSaving
 			m.selectedID = msg.id
 			m.status = "saving to Logseq…"
-			return m, saveCmd(m.data, msg.id, m.editedContent)
+			return m, saveCmd(m.ctx, m.data, msg.id, m.editedContent)
 		}
 		m.state = stateInvalid
 		m.selectedID = msg.id
 		m.issues = issues
+		m.status = "validation failed; save blocked"
 		m.viewport.SetContent(Highlight(m.editedContent, m.th) + "\n\n" + issuesText(issues, m.st))
 		m.viewport.GotoTop()
 		return m, nil
@@ -310,16 +341,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectedID = msg.id
 			m.editedContent = msg.content
 			m.issues = []resolve.Issue{{Kind: "logseq-write", Context: "logseq", Detail: msg.err.Error()}}
+			m.status = "save failed: " + msg.err.Error()
 			m.viewport.SetContent(Highlight(msg.content, m.th) + "\n\n" + issuesText(m.issues, m.st))
 			m.viewport.GotoTop()
 			return m, nil
 		}
 		m.state = stateSaving
 		m.status = "reloading…"
-		return m, reloadCmd(m.reload)
+		return m, reloadCmd(m.ctx, m.reload)
 	case reloadedMsg:
 		if msg.err != nil {
-			m.state = stateList
+			m.state = stateReloadFailed
 			m.status = "reload failed: " + msg.err.Error()
 			return m, nil
 		}
@@ -387,7 +419,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case stateList:
 		switch key {
 		case "ctrl+c", "q":
-			return m, tea.Quit
+			return m.quit()
 		case "enter":
 			t, id, ok := m.taskAtCursor()
 			if !ok {
@@ -424,7 +456,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pendingTmp = path
 			return m, cmd
 		case "ctrl+c":
-			return m, tea.Quit
+			return m.quit()
 		default:
 			var cmd tea.Cmd
 			m.viewport, cmd = m.viewport.Update(msg)
@@ -450,7 +482,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.state = stateFixMap
 			return m, nil
 		case "ctrl+c", "q":
-			return m, tea.Quit
+			return m.quit()
 		default:
 			var cmd tea.Cmd
 			m.viewport, cmd = m.viewport.Update(msg)
@@ -480,20 +512,31 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.state = stateSaving
 				m.selectedID = m.fixForID
 				m.status = "saving to Logseq…"
-				return m, saveCmd(m.data, m.fixForID, patched)
+				return m, saveCmd(m.ctx, m.data, m.fixForID, patched)
 			}
 			m.state = stateInvalid
 			m.selectedID = m.fixForID
 			m.issues = issues
+			m.status = "validation failed; save blocked"
 			m.viewport.SetContent(Highlight(patched, m.th) + "\n\n" + issuesText(issues, m.st))
 			m.viewport.GotoTop()
 			return m, nil
 		case "ctrl+c", "q":
-			return m, tea.Quit
+			return m.quit()
 		}
 	case stateSaving:
 		if key == "ctrl+c" {
-			return m, tea.Quit
+			return m.quit()
+		}
+		return m, nil
+	case stateReloadFailed:
+		switch key {
+		case "r":
+			m.state = stateSaving
+			m.status = "reloading…"
+			return m, reloadCmd(m.ctx, m.reload)
+		case "ctrl+c", "q":
+			return m.quit()
 		}
 		return m, nil
 	}
@@ -517,7 +560,11 @@ func (m Model) View() string {
 		return m.st.title.Render("Task") + "\n" + m.viewport.View() + "\n" + help
 	case stateInvalid:
 		help := m.st.dim.Render("e: re-edit  t: fix time-map  esc: discard  q: quit")
-		return m.st.err.Render("Validation blocked save") + "\n" + m.viewport.View() + "\n" + help
+		title := m.status
+		if title == "" {
+			title = "Validation blocked save"
+		}
+		return m.st.err.Render(title) + "\n" + m.viewport.View() + "\n" + help
 	case stateFixMap:
 		var sb strings.Builder
 		sb.WriteString(m.st.title.Render("Select time-map") + "\n")
@@ -534,6 +581,10 @@ func (m Model) View() string {
 		return sb.String()
 	case stateSaving:
 		return m.st.dim.Render(m.status)
+	case stateReloadFailed:
+		return m.st.err.Render("Save completed, but reload failed") + "\n" +
+			m.st.dim.Render(m.status) + "\n" +
+			m.st.dim.Render("r: retry reload  q: quit")
 	default:
 		return ""
 	}

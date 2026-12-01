@@ -183,7 +183,7 @@ func newForecastCmd(opts *options) *cobra.Command {
 		RunE: func(c *cobra.Command, _ []string) error {
 			opts.out = c.OutOrStdout()
 			opts.errOut = c.ErrOrStderr()
-			return runForecast(c.Context(), opts, overrides, opts.verbose, yes)
+			return runForecast(c.Context(), opts, overrides, opts.verbose, yes, false)
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, i18n.T("answer yes to prompts (create a missing Time Maps page without asking)"))

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aries1980/lodo/internal/logseq"
@@ -163,6 +164,139 @@ func TestFileCreatePageKeepsOptions(t *testing.T) {
 	}
 }
 
+func TestAutoDetectsDBBeforeWrites(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourAuto, func(c stubCall) (string, int) {
+		switch c.Method {
+		case "logseq.Editor.get_page":
+			return `{"title":"Time Maps","uuid":"tm-db"}`, http.StatusOK
+		case "logseq.Editor.create_page":
+			return `{"title":"Another Page","uuid":"new-db"}`, http.StatusOK
+		case "logseq.Editor.update_block", "logseq.Editor.upsert_block_property":
+			return `{}`, http.StatusOK
+		default:
+			return "unexpected method", http.StatusNotFound
+		}
+	})
+	if _, err := client.Page(t.Context(), "", "Time Maps"); err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	if got := client.(interface{ Flavour() string }).Flavour(); got != logseq.FlavourDB {
+		t.Fatalf("detected flavour = %q, want db", got)
+	}
+	if _, err := client.CreatePage(t.Context(), "Another Page"); err != nil {
+		t.Fatalf("CreatePage: %v", err)
+	}
+	if err := client.UpdateBlock(t.Context(), "u1", "TODO Write it\nduration:: 30m"); err != nil {
+		t.Fatalf("UpdateBlock: %v", err)
+	}
+	if len(*calls) != 4 {
+		t.Fatalf("calls = %v, want Page, CreatePage, UpdateBlock, and Status sync", *calls)
+	}
+	if got := (*calls)[1].Args; len(got) != 1 || got[0] != "Another Page" {
+		t.Fatalf("create_page args = %v, want the DB bare-name form", got)
+	}
+	if got := (*calls)[3].Args; got[1] != "logseq.property/status" || got[2] != "Todo" {
+		t.Fatalf("status sync args = %v, want the DB Status upsert", got)
+	}
+}
+
+func TestAutoDetectsFileBeforeWrites(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourAuto, func(c stubCall) (string, int) {
+		switch c.Method {
+		case "logseq.Editor.get_page":
+			return `{"name":"time maps","originalName":"Time Maps","uuid":"tm-file"}`, http.StatusOK
+		case "logseq.Editor.create_page":
+			return `{"name":"another page","originalName":"Another Page","uuid":"new-file"}`, http.StatusOK
+		case "logseq.Editor.update_block":
+			return `{}`, http.StatusOK
+		default:
+			return "unexpected method", http.StatusNotFound
+		}
+	})
+	if _, err := client.Page(t.Context(), "", "Time Maps"); err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	if got := client.(interface{ Flavour() string }).Flavour(); got != logseq.FlavourFile {
+		t.Fatalf("detected flavour = %q, want file", got)
+	}
+	if _, err := client.CreatePage(t.Context(), "Another Page"); err != nil {
+		t.Fatalf("CreatePage: %v", err)
+	}
+	if err := client.UpdateBlock(t.Context(), "u1", "TODO Write it"); err != nil {
+		t.Fatalf("UpdateBlock: %v", err)
+	}
+	if len(*calls) != 3 {
+		t.Fatalf("calls = %v, want Page, CreatePage, and UpdateBlock", *calls)
+	}
+	if got := (*calls)[1].Args; len(got) != 3 {
+		t.Fatalf("create_page args = %v, want the file 3-arg form", got)
+	}
+}
+
+func TestAutoWritesFailWhenFlavourIsUnknown(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourAuto, func(c stubCall) (string, int) {
+		if c.Method == "logseq.Editor.get_page" {
+			return "null", http.StatusOK
+		}
+		return `{}`, http.StatusOK
+	})
+	if _, err := client.Page(t.Context(), "", "Missing"); err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	if _, err := client.CreatePage(t.Context(), "New"); err == nil {
+		t.Fatal("CreatePage succeeded with unknown flavour")
+	}
+	if _, err := client.AppendBlock(t.Context(), "page", "TODO task"); err == nil {
+		t.Fatal("AppendBlock succeeded with unknown flavour")
+	}
+	if err := client.UpdateBlock(t.Context(), "u1", "TODO task"); err == nil {
+		t.Fatal("UpdateBlock succeeded with unknown flavour")
+	}
+	if _, err := client.InsertBlock(t.Context(), "u1", "window"); err == nil {
+		t.Fatal("InsertBlock succeeded with unknown flavour")
+	}
+	if err := client.SetBlockProperty(t.Context(), "u1", "default", true); err == nil {
+		t.Fatal("SetBlockProperty succeeded with unknown flavour")
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.get_page" {
+		t.Fatalf("calls = %v, want only the read-only Page request", *calls)
+	}
+}
+
+func TestAutoRejectsConflictingResponseShapes(t *testing.T) {
+	client, _ := newStubAppForFlavour(t, logseq.FlavourAuto, func(c stubCall) (string, int) {
+		switch c.Method {
+		case "logseq.Editor.get_page":
+			return `{"title":"Time Maps","uuid":"tm-db"}`, http.StatusOK
+		case "logseq.Editor.get_all_pages":
+			return `[{"name":"Time Maps","uuid":"tm-file"}]`, http.StatusOK
+		default:
+			return "unexpected method", http.StatusNotFound
+		}
+	})
+	if _, err := client.Page(t.Context(), "", "Time Maps"); err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	if _, err := client.Pages(t.Context()); err == nil || !strings.Contains(err.Error(), "mixed graph flavours") {
+		t.Fatalf("Pages error = %v, want mixed-flavour rejection", err)
+	}
+}
+
+func TestPingDetectsDBFlavourForMissingPageBootstrap(t *testing.T) {
+	client, _ := newStubAppForFlavour(t, logseq.FlavourAuto, func(c stubCall) (string, int) {
+		if c.Method != "logseq.Editor.get_all_pages" {
+			t.Fatalf("unexpected method %q", c.Method)
+		}
+		return `[{"title":"Journal","uuid":"journal-db"}]`, http.StatusOK
+	})
+	if err := client.Ping(t.Context()); err != nil {
+		t.Fatalf("Ping: %v", err)
+	}
+	if got := client.(interface{ Flavour() string }).Flavour(); got != logseq.FlavourDB {
+		t.Fatalf("detected flavour = %q, want db", got)
+	}
+}
+
 func TestNewClientForFlavourRejectsUnknown(t *testing.T) {
 	if _, err := logseq.NewClientForFlavour("http://127.0.0.1:12315/api", token, nil, "stonetablets"); err == nil {
 		t.Fatal("NewClientForFlavour accepted an unknown flavour")
@@ -203,6 +337,23 @@ func TestDBUpdateSyncsStatus(t *testing.T) {
 	}
 	if upsert.Args[0] != "u1" || upsert.Args[1] != "logseq.property/status" || upsert.Args[2] != "Todo" {
 		t.Fatalf("status upsert args = %v, want [u1 logseq.property/status Todo]", upsert.Args)
+	}
+}
+
+func TestDBStatusSyncFailureReportsPartialUpdate(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+		if c.Method == "logseq.Editor.upsert_block_property" {
+			return `{"error":"property unavailable"}`, http.StatusInternalServerError
+		}
+		return `{}`, http.StatusOK
+	})
+	err := client.UpdateBlock(t.Context(), "u1", "TODO Write it")
+	if err == nil || !strings.Contains(err.Error(), "block content was updated, but DB Status sync failed") {
+		t.Fatalf("UpdateBlock error = %v, want an explicit partial-update error", err)
+	}
+	if len(*calls) != 2 || (*calls)[0].Method != "logseq.Editor.update_block" ||
+		(*calls)[1].Method != "logseq.Editor.upsert_block_property" {
+		t.Fatalf("calls = %v, want content update followed by failing Status sync", *calls)
 	}
 }
 

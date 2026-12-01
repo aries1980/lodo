@@ -368,7 +368,7 @@ func buildCheckOutcomeWithoutCalendar(ctx context.Context, cfg config.Config, so
 // unreachable calendar is an operational error (exit 1), so the forecast
 // never prints against a silently free calendar. The one write it may make
 // is a missing Time Maps page the user confirms (or pre-answers with -y).
-func runForecast(ctx context.Context, opts *options, ov configOverrides, verbose, yes bool) error {
+func runForecast(ctx context.Context, opts *options, ov configOverrides, verbose, yes, strict bool) error {
 	cmd, err := prepare(ctx, opts, ov, yes, "forecast")
 	if err != nil {
 		return fail(err)
@@ -399,6 +399,11 @@ func runForecast(ctx context.Context, opts *options, ov configOverrides, verbose
 		"shortfalls": len(outcome.Schedule.Report.Tasks),
 		"managed":    len(outcome.Managed),
 	})
+	if strict && len(outcome.Schedule.Report.Tasks) > 0 {
+		return failCode(codeValidation, fmt.Errorf(
+			"schedule --dry-run --strict: %d shortfall(s)",
+			len(outcome.Schedule.Report.Tasks)))
+	}
 	return nil
 }
 

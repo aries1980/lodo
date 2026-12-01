@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/model"
@@ -14,7 +16,7 @@ import (
 func stripHintLines(content string) string {
 	var kept []string
 	for line := range strings.SplitSeq(content, "\n") {
-		if strings.HasPrefix(line, "# lodo-tui:") {
+		if strings.HasPrefix(strings.TrimLeft(line, " \t"), "# lodo-tui:") {
 			continue
 		}
 		kept = append(kept, line)
@@ -133,17 +135,57 @@ func findBlock(trees map[string][]*graph.Block, uuid string) *graph.Block {
 	return nil
 }
 
+func issueReferencesBlock(is resolve.Issue, uuid string) bool {
+	return containsBlockID(is.Context, uuid) || containsBlockID(is.Detail, uuid)
+}
+
+func containsBlockID(text, uuid string) bool {
+	if uuid == "" {
+		return false
+	}
+	for offset := 0; offset < len(text); {
+		relative := strings.Index(text[offset:], uuid)
+		if relative < 0 {
+			return false
+		}
+		start := offset + relative
+		end := start + len(uuid)
+		before := start == 0
+		if !before {
+			r, _ := utf8.DecodeLastRuneInString(text[:start])
+			before = !isBlockIDRune(r)
+		}
+		after := end == len(text)
+		if !after {
+			r, _ := utf8.DecodeRuneInString(text[end:])
+			after = !isBlockIDRune(r)
+		}
+		if before && after {
+			return true
+		}
+		offset = start + len(uuid)
+	}
+	return false
+}
+
+func isBlockIDRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("_/#-", r)
+}
+
 func ValidateEdited(data *Data, uuid, edited string) (model.Task, []resolve.Issue, bool) {
 	clean := stripHintLines(edited)
-	graph := data.GraphOf[uuid]
+	graph, exists := data.GraphOf[uuid]
+	if !exists {
+		return invalidEdit(uuid, "the edited block's graph is no longer loaded")
+	}
 	input, ok := data.Inputs[graph]
 	if !ok {
-		return model.Task{}, nil, false
+		return invalidEdit(uuid, "the edited block's graph is no longer loaded")
 	}
 	input.Trees = deepCopyTrees(input.Trees)
 	target := findBlock(input.Trees, uuid)
 	if target == nil {
-		return model.Task{}, nil, false
+		return invalidEdit(uuid, "the edited block is no longer present in its graph")
 	}
 	target.Content = clean
 	target.Marker = inferMarker(clean)
@@ -166,7 +208,7 @@ func ValidateEdited(data *Data, uuid, edited string) (model.Task, []resolve.Issu
 	}
 	var relevant []resolve.Issue
 	for _, is := range res.Issues {
-		if !strings.Contains(is.Context, uuid) {
+		if !issueReferencesBlock(is, uuid) {
 			continue
 		}
 		if is.Kind == resolve.IssueUnknownProperty {

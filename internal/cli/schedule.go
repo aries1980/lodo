@@ -18,7 +18,7 @@ import (
 // is offered with the recommended defaults on confirmation (or -y).
 func runSchedule(ctx context.Context, opts *options, ov configOverrides, dryRun, strict, verbose, yes bool) error {
 	if dryRun {
-		return runForecast(ctx, opts, ov, verbose, yes)
+		return runForecast(ctx, opts, ov, verbose, yes, strict)
 	}
 	cmd, err := prepare(ctx, opts, ov, yes, "schedule")
 	if err != nil {
