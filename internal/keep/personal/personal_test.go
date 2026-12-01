@@ -2,166 +2,391 @@ package personal
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/aries1980/lodo/internal/jsonx"
+	"time"
 )
 
-// miniFake is a minimal notes fake: list, get, create, update.
-type miniFake struct {
-	mu    sync.Mutex
-	notes map[string]map[string]any
-	order []string
-	next  int
+// fakeKeep is a minimal mobile Keep sync fake: auth, full sync, increments
+// and write-back. It mirrors the fields the client reads and writes, and
+// assigns server ids/versions like Google does.
+type fakeKeep struct {
+	mu        sync.Mutex
+	nodes     map[string]map[string]json.RawMessage
+	order     []string
+	labels    []labelNode
+	version   int
+	failOnce  bool
+	failments int
+	authCalls int
 }
 
-func newMiniFake() *miniFake {
-	return &miniFake{notes: map[string]map[string]any{}}
+func newFakeKeep() *fakeKeep {
+	return &fakeKeep{nodes: map[string]map[string]json.RawMessage{}}
 }
 
-func (f *miniFake) add(title string, items ...map[string]any) string {
+func (f *fakeKeep) seed(t *testing.T, id, typ, parent, title, text string, checked bool, super string, labels ...string) {
+	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.next++
-	id := "notes/" + strconv.Itoa(f.next)
-	body := map[string]any{"list": map[string]any{"listItems": items}}
-	if items == nil {
-		body = map[string]any{"text": ""}
+	now := timestamp(time.Now())
+	m := map[string]any{
+		"id":              id,
+		"kind":            "notes#node",
+		"type":            typ,
+		"parentId":        parent,
+		"sortValue":       1_000_000_000 - int64(len(f.order))*10000,
+		"text":            text,
+		"checked":         checked,
+		"superListItemId": super,
+		"timestamps": map[string]any{
+			"created": now, "updated": now, "userEdited": now,
+		},
+		"nodeSettings": map[string]any{
+			"newListItemPlacement": "BOTTOM", "graveyardState": "COLLAPSED", "checkedListItemsPolicy": "GRAVEYARD",
+		},
+		"annotationsGroup": map[string]any{"kind": "notes#annotationsGroup"},
 	}
-	f.notes[id] = map[string]any{"name": id, "title": title, "body": body}
+	if title != "" {
+		m["title"] = title
+	}
+	if typ == "NOTE" || typ == "LIST" {
+		m["color"] = "DEFAULT"
+		m["collaborators"] = []any{}
+	}
+	if len(labels) > 0 {
+		var refs []any
+		for _, l := range labels {
+			refs = append(refs, map[string]any{"labelId": l, "deleted": "1970-01-01T00:00:00.000000Z"})
+		}
+		m["labelIds"] = refs
+	}
+	f.nodes[id] = toRaw(t, m)
 	f.order = append(f.order, id)
-	return id
 }
 
-func (f *miniFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *fakeKeep) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	p := r.URL.Path
-	write := func(v any) {
-		data, _ := jsonx.Marshal(v)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(data)
-	}
-	switch {
-	case r.Method == http.MethodGet && p == "/v1/notes":
-		var out []any
-		for _, id := range f.order {
-			n := f.notes[id]
-			out = append(out, map[string]any{"name": n["name"], "title": n["title"]})
-		}
-		write(map[string]any{"notes": out})
-	case r.Method == http.MethodGet && strings.HasPrefix(p, "/v1/notes/"):
-		n, ok := f.notes[strings.TrimPrefix(p, "/v1/")]
-		if !ok {
-			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+	switch r.URL.Path {
+	case "/auth":
+		_ = r.ParseForm()
+		f.authCalls++
+		w.Header().Set("Content-Type", "application/x-www-form-urlencoded")
+		if r.Form.Get("EncryptedPasswd") == "master-token" {
+			_, _ = w.Write([]byte("Auth=auth-token\nExpiry=3600\n"))
 			return
 		}
-		write(n)
-	case r.Method == http.MethodPost && p == "/v1/notes":
-		var in map[string]any
-		if err := jsonx.Unmarshal(mustRead(r), &in); err != nil {
+		if r.Form.Get("Token") == "oauth-cookie" {
+			_, _ = w.Write([]byte("Token=master-token\n"))
+			return
+		}
+		_, _ = w.Write([]byte("Error=BadAuthentication\nErrorDetail=test\n"))
+	case "/v1/changes":
+		if f.failOnce && f.failments == 0 {
+			f.failments++
+			http.Error(w, `{"error":{"code":401}}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Authorization") != "OAuth auth-token" {
+			http.Error(w, `{"error":{"code":401}}`, http.StatusUnauthorized)
+			return
+		}
+		var in changesRequest
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		f.next++
-		in["name"] = "notes/" + strconv.Itoa(f.next)
-		f.notes[in["name"].(string)] = in
-		f.order = append(f.order, in["name"].(string))
-		write(in)
-	case r.Method == http.MethodPatch && strings.HasPrefix(p, "/v1/notes/"):
-		id := strings.TrimPrefix(p, "/v1/")
-		cur, ok := f.notes[id]
-		if !ok {
-			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
-			return
-		}
-		var in map[string]any
-		if err := jsonx.Unmarshal(mustRead(r), &in); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		for k, v := range in {
-			if k != "name" {
-				cur[k] = v
+		var out changesResponse
+		if in.TargetVersion == "" {
+			out.UserInfo = &userInfo{Labels: f.labels}
+			out.Nodes = make([]map[string]json.RawMessage, 0, len(f.order))
+			for _, id := range f.order {
+				out.Nodes = append(out.Nodes, f.nodes[id])
 			}
 		}
-		write(cur)
+		for _, raw := range in.Nodes {
+			id := rawString(raw["id"])
+			cur := f.nodes[id]
+			if cur == nil {
+				cur = map[string]json.RawMessage{}
+			}
+			for k, v := range raw {
+				cur[k] = v
+			}
+			if _, ok := cur["serverId"]; !ok {
+				cur["serverId"] = json.RawMessage(strconv.Quote("srv-" + id))
+			}
+			f.version++
+			cur["baseVersion"] = json.RawMessage(strconv.Quote(strconv.Itoa(f.version)))
+			f.nodes[id] = cur
+			if !contains(f.order, id) {
+				f.order = append(f.order, id)
+			}
+			out.Nodes = append(out.Nodes, cur)
+		}
+		f.version++
+		out.ToVersion = strconv.Itoa(f.version)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
 	default:
-		http.Error(w, `{"error":"nope"}`, http.StatusNotFound)
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 	}
 }
 
-func mustRead(r *http.Request) []byte {
-	defer func() { _ = r.Body.Close() }()
-	var b strings.Builder
-	buf := make([]byte, 1<<20)
-	for {
-		n, err := r.Body.Read(buf)
-		b.Write(buf[:n])
-		if err != nil {
-			break
+func contains(ss []string, want string) bool {
+	for _, s := range ss {
+		if s == want {
+			return true
 		}
 	}
-	return []byte(b.String())
+	return false
 }
 
-func TestUnconfigured(t *testing.T) {
-	c, err := NewClient("token", "", "", nil)
+func toRaw(t *testing.T, v any) map[string]json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Ping(context.Background()); err == nil {
-		t.Fatal("want unconfigured error")
-	}
-	if _, err := c.Pages(context.Background()); err == nil {
-		t.Fatal("want unconfigured error")
-	}
-	if _, err := c.Tree(context.Background(), "", "x"); err == nil {
-		t.Fatal("want unconfigured error")
-	}
-}
-
-func TestOfficialRootRejected(t *testing.T) {
-	c, err := NewClient("token", "https://keep.googleapis.com", "", nil)
-	if err != nil {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Ping(context.Background()); err == nil {
-		t.Fatal("want configuration error for the official root")
-	}
+	return m
 }
 
-func TestConfiguredPassthrough(t *testing.T) {
-	fk := newMiniFake()
-	fk.add("day", map[string]any{"name": "notes/1/listItems/1", "text": map[string]any{"text": "TODO Write"}, "checked": false})
+func newTestClient(t *testing.T, fk *fakeKeep, label string) *Client {
+	t.Helper()
 	srv := httptest.NewTestServer(t, fk)
-	c, err := NewClient("token", srv.URL, "", srv.Client())
+	c, err := NewClient(Options{
+		Email:       "me@gmail.com",
+		MasterToken: "master-token",
+		BaseURL:     srv.URL + "/v1",
+		AuthURL:     srv.URL + "/auth",
+		Label:       label,
+		HTTPClient:  srv.Client(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return c
+}
+
+// TestDefaultHTTPClientNegotiatesHTTP2 pins the ALPN behaviour the Android
+// auth endpoint requires. Without an ALPN offer Google answers with an HTTP/2
+// connection preface, which Go reports as a malformed HTTP response.
+func TestDefaultHTTPClientNegotiatesHTTP2(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := defaultHTTPClient(5 * time.Second)
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport type %T", client.Transport)
+	}
+	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // self-signed test server
+
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("negotiated %s, want HTTP/2", resp.Proto)
+	}
+}
+
+func TestAuthExchange(t *testing.T) {
+	fk := newFakeKeep()
+	srv := httptest.NewTestServer(t, fk)
+	a := newAuthClient(srv.Client(), srv.URL+"/auth", time.Now)
+	master, err := a.ExchangeToken(context.Background(), "me@gmail.com", "oauth-cookie", DeviceID("me@gmail.com"))
+	if err != nil || master != "master-token" {
+		t.Fatalf("ExchangeToken = %q, %v", master, err)
+	}
+	token, _, err := a.OAuthToken(context.Background(), "me@gmail.com", master, DeviceID("me@gmail.com"))
+	if err != nil || token != "auth-token" {
+		t.Fatalf("OAuthToken = %q, %v", token, err)
+	}
+}
+
+func TestReadLabelFilterAndTextNotes(t *testing.T) {
+	fk := newFakeKeep()
+	fk.labels = []labelNode{{MainID: "tag.lodo", Name: "lodo"}, {MainID: "tag.other", Name: "other"}}
+	fk.seed(t, "notes/tm", "NOTE", "root", "Time Maps", "Deep Work\n  default:: true\n  Mon-Fri 09:00-12:00", false, "")
+	fk.seed(t, "notes/day", "LIST", "root", "Today", "", false, "", "tag.lodo")
+	fk.seed(t, "notes/day/1", "LIST_ITEM", "notes/day", "", "TODO Write report\nduration:: 30m", false, "")
+	fk.seed(t, "notes/day/2", "LIST_ITEM", "notes/day", "", "DONE Old work", true, "")
+	fk.seed(t, "notes/other", "LIST", "root", "Other", "", false, "", "tag.other")
+	fk.seed(t, "notes/other/1", "LIST_ITEM", "notes/other", "", "TODO Hidden", false, "")
+	fk.nodes["notes/archived"] = toRaw(t, map[string]any{
+		"id": "notes/archived", "kind": "notes#node", "type": "LIST", "parentId": "root",
+		"title": "Archived", "isArchived": true,
+	})
+	fk.order = append(fk.order, "notes/archived")
+	c := newTestClient(t, fk, "lodo")
 	pages, err := c.Pages(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 1 || pages[0].Name != "day" {
-		t.Fatalf("pages: %+v", pages)
+	names := map[string]bool{}
+	for _, p := range pages {
+		names[p.Name] = true
 	}
-	tree, err := c.Tree(context.Background(), "", "day")
+	if !names["Time Maps"] || !names["Today"] {
+		t.Fatalf("pages = %+v, want Time Maps and Today", pages)
+	}
+	if names["Other"] || names["Archived"] {
+		t.Fatalf("pages = %+v, want label filter and archive exclusion", pages)
+	}
+	tree, err := c.Tree(context.Background(), "notes/day", "Today")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tree) != 1 || tree[0].Marker != "TODO" {
-		t.Fatalf("tree: %+v", tree)
+	if len(tree) != 2 || tree[0].Marker != "TODO" || tree[1].Marker != "DONE" {
+		t.Fatalf("tree = %+v", tree)
+	}
+	if tree[0].UUID != "notes/day#notes/day/1" {
+		t.Fatalf("uuid = %q", tree[0].UUID)
 	}
 }
 
-func TestTokenRequired(t *testing.T) {
-	if _, err := NewClient("", "http://example.com", "", nil); err == nil {
-		t.Fatal("want token error")
+func TestNestedItemsFlattenInOrder(t *testing.T) {
+	fk := newFakeKeep()
+	fk.seed(t, "notes/list", "LIST", "root", "List", "", false, "")
+	fk.seed(t, "notes/list/1", "LIST_ITEM", "notes/list", "", "TODO Parent", false, "")
+	fk.seed(t, "notes/list/2", "LIST_ITEM", "notes/list", "", "TODO Child", false, "notes/list/1")
+	c := newTestClient(t, fk, "")
+	tree, err := c.Tree(context.Background(), "notes/list", "List")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 2 || !strings.Contains(tree[0].Content, "Parent") || !strings.Contains(tree[1].Content, "Child") {
+		t.Fatalf("tree = %+v", tree)
+	}
+}
+
+func TestWriteParity(t *testing.T) {
+	fk := newFakeKeep()
+	fk.seed(t, "notes/day", "LIST", "root", "Today", "", false, "")
+	fk.seed(t, "notes/day/1", "LIST_ITEM", "notes/day", "", "TODO Write report\nduration:: 30m", false, "")
+	c := newTestClient(t, fk, "")
+	ctx := context.Background()
+
+	page, err := c.CreatePage(ctx, "Time Maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := c.AppendBlock(ctx, page.Name, "Deep Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetBlockProperty(ctx, block.UUID, "default", true); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := c.Tree(ctx, page.UUID, page.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 1 || tree[0].PropsText["default"] != "true" {
+		t.Fatalf("Time Maps tree = %+v", tree)
+	}
+	if err := c.UpdateBlock(ctx, tree[0].UUID, "Deep Work\npriority:: A"); err != nil {
+		t.Fatal(err)
+	}
+	if child, err := c.InsertBlock(ctx, tree[0].UUID, "Mon-Fri 09:00-12:00"); err != nil {
+		t.Fatal(err)
+	} else {
+		tree, err = c.Tree(ctx, page.UUID, page.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tree) != 1 || len(tree[0].Children) != 1 || tree[0].Children[0].UUID != child.UUID {
+			t.Fatalf("Time Maps tree after insert = %+v", tree)
+		}
+	}
+
+	if err := c.UpdateBlock(ctx, "notes/day#notes/day/1", "DONE Write report\nduration:: 30m"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err = c.Tree(ctx, "notes/day", "Today")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 1 || tree[0].Marker != "DONE" || !strings.Contains(tree[0].Content, "DONE Write report") {
+		t.Fatalf("task tree = %+v", tree)
+	}
+
+	item, err := c.AppendBlock(ctx, "Today", "TODO New task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.InsertBlock(ctx, "notes/day#notes/day/1", "TODO Child task"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err = c.Tree(ctx, "notes/day", "Today")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 3 || tree[2].UUID != item.UUID {
+		t.Fatalf("task tree after append/insert = %+v", tree)
+	}
+}
+
+func TestTwoAccountsStaySeparate(t *testing.T) {
+	a := newFakeKeep()
+	a.seed(t, "notes/a", "LIST", "root", "Today", "", false, "")
+	a.seed(t, "notes/a/1", "LIST_ITEM", "notes/a", "", "TODO Account A", false, "")
+	b := newFakeKeep()
+	b.seed(t, "notes/b", "LIST", "root", "Today", "", false, "")
+	b.seed(t, "notes/b/1", "LIST_ITEM", "notes/b", "", "TODO Account B", false, "")
+	ca := newTestClient(t, a, "")
+	cb := newTestClient(t, b, "")
+	ta, err := ca.Tree(context.Background(), "notes/a", "Today")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := cb.Tree(context.Background(), "notes/b", "Today")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ta[0].Content, "Account A") || !strings.Contains(tb[0].Content, "Account B") {
+		t.Fatalf("accounts leaked: a=%+v b=%+v", ta, tb)
+	}
+}
+
+func TestUnauthorizedRefreshesToken(t *testing.T) {
+	fk := newFakeKeep()
+	fk.failOnce = true
+	fk.seed(t, "notes/list", "LIST", "root", "List", "", false, "")
+	c := newTestClient(t, fk, "")
+	if _, err := c.Pages(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fk.failments != 1 || fk.authCalls < 2 {
+		t.Fatalf("failments=%d authCalls=%d, want one 401 and a second auth", fk.failments, fk.authCalls)
+	}
+}
+
+func TestCreatePageRequiresServerID(t *testing.T) {
+	fk := newFakeKeep()
+	c := newTestClient(t, fk, "")
+	page, err := c.CreatePage(context.Background(), "Time Maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.UUID == "" {
+		t.Fatal("created page has no id")
 	}
 }

@@ -4,13 +4,16 @@
 // and the Time Maps outline engine. The two transports live beneath it
 // and share everything here:
 //
+//   - internal/keep/personal (keep-personal): the private mobile sync
+//     transport for free personal @gmail.com accounts, which the official
+//     API rejects. It authenticates with an account email and master token
+//     and implements reads and writes; the protocol is unofficial and may
+//     break on Google-side changes (ADR 0027).
 //   - internal/keep/workspace (keep-workspace): the official Keep REST API
 //     for paid Google Workspace accounts, OAuth scope
-//     https://www.googleapis.com/auth/keep.
-//   - internal/keep/personal (keep-personal): the token-authenticated sync
-//     transport for free personal @gmail.com accounts, which the official
-//     API rejects with 400 invalid_scope. Experimental: the sync protocol
-//     is reverse-engineered and may break on Google-side changes.
+//     https://www.googleapis.com/auth/keep. It remains scaffolded: the
+//     published API exposes no list-item ids, labels or note updates, so
+//     real checklist notes fail closed.
 //
 // Mapping (checklist-item-per-task): one Keep note is one graph.Page, one
 // checklist item is one graph.Block (unchecked TODO, checked DONE).
@@ -31,8 +34,10 @@ import (
 // (token sync transport, free personal accounts, internal/keep/personal).
 const (
 	// BackendWorkspace is the official Keep REST API (Workspace accounts).
+	// It is not usable against real checklist notes yet.
 	BackendWorkspace = "keep-workspace"
-	// BackendPersonal is the personal-account sync transport. Experimental.
+	// BackendPersonal is the private mobile sync transport for personal
+	// accounts (ADR 0027).
 	BackendPersonal = "keep-personal"
 )
 
@@ -45,10 +50,10 @@ func ValidBackend(name string) bool {
 // per-source form mirrors the Logseq convention (TokenForGraph):
 // work -> LODO_KEEP_TOKEN_WORK.
 const (
-	// EnvKeepToken carries the personal sync token (or the per-source
+	// EnvKeepToken carries the personal master token (or the per-source
 	// default when no source-specific variable is set).
 	EnvKeepToken = "LODO_KEEP_TOKEN"
-	// EnvKeepSyncURL carries the personal sync endpoint root.
+	// EnvKeepSyncURL optionally overrides the mobile sync endpoint root.
 	EnvKeepSyncURL = "LODO_KEEP_SYNC_URL"
 )
 

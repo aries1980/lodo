@@ -59,13 +59,16 @@ checklists so the Keep UI checkbox remains the task marker.
   id `Pages` returned, no adapter title lookup checks page reads anymore,
   so `run.LoadGraph` refuses duplicate page names once, for every backend.
 - Credentials: official Keep reuses the Google grant (the `keep` scope
-  joins the `auth google` flow); personal Keep uses `LODO_KEEP_TOKEN*`
-  like Logseq tokens. Sync roots are machine-bound config
-  (`keep.sync_url`), never flags.
+  joins the `auth google` flow); personal Keep uses a per-account email
+  and master token (`keep.sources[].email`, `LODO_KEEP_TOKEN*`), with
+  `lodo auth keep` minting and storing it. The sync root defaults to
+  Google's mobile endpoint; `keep.sync_url` is an optional test/proxy
+  override, never required at runtime.
 - No relation to ADR 0012: that record rejects Google *Tasks* as a
   second projection; Keep here is a task *source*, and the calendar
   remains the sole projection.
-- Live verification of the official wire and the personal sync handshake
-  against real Google accounts is tracked follow-up work; both adapters
-  are pinned by httptest-fake suites, and the personal one fails closed
-  without a configured `sync_url`.
+- The personal transport is implemented over the private mobile
+  `notes/v1/changes` API; see [ADR 0027](0027-keep-personal-mobile-sync-transport.md).
+  The official Workspace adapter remains unable to read real checklist
+  notes until Google exposes item ids, labels or note updates, so it is
+  documented as not usable rather than presented as a working choice.

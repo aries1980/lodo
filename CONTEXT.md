@@ -25,9 +25,10 @@ flowchart LR
 
 1. **Read** task-backend payloads over a neutral seam (`internal/graph`, ADR 0026):
    Logseq over its HTTP API (ADR 0002) via `internal/logseq`, Google Keep
-   Workspace/Personal (`keep-workspace`/`keep-personal`) via
-   `internal/keep/{workspace,personal}` sharing one mapping in
-   `internal/keep`. Only two writes exist per backend: a missing Time Maps
+   Personal (`keep-personal`) via `internal/keep/personal` over the private
+   mobile sync API, and the not-yet-usable `keep-workspace` official adapter
+   via `internal/keep/workspace`; both share one mapping in `internal/keep`.
+   Only two writes exist per backend: a missing Time Maps
    page is created on confirmation (ADR 0015), and the TUI saves one
    validated block (ADR 0017).
    `internal/run` walks pages and block trees. One task backend (a Logseq graph or
@@ -87,8 +88,10 @@ not resolve the graph or recompute the Schedule.
   `Page`/`Tree` reads take the page id `Pages` returned, so id-addressed
   backends fetch one resource instead of re-resolving titles.
 - `internal/keep`: shared Keep mapping (note/item model, Time Maps outline engine);
-  `internal/keep/workspace` (official REST, Workspace accounts) and
-  `internal/keep/personal` (sync transport, personal accounts) implement the seam.
+  `internal/keep/personal` implements the seam over the private mobile sync
+  protocol (gpsoauth master token, `notes/v1/changes`, per-account clients);
+  `internal/keep/workspace` is the official REST adapter, currently not usable
+  against real checklist notes.
 - `internal/store`: SQLite (`${XDG_STATE_HOME:-~/.local/state}/lodo/lodo.db` by
   default). Atomic `Commit`; opened per run (no daemon, ADR 0009). Schema is v0.1
   create-if-not-exists (no migration framework).

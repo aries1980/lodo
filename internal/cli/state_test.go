@@ -175,12 +175,34 @@ func TestKeepPersonalBlockedFromScheduleWritesButAllowedDryRun(t *testing.T) {
 	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/notes":
-			_, _ = w.Write([]byte(`{"notes":[{"name":"notes/tm","title":"Time Maps","body":{"text":{"text":"Deep Work\n  default:: true\n  Mon-Fri 09:00-12:00"}}},{"name":"notes/day","title":"Today","body":{"list":{"listItems":[{"name":"notes/day/listItems/1","text":{"text":"TODO Keep task\nduration:: 30m"},"checked":false}]}}}]}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/notes/tm":
-			_, _ = w.Write([]byte(`{"name":"notes/tm","title":"Time Maps","body":{"text":{"text":"Deep Work\n  default:: true\n  Mon-Fri 09:00-12:00"}}}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/notes/day":
-			_, _ = w.Write([]byte(`{"name":"notes/day","title":"Today","body":{"list":{"listItems":[{"name":"notes/day/listItems/1","text":{"text":"TODO Keep task\nduration:: 30m"},"checked":false}]}}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/auth":
+			_, _ = w.Write([]byte("Auth=fake-oauth-token\nExpiry=3600\n"))
+		case r.Method == http.MethodPost && r.URL.Path == "/changes":
+			_, _ = w.Write([]byte(`{
+				"kind": "notes#downSync",
+				"toVersion": "v1",
+				"truncated": false,
+				"nodes": [
+					{
+						"id": "notes/tm", "kind": "notes#node", "type": "NOTE", "parentId": "root",
+						"title": "Time Maps",
+						"text": "Deep Work\n  default:: true\n  Mon-Fri 09:00-12:00",
+						"timestamps": {"kind":"notes#timestamps","created":"2026-01-01T00:00:00.000000Z","updated":"2026-01-01T00:00:00.000000Z"},
+						"isArchived": false, "labelIds": []
+					},
+					{
+						"id": "notes/day", "kind": "notes#node", "type": "LIST", "parentId": "root",
+						"title": "Today",
+						"timestamps": {"kind":"notes#timestamps","created":"2026-01-01T00:00:00.000000Z","updated":"2026-01-01T00:00:00.000000Z"},
+						"isArchived": false, "labelIds": []
+					},
+					{
+						"id": "notes/day/1", "kind": "notes#node", "type": "LIST_ITEM", "parentId": "notes/day",
+						"text": "TODO Keep task\nduration:: 30m", "checked": false,
+						"timestamps": {"kind":"notes#timestamps","created":"2026-01-01T00:00:00.000000Z","updated":"2026-01-01T00:00:00.000000Z"}
+					}
+				]
+			}`))
 		default:
 			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		}
@@ -188,8 +210,10 @@ func TestKeepPersonalBlockedFromScheduleWritesButAllowedDryRun(t *testing.T) {
 	srv.Start()
 
 	e := mustE2E(t, e2eOptions{
-		Google:      true,
-		ConfigExtra: "\nkeep:\n  sync_url: " + srv.URL + "\n  sources:\n    - name: personal-keep\n      backend: keep-personal\n",
+		Google: true,
+		ConfigExtra: "\nkeep:\n  sync_url: " + srv.URL +
+			"\n  auth_url: " + srv.URL + "/auth" +
+			"\n  sources:\n    - name: personal-keep\n      backend: keep-personal\n      email: me@gmail.com\n",
 	})
 	t.Setenv("LODO_KEEP_TOKEN_PERSONAL_KEEP", "fake-master-token")
 

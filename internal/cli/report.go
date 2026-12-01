@@ -165,19 +165,37 @@ func buildKeepClient(ctx context.Context, cfg config.Config, creds config.Creden
 	case keep.BackendPersonal:
 		tok := creds.TokenForKeepSource(s.Name)
 		if tok == "" {
-			return nil, "", fmt.Errorf("keep source %s: no sync token; set keep.sources.%s.token in %s or %s", s.Name, s.Name, credPath, config.KeepTokenEnvVar(s.Name))
+			return nil, "", fmt.Errorf("keep source %s: no master token; run `lodo auth keep --source %s --email <account>`, or set keep.sources.%s.token in %s / %s", s.Name, s.Name, s.Name, credPath, config.KeepTokenEnvVar(s.Name))
+		}
+		email := strings.TrimSpace(s.Email)
+		if email == "" {
+			email = creds.EmailForKeepSource(s.Name)
+		}
+		if email == "" {
+			return nil, "", fmt.Errorf("keep source %s: no account email; set keep.sources.%s.email, run `lodo auth keep --source %s --email <account>`, or set %s", s.Name, s.Name, s.Name, config.KeepEmailEnvVar(s.Name))
 		}
 		syncURL := cfg.Keep.SyncURL
 		if v := strings.TrimSpace(os.Getenv(config.EnvKeepSyncURL)); v != "" {
 			syncURL = v
 		}
-		client, err := personal.NewClient(tok, syncURL, s.Label, nil)
+		authURL := cfg.Keep.AuthURL
+		if v := strings.TrimSpace(os.Getenv(config.EnvKeepAuthURL)); v != "" {
+			authURL = v
+		}
+		client, err := personal.NewClient(personal.Options{
+			Email:        email,
+			MasterToken:  tok,
+			BaseURL:      syncURL,
+			AuthURL:      authURL,
+			Label:        s.Label,
+			TimeMapsPage: cfg.Logseq.PrimaryTimeMapsPage(),
+		})
 		if err != nil {
 			return nil, "", fmt.Errorf("keep source %s: %w", s.Name, err)
 		}
 		endpoint := syncURL
 		if endpoint == "" {
-			endpoint = "(unconfigured sync_url)"
+			endpoint = personal.MobileBase
 		}
 		return client, endpoint, nil
 	default:

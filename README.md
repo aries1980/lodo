@@ -9,10 +9,11 @@ Calendar.
 
 ## How it fits together
 
-Tasks and Time Maps are authored in Logseq or in Lodo's TUI. A TUI save writes the
-block back to the graph, which is what a later schedule reads. Lodo computes a schedule
-and writes it to one Google Calendar. Local SQLite state (bound to the resolved write
-calendar identity; inspect, verify, and bind with `lodo state show|verify|bind`) is the
+Tasks and Time Maps are authored in Logseq, in Lodo's TUI, or in a personal
+Google Keep account. A TUI save writes the block back to its backend, which is
+what a later schedule reads. Lodo computes a schedule and writes it to one
+Google Calendar. Local SQLite state (bound to the resolved write-calendar
+identity; inspect, verify, and bind with `lodo state show|verify|bind`) is the
 source of truth for the schedule; the calendar is a projection of it.
 
 ```mermaid

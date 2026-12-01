@@ -262,8 +262,12 @@ func newExplainCmd(opts *options) *cobra.Command {
 
 func newAuthCmd(opts *options) *cobra.Command {
 	var (
-		noBrowser bool
-		overrides configOverrides
+		noBrowser  bool
+		overrides  configOverrides
+		keepSource string
+		keepEmail  string
+		keepMaster string
+		keepOAuth  string
 	)
 
 	auth := &cobra.Command{
@@ -287,6 +291,23 @@ func newAuthCmd(opts *options) *cobra.Command {
 	cmd.Flags().StringVar(&overrides.googleClientSecret, "google-client-secret", "", i18n.T("Google OAuth client_secret for one run (overrides file and env)"))
 	cmd.Flags().StringVar(&overrides.googleRefreshToken, "google-refresh-token", "", i18n.T("store this refresh token directly without running the browser flow"))
 	auth.AddCommand(cmd)
+
+	keepCmd := &cobra.Command{
+		Use:   "keep",
+		Short: i18n.T("Store a personal Google Keep account's master token"),
+		Long:  i18n.T(authKeepLong),
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			opts.out = c.OutOrStdout()
+			opts.errOut = c.ErrOrStderr()
+			return runAuthKeep(c.Context(), opts, keepSource, keepEmail, keepMaster, keepOAuth)
+		},
+	}
+	keepCmd.Flags().StringVar(&keepSource, "source", "", i18n.T("Keep source name from keep.sources[] (e.g. personal)"))
+	keepCmd.Flags().StringVar(&keepEmail, "email", "", i18n.T("Google account for this source (also LODO_KEEP_EMAIL_<SOURCE>)"))
+	keepCmd.Flags().StringVar(&keepMaster, "master-token", "", i18n.T("store this master token directly instead of exchanging an oauth_token cookie"))
+	keepCmd.Flags().StringVar(&keepOAuth, "oauth-token", "", i18n.T("browser accounts.google.com oauth_token cookie (value or whole cookie line) to exchange; otherwise prompted"))
+	auth.AddCommand(keepCmd)
 
 	return auth
 }
@@ -378,6 +399,33 @@ func langFlagFromArgs(args []string) string {
 	}
 	return ""
 }
+
+// authKeepLong is the en-US source for `lodo auth keep --help`.
+const authKeepLong = `Store one personal Google Keep account's master token.
+
+Keep has no official API for personal @gmail.com accounts. Lodo uses the
+same private mobile sync protocol as gkeepapi, which authenticates with a
+long-lived master token. The token grants full access to the account, so
+store it like a password: credentials.json is written 0600 and Lodo never
+prints it.
+
+The default flow exchanges a browser oauth_token cookie:
+
+  1. Open https://accounts.google.com/EmbeddedSetup and sign in as the
+     account.
+  2. DevTools -> Application -> Cookies -> https://accounts.google.com
+  3. Copy the oauth_token cookie value and paste it when prompted.
+
+Supply --oauth-token to skip the prompt, or --master-token to store a
+token minted elsewhere. Repeat for every account, with a distinct source
+name and email:
+
+  lodo auth keep --source personal --email me@gmail.com
+  lodo auth keep --source family   --email family@gmail.com
+
+Then configure each source in config.yaml with the same name and email,
+backend keep-personal, and run ` + "`lodo check`" + ` to verify. A revoked or
+expired master token fails closed with the command to re-run.`
 
 // authGoogleLong is the en-US source for `lodo auth google --help`.
 // It stays a constant so the PO msgid never drifts from the code.

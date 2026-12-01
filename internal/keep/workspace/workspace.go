@@ -1,9 +1,9 @@
 // Package workspace is the keep-workspace backend: the official Google
 // Keep REST API for paid Google Workspace accounts (keep-integration.md,
 // ADR 0026). It implements graph.Client over the note/item mapping shared
-// in the parent keep package: one note is one page, one checklist item is
-// one block (unchecked TODO, checked DONE), the Time Maps note is a text
-// note parsed back to a tree.
+// in the parent keep package, but the published API does not expose
+// list-item ids, labels or note updates, so real checklist notes fail
+// closed and the adapter is not usable yet.
 package workspace
 
 import (

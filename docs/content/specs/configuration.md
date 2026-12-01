@@ -35,11 +35,13 @@ logseq:
   insecure: false             # true for an app serving a self-signed certificate
 
 keep:                         # Google Keep backends (keep-integration.md); omit when unused
-  sync_url: ""                # personal sync transport root (keep-personal only)
+  # sync_url: ""              # optional test/proxy override for the mobile API root
+  # auth_url: ""              # optional test/proxy override for the token exchange
   sources:                    # note sets to merge, in priority order after logseq.graphs
     - name: personal
-      backend: keep-workspace  # keep-workspace (Workspace, OAuth) | keep-personal (personal, token)
-      label: lodo              # only notes with this Keep label; empty means all visible notes
+      backend: keep-personal  # keep-personal (personal @gmail.com) | keep-workspace (not usable yet)
+      email: me@gmail.com     # account paired with the per-source master token
+      label: lodo             # only checklist notes with this label; text notes stay visible
       # default_time_map: deep-work
 
 scheduling:
@@ -87,15 +89,22 @@ ui:
   the Logseq graphs ([`backends.md`](./backends.md),
   [`keep-integration.md`](./keep-integration.md)). Each entry needs
   `name` (source slug, unique across graphs and sources,
-  case-insensitively), `backend` (`keep-workspace` for paid Workspace
-  accounts over OAuth, `keep-personal` for free personal accounts over
-  the sync token), optional `label` (only notes with that Keep label;
-  empty means every untrashed, unarchived note) and optional
-  `default_time_map` (source-level fallback, like the graph one).
-- **`keep.sync_url`** — the personal sync transport root
-  (`keep-personal` only). Machine-bound, so file (or `LODO_KEEP_SYNC_URL`)
-  rather than a flag. Empty means unconfigured: personal sources fail
-  closed. The Workspace backend ignores it.
+  case-insensitively), `backend` (`keep-personal` for free personal
+  accounts), `email` for a personal source (the Google account paired
+  with its master token), optional `label` (only checklist notes with
+  that Keep label; empty means every visible checklist note) and optional
+  `default_time_map` (source-level fallback, like the graph one). One
+  entry per account is the clean way to merge multiple Keep accounts.
+- **`keep.sync_url`** — an optional override for the mobile Keep API root
+  (`keep-personal` only), used by tests and local proxies. Empty means
+  Google's production endpoint. Machine-bound, so file (or
+  `LODO_KEEP_SYNC_URL`) rather than a flag. The Workspace backend ignores
+  it.
+- **`keep.auth_url`** — an optional override for the Play auth endpoint
+  that exchanges a master token for an OAuth token (`keep-personal` only),
+  used with `sync_url` by tests and local proxies. Empty means Google's
+  production endpoint. Machine-bound, so file (or `LODO_KEEP_AUTH_URL`)
+  rather than a flag.
 - **`ui.theme`** — named color scheme for human output (default `concrete`, plain
   no-color). Shipped schemes: `monokai`, `tokyonight`, `solarized-dark`,
   `solarized-light`, `synthwave`, `gruvbox`, `dracula`, `nord`,
@@ -172,15 +181,20 @@ Resolution per graph: `LODO_LOGSEQ_TOKEN_<GRAPH>` wins (e.g.
 `--logseq-token`). A missing token for a configured graph fails the run
 naming the graph and its env var.
 
-Per-source Keep tokens (unofficial `keep-personal` backend; `keep-workspace`
-reuses the Google grant instead):
+Per-source Keep master tokens (`keep-personal`; one account per entry):
 
 ```json
 {
   "keep": {
-    "token": "…",
     "sources": {
-      "personal": { "token": "…" }
+      "personal": {
+        "token": "aas_et/…",
+        "email": "me@gmail.com"
+      },
+      "family": {
+        "token": "aas_et/…",
+        "email": "family@gmail.com"
+      }
     }
   }
 }
@@ -189,9 +203,12 @@ reuses the Google grant instead):
 Resolution per source: `LODO_KEEP_TOKEN_<SOURCE>` wins (e.g.
 `LODO_KEEP_TOKEN_PERSONAL`), then the per-source file entry
 (case-insensitive), then the global token (file, env, or `--keep-token`).
-`keep.sync_url` (file or `LODO_KEEP_SYNC_URL`) selects the personal sync
-transport; the Workspace backend needs the `keep` OAuth scope instead —
-re-run `lodo auth google` once.
+The account email resolves from `keep.sources[].email`, then
+`LODO_KEEP_EMAIL_<SOURCE>`, then the per-source file entry, then
+`LODO_KEEP_EMAIL`. `lodo auth keep --source <name> --email <account>`
+stores both the token and the email. The master token grants full
+account access; revoke it from the Google account's permissions page if
+it leaks, then run the auth command again.
 
 Never committed, never synced, never written into the graph. The OAuth flow is
 device/loopback-based and writes the refresh token here on first run.
@@ -204,7 +221,11 @@ which is what containers and CI use:
 | --- | --- |
 | `LODO_LOGSEQ_TOKEN` | `logseq.token` |
 | `LODO_KEEP_TOKEN` | `keep.token` |
+| `LODO_KEEP_TOKEN_<SOURCE>` | `keep.sources.<name>.token` |
+| `LODO_KEEP_EMAIL` | fallback account email |
+| `LODO_KEEP_EMAIL_<SOURCE>` | `keep.sources.<name>.email` |
 | `LODO_KEEP_SYNC_URL` | `keep.sync_url` |
+| `LODO_KEEP_AUTH_URL` | `keep.auth_url` |
 | `LODO_GOOGLE_CLIENT_ID` | `google.client_id` |
 | `LODO_GOOGLE_CLIENT_SECRET` | `google.client_secret` |
 | `LODO_GOOGLE_REFRESH_TOKEN` | `google.refresh_token` |
