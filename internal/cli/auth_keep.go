@@ -100,7 +100,8 @@ func promptOAuthToken(opts *options, source, email string) string {
 	_, _ = fmt.Fprintln(out, st.success(fmt.Sprintf("Authorize Google Keep for source %q.", source)))
 	_, _ = fmt.Fprintf(out, `
 1. Open https://accounts.google.com/EmbeddedSetup and sign in as %s.
-   The page may spin forever afterwards; that is expected.
+   The page may spin forever afterwards; that is expected. If this
+   machine has no browser, open the link on another device.
 2. Open DevTools (F12) -> Application -> Cookies -> https://accounts.google.com
 3. Copy the oauth_token value (the whole cookie line works too).
 

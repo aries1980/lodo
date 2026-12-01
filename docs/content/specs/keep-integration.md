@@ -82,8 +82,10 @@ lodo auth keep --source personal --email me@gmail.com
 ```
 
 The command prints the EmbeddedSetup instructions, accepts the browser
-`oauth_token` cookie, exchanges it for a master token, and stores the
-token with mode `0600`:
+`oauth_token` cookie (the bare value or a whole cookie line), exchanges it
+for a master token, and stores the token with mode `0600`. On a machine
+without a browser, do the sign-in on another device and paste the value
+into the prompt:
 
 ```json
 {
