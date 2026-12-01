@@ -78,12 +78,12 @@ type GraphSource struct {
 }
 
 // Keep is the Google Keep backend source (keep-integration.md,
-// ADR 0026): note sets read through the official Workspace API or the
-// unofficial personal-account sync transport, merged like Logseq graphs.
+// ADR 0026, ADR 0027): note sets read through the mobile sync transport
+// for personal accounts (or the not-yet-usable official Workspace API),
+// merged like Logseq graphs.
 type Keep struct {
-	// SyncURL is the unofficial sync transport root (personal accounts).
-	// Empty means unconfigured: unofficial sources fail closed with an
-	// actionable error instead of dialing a guessed host.
+	// SyncURL optionally overrides the mobile Keep API root for tests or
+	// a local proxy. Empty means Google's production endpoint.
 	SyncURL string `yaml:"sync_url"`
 	// Sources lists the Keep note sets to merge, in priority order after
 	// the Logseq graphs. Empty means no Keep backend.
@@ -95,12 +95,18 @@ type KeepSource struct {
 	// Name is the source slug (personal, family). It fills Task.Graph,
 	// check/forecast output and the calendar graph field, like a graph.
 	Name string `yaml:"name"`
-	// Backend is keep-official (Workspace, OAuth) or keep-unofficial
-	// (personal, sync token). Required per source.
+	// Backend is keep-personal (mobile sync transport) or keep-workspace
+	// (official REST, not usable yet). Required per source.
 	Backend string `yaml:"backend"`
-	// Label selects the notes: only notes carrying this Keep label are
-	// read. Empty means every untrashed, unarchived note.
+	// Label selects checklist notes: only notes carrying this Keep label
+	// are read. Text notes (the Time Maps page) stay visible. Empty means
+	// every visible checklist note.
 	Label string `yaml:"label"`
+	// Email is the Google account a keep-personal source reads. It pairs
+	// with the per-source master token in credentials.json (or
+	// LODO_KEEP_TOKEN_<SOURCE>). Empty means resolve it from credentials
+	// or the environment.
+	Email string `yaml:"email"`
 	// DefaultTimeMap is the source-level fallback Time Map slug.
 	// Explicit time-map:: on a block wins over it; it wins over the
 	// global default:: true map.
@@ -206,6 +212,7 @@ func validate(cfg Config) (Config, error) {
 		s.Name = strings.TrimSpace(s.Name)
 		s.Backend = strings.TrimSpace(s.Backend)
 		s.Label = strings.TrimSpace(s.Label)
+		s.Email = strings.TrimSpace(s.Email)
 		s.DefaultTimeMap = strings.TrimSpace(s.DefaultTimeMap)
 	}
 	for i := range cfg.Logseq.Graphs {
@@ -527,9 +534,12 @@ type KeepCredentials struct {
 	Sources map[string]KeepSourceCredentials `json:"sources,omitempty"`
 }
 
-// KeepSourceCredentials is one Keep source token.
+// KeepSourceCredentials is one Keep source token and the account it belongs
+// to. A master token is per Google account, so the email is stored beside it
+// to keep multiple personal accounts unambiguous.
 type KeepSourceCredentials struct {
 	Token string `json:"token"`
+	Email string `json:"email,omitempty"`
 }
 
 // GoogleCredentials is the google section: the OAuth client the user
@@ -560,9 +570,11 @@ const (
 	// EnvGoogleRefreshToken carries the Google OAuth refresh token that
 	// `lodo auth google` would otherwise store in the file.
 	EnvGoogleRefreshToken = "LODO_GOOGLE_REFRESH_TOKEN"
-	// EnvKeepToken carries the unofficial Keep sync token (personal
-	// accounts). The official backend reuses the Google grant instead.
+	// EnvKeepToken carries the personal Keep master token. The official
+	// backend reuses the Google grant instead.
 	EnvKeepToken = "LODO_KEEP_TOKEN"
+	// EnvKeepEmail carries the Google account matching EnvKeepToken.
+	EnvKeepEmail = "LODO_KEEP_EMAIL"
 	// EnvKeepSyncURL carries the unofficial Keep sync endpoint root.
 	EnvKeepSyncURL = "LODO_KEEP_SYNC_URL"
 )
@@ -608,6 +620,33 @@ func KeepTokenEnvVar(source string) string {
 	slug := parse.Slugify(source)
 	slug = strings.ReplaceAll(slug, "-", "_")
 	return EnvKeepToken + "_" + strings.ToUpper(slug)
+}
+
+// KeepEmailEnvVar names the per-source Keep account variable:
+// personal -> LODO_KEEP_EMAIL_PERSONAL.
+func KeepEmailEnvVar(source string) string {
+	slug := parse.Slugify(source)
+	slug = strings.ReplaceAll(slug, "-", "_")
+	return EnvKeepEmail + "_" + strings.ToUpper(slug)
+}
+
+// EmailForKeepSource resolves the Google account paired with a personal
+// Keep source: per-source env, then the per-source file entry
+// (case-insensitive), then the global env fallback.
+func (c Credentials) EmailForKeepSource(source string) string {
+	if v := strings.TrimSpace(os.Getenv(KeepEmailEnvVar(source))); v != "" {
+		return v
+	}
+	want := parse.Slugify(source)
+	for name, s := range c.Keep.Sources {
+		if parse.Slugify(name) == want {
+			if v := strings.TrimSpace(s.Email); v != "" {
+				return v
+			}
+			break
+		}
+	}
+	return strings.TrimSpace(os.Getenv(EnvKeepEmail))
 }
 
 // TokenForKeepSource resolves the effective unofficial sync token for one
@@ -752,6 +791,28 @@ func CredentialsFromEnv() Credentials {
 		// Key by slug; TokenForKeepSource matches case-insensitively anyway.
 		c.Keep.Sources[suffix] = KeepSourceCredentials{Token: strings.TrimSpace(value)}
 	}
+	for _, e := range os.Environ() {
+		const keepEmailPrefix = EnvKeepEmail + "_"
+		key, value, ok := strings.Cut(e, "=")
+		if !ok || strings.TrimSpace(value) == "" {
+			continue
+		}
+		suffix, ok := strings.CutPrefix(key, keepEmailPrefix)
+		if !ok {
+			continue
+		}
+		suffix = strings.ToLower(strings.TrimSpace(suffix))
+		suffix = strings.ReplaceAll(suffix, "_", "-")
+		if parse.Slugify(suffix) == "" {
+			continue
+		}
+		if c.Keep.Sources == nil {
+			c.Keep.Sources = map[string]KeepSourceCredentials{}
+		}
+		cur := c.Keep.Sources[suffix]
+		cur.Email = strings.TrimSpace(value)
+		c.Keep.Sources[suffix] = cur
+	}
 	if id := strings.TrimSpace(os.Getenv(EnvGoogleClientID)); id != "" {
 		if c.Google == nil {
 			c.Google = &GoogleCredentials{}
@@ -869,7 +930,14 @@ func (c Credentials) withEnv() Credentials {
 			merged[k] = v
 		}
 		for k, v := range env.Keep.Sources {
-			merged[k] = v
+			cur := merged[k]
+			if v.Token != "" {
+				cur.Token = v.Token
+			}
+			if v.Email != "" {
+				cur.Email = v.Email
+			}
+			merged[k] = cur
 		}
 		c.Keep.Sources = merged
 	} else if len(c.Keep.Sources) > 0 {
@@ -977,7 +1045,9 @@ func (c Credentials) WithCredentialOverrides(o CredentialOverrides) Credentials 
 			if vv := strings.TrimSpace(o.KeepSourceTokens[k]); vv != "" {
 				if slug := parse.Slugify(k); slug != "" {
 					flags[slug] = vv
-					merged[slug] = KeepSourceCredentials{Token: vv}
+					cur := merged[slug]
+					cur.Token = vv
+					merged[slug] = cur
 				}
 			}
 		}

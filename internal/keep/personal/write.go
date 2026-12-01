@@ -1,0 +1,387 @@
+package personal
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/keep"
+	"github.com/aries1980/lodo/internal/norm"
+)
+
+// CreatePage creates an empty text note, which is how the Time Maps page is
+// bootstrapped.
+func (c *Client) CreatePage(ctx context.Context, name string) (*graph.Page, error) {
+	if err := c.ensureSynced(ctx); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	id := newID(now)
+	n, err := newNoteNode(id, name, now)
+	if err != nil {
+		return nil, fmt.Errorf("keep personal: create page %q: %w", name, err)
+	}
+	if err := c.writeLocked(ctx, n); err != nil {
+		return nil, err
+	}
+	created := c.nodes[id]
+	if created == nil {
+		return nil, fmt.Errorf("keep personal: create page %q: Google did not return the note", name)
+	}
+	note := c.noteForLocked(created)
+	return keep.NoteToPage(note), nil
+}
+
+// AppendBlock appends a checklist item to a list note, or a line to the text
+// note used for Time Maps.
+func (c *Client) AppendBlock(ctx context.Context, page, content string) (*graph.Block, error) {
+	if err := c.ensureSynced(ctx); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	note, err := c.findNoteLocked("", page)
+	if err != nil {
+		return nil, err
+	}
+	if note == nil {
+		return nil, fmt.Errorf("keep personal: append block: note %q not found", page)
+	}
+	if note.isList() {
+		item, err := newItemNode(newID(c.now()), note.id, note.serverID, content, keep.CheckedFor(content), c.bottomSortLocked(note, ""), c.now())
+		if err != nil {
+			return nil, fmt.Errorf("keep personal: append block: %w", err)
+		}
+		if err := c.writeLocked(ctx, item); err != nil {
+			return nil, err
+		}
+		return keep.ItemToBlock(note.id, keep.Item{ID: item.id, Text: content, Checked: keep.CheckedFor(content)}), nil
+	}
+	text := c.textLocked(note)
+	if strings.TrimSpace(text) == "" {
+		text = content
+	} else {
+		text += "\n" + content
+	}
+	if err := c.setTextNoteLocked(ctx, note, text); err != nil {
+		return nil, err
+	}
+	tree := keep.ParseTextNote(note.id, text)
+	if len(tree) == 0 {
+		return nil, fmt.Errorf("keep personal: append block: note %q produced no outline", page)
+	}
+	last := tree[len(tree)-1]
+	return &graph.Block{UUID: keep.TextUUID(note.id, keep.IndexOfTextBlock(tree, last)), Content: content}, nil
+}
+
+// UpdateBlock replaces one checklist item's text, or one block in the Time
+// Maps outline.
+func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
+	if err := c.ensureSynced(ctx); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
+		note := c.nodes[noteID]
+		if note == nil || !note.isNote() {
+			return fmt.Errorf("keep personal: update block %s: note not found", uuid)
+		}
+		text := c.textLocked(note)
+		tree := keep.ParseTextNote(note.id, text)
+		if !keep.ReplaceTextBlock(tree, index, content) {
+			return fmt.Errorf("keep personal: update block %s: block not found", uuid)
+		}
+		return c.setTextNoteLocked(ctx, note, keep.RenderTextNote(tree))
+	}
+	_, item, err := c.findItemLocked(uuid)
+	if err != nil {
+		return err
+	}
+	if item == nil {
+		return fmt.Errorf("keep personal: update block %s: item not found", uuid)
+	}
+	item.setText(content)
+	item.setChecked(keep.CheckedFor(content))
+	c.touch(item)
+	return c.writeLocked(ctx, item)
+}
+
+// InsertBlock inserts a block as the last child of its parent.
+func (c *Client) InsertBlock(ctx context.Context, parentUUID, content string) (*graph.Block, error) {
+	if err := c.ensureSynced(ctx); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if noteID, index, ok := keep.SplitTextUUID(parentUUID); ok {
+		note := c.nodes[noteID]
+		if note == nil || !note.isNote() {
+			return nil, fmt.Errorf("keep personal: insert block: note not found")
+		}
+		text := c.textLocked(note)
+		tree := keep.ParseTextNote(note.id, text)
+		child, childIndex, ok := keep.InsertTextBlockChild(tree, index, content)
+		if !ok {
+			return nil, fmt.Errorf("keep personal: insert block: parent %s not found", parentUUID)
+		}
+		if err := c.setTextNoteLocked(ctx, note, keep.RenderTextNote(tree)); err != nil {
+			return nil, err
+		}
+		return &graph.Block{UUID: keep.TextUUID(note.id, childIndex), Content: child.Content}, nil
+	}
+	parentID := parentUUID
+	if _, itemID, ok := keep.SplitItemID(parentUUID); ok {
+		parentID = itemID
+	}
+	parent := c.nodes[parentID]
+	if parent == nil {
+		return nil, fmt.Errorf("keep personal: insert block: parent %s not found", parentUUID)
+	}
+	note := c.nodes[parent.parentID]
+	if note == nil || !note.topLevel() {
+		return nil, fmt.Errorf("keep personal: insert block: parent %s has no note", parentUUID)
+	}
+	if note.isList() {
+		parentItem := ""
+		if parent.isItem() {
+			parentItem = parent.id
+		}
+		item, err := newItemNode(newID(c.now()), note.id, note.serverID, content, keep.CheckedFor(content), c.bottomSortLocked(note, parentItem), c.now())
+		if err != nil {
+			return nil, fmt.Errorf("keep personal: insert block: %w", err)
+		}
+		if parentItem != "" {
+			item.setSuperListItemID(parentItem)
+		}
+		if err := c.writeLocked(ctx, item); err != nil {
+			return nil, err
+		}
+		return keep.ItemToBlock(note.id, keep.Item{ID: item.id, Text: content, Checked: keep.CheckedFor(content)}), nil
+	}
+	text := c.textLocked(note)
+	if strings.TrimSpace(text) == "" {
+		text = content
+	} else {
+		text += "\n" + content
+	}
+	if err := c.setTextNoteLocked(ctx, note, text); err != nil {
+		return nil, err
+	}
+	tree := keep.ParseTextNote(note.id, text)
+	if len(tree) == 0 {
+		return nil, fmt.Errorf("keep personal: insert block: note %q produced no outline", note.title)
+	}
+	last := tree[len(tree)-1]
+	return &graph.Block{UUID: keep.TextUUID(note.id, keep.IndexOfTextBlock(tree, last)), Content: content}, nil
+}
+
+// SetBlockProperty sets one block property, which on Keep is a text line.
+func (c *Client) SetBlockProperty(ctx context.Context, uuid, key string, value any) error {
+	if err := c.ensureSynced(ctx); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
+		note := c.nodes[noteID]
+		if note == nil || !note.isNote() {
+			return fmt.Errorf("keep personal: set property: note not found")
+		}
+		text := c.textLocked(note)
+		tree := keep.ParseTextNote(note.id, text)
+		if !keep.SetTextBlockProperty(tree, index, key, value) {
+			return fmt.Errorf("keep personal: set property: block %s not found", uuid)
+		}
+		return c.setTextNoteLocked(ctx, note, keep.RenderTextNote(tree))
+	}
+	_, item, err := c.findItemLocked(uuid)
+	if err != nil {
+		return err
+	}
+	if item == nil {
+		return fmt.Errorf("keep personal: set property: block %s not found", uuid)
+	}
+	item.setText(keep.SetItemProp(item.text, key, value))
+	c.touch(item)
+	return c.writeLocked(ctx, item)
+}
+
+// writeLocked sends dirty nodes through the changes endpoint and folds the
+// server's response back into the cache. The caller holds c.mu and has
+// already synced.
+func (c *Client) writeLocked(ctx context.Context, dirty ...*node) error {
+	if !c.synced {
+		if err := c.syncLocked(ctx); err != nil {
+			return err
+		}
+	}
+	nodes := make([]map[string]json.RawMessage, 0, len(dirty))
+	newIDs := map[string]bool{}
+	for _, n := range dirty {
+		if n == nil {
+			continue
+		}
+		if n.serverID == "" {
+			newIDs[n.id] = true
+		}
+		nodes = append(nodes, n.raw)
+	}
+	req := changesRequest{
+		Nodes:           nodes,
+		ClientTimestamp: timestamp(c.now()),
+		RequestHeader:   c.header(),
+		TargetVersion:   c.version,
+	}
+	var out changesResponse
+	if err := c.call(ctx, "/changes", req, &out); err != nil {
+		return err
+	}
+	if out.ForceFullResync {
+		c.synced = false
+		return fmt.Errorf("keep personal: Google requested a full resync before the write; retry the command")
+	}
+	if out.UpgradeRecommended {
+		return fmt.Errorf("keep personal: Google asks the Keep client to upgrade; update Lodo or report issue #29")
+	}
+	if out.UserInfo != nil {
+		c.labels = map[string]string{}
+		for _, l := range out.UserInfo.Labels {
+			if l.MainID != "" {
+				c.labels[l.MainID] = l.Name
+			}
+		}
+	}
+	for _, raw := range out.Nodes {
+		if err := c.applyNode(raw); err != nil {
+			return err
+		}
+	}
+	if version := strings.TrimSpace(out.ToVersion); version != "" {
+		c.version = version
+	}
+	if out.Truncated {
+		c.synced = false
+		if err := c.syncLocked(ctx); err != nil {
+			return err
+		}
+	}
+	for id := range newIDs {
+		n := c.nodes[id]
+		if n == nil || n.serverID == "" {
+			return fmt.Errorf("keep personal: Google did not return a server id for new node %s", id)
+		}
+	}
+	return nil
+}
+
+func (c *Client) findNoteLocked(uuid, name string) (*node, error) {
+	if strings.TrimSpace(uuid) != "" {
+		n := c.nodes[uuid]
+		if n == nil || !n.topLevel() || n.deleted() || n.trashed() || (!n.isNote() && !n.isList()) {
+			return nil, nil
+		}
+		return n, nil
+	}
+	want := norm.ID(name)
+	var found *node
+	dups := 0
+	for _, n := range c.nodes {
+		if !n.topLevel() || n.deleted() || n.trashed() || (!n.isNote() && !n.isList()) {
+			continue
+		}
+		if norm.ID(n.title) == want {
+			found = n
+			dups++
+		}
+	}
+	if dups > 1 {
+		return nil, fmt.Errorf("keep personal: %d notes titled %q; titles must be unique within a source", dups, name)
+	}
+	return found, nil
+}
+
+func (c *Client) findItemLocked(uuid string) (*node, *node, error) {
+	noteID, itemID, ok := keep.SplitItemID(uuid)
+	if !ok {
+		return nil, nil, fmt.Errorf("keep personal: %s: not a Keep item id", uuid)
+	}
+	note := c.nodes[noteID]
+	item := c.nodes[itemID]
+	if note == nil || item == nil || !item.isItem() || item.parentID != noteID || item.deleted() || item.trashed() {
+		return nil, nil, nil
+	}
+	return note, item, nil
+}
+
+func (c *Client) textCarrierLocked(note *node) *node {
+	var children []*node
+	for _, n := range c.nodes {
+		if n.isItem() && n.parentID == note.id && !n.deleted() && !n.trashed() {
+			children = append(children, n)
+		}
+	}
+	if len(children) == 0 {
+		if note.text != "" {
+			return note
+		}
+		return nil
+	}
+	best := children[0]
+	for _, n := range children[1:] {
+		if n.sortValue > best.sortValue || (n.sortValue == best.sortValue && n.id < best.id) {
+			best = n
+		}
+	}
+	return best
+}
+
+func (c *Client) setTextNoteLocked(ctx context.Context, note *node, text string) error {
+	carrier := c.textCarrierLocked(note)
+	if carrier == nil {
+		item, err := newItemNode(newID(c.now()), note.id, note.serverID, text, false, newSort(), c.now())
+		if err != nil {
+			return fmt.Errorf("keep personal: write text note: %w", err)
+		}
+		return c.writeLocked(ctx, item)
+	}
+	carrier.setText(text)
+	c.touch(carrier)
+	return c.writeLocked(ctx, carrier)
+}
+
+func (c *Client) touch(n *node) {
+	ts := n.timestamps
+	if ts.Kind == "" {
+		ts.Kind = "notes#timestamps"
+	}
+	now := timestamp(c.now())
+	ts.Updated = now
+	ts.UserEdited = now
+	if ts.Created == "" {
+		ts.Created = now
+	}
+	n.setTimestamps(ts)
+}
+
+func (c *Client) bottomSortLocked(note *node, parentItem string) int64 {
+	min := int64(0)
+	found := false
+	for _, n := range c.nodes {
+		if !n.isItem() || n.parentID != note.id || n.deleted() || n.trashed() || n.superListItemID != parentItem {
+			continue
+		}
+		if !found || n.sortValue < min {
+			min = n.sortValue
+			found = true
+		}
+	}
+	if !found {
+		return newSort()
+	}
+	return min - 10000
+}

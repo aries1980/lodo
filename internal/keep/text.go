@@ -148,6 +148,8 @@ func ParseTextNote(noteID, text string) []*graph.Block {
 
 // RenderTextNote renders a block tree back to outline text: one line per
 // block header plus its property lines, children indented two spaces.
+// Property lines may arrive in Content and in PropsText (ParseTextNote fills
+// both), so the renderer merges them by key instead of emitting duplicates.
 func RenderTextNote(blocks []*graph.Block) string {
 	var out []string
 	var walk func(bs []*graph.Block, indent int)
@@ -161,10 +163,17 @@ func RenderTextNote(blocks []*graph.Block) string {
 			if header != "" {
 				out = append(out, pad+header)
 			}
+			merged := map[string]string{}
 			for _, p := range props {
-				out = append(out, pad+p)
+				k, v := propKeyValue(p)
+				if k != "" {
+					merged[k] = v
+				}
 			}
 			for _, kv := range sortedProps(b.PropsText) {
+				merged[kv[0]] = kv[1]
+			}
+			for _, kv := range sortedPropsText(merged) {
 				out = append(out, pad+kv[0]+":: "+kv[1])
 			}
 			walk(b.Children, indent+2)
@@ -172,6 +181,72 @@ func RenderTextNote(blocks []*graph.Block) string {
 	}
 	walk(blocks, 0)
 	return strings.Join(out, "\n")
+}
+
+// FindTextBlock returns the block at preorder index, or nil.
+func FindTextBlock(blocks []*graph.Block, index int) *graph.Block {
+	if index < 0 {
+		return nil
+	}
+	found := -1
+	var hit *graph.Block
+	_ = graph.Walk(blocks, func(b *graph.Block) error {
+		found++
+		if found == index {
+			hit = b
+		}
+		return nil
+	})
+	return hit
+}
+
+// IndexOfTextBlock returns the preorder index of b, or -1.
+func IndexOfTextBlock(blocks []*graph.Block, b *graph.Block) int {
+	index := -1
+	found := -1
+	_ = graph.Walk(blocks, func(cur *graph.Block) error {
+		found++
+		if cur == b {
+			index = found
+		}
+		return nil
+	})
+	return index
+}
+
+// ReplaceTextBlock updates one block's content and rebuilds its property map.
+func ReplaceTextBlock(blocks []*graph.Block, index int, content string) bool {
+	b := FindTextBlock(blocks, index)
+	if b == nil {
+		return false
+	}
+	b.Content = content
+	b.PropsText = ParsePropLines(content)
+	return true
+}
+
+// SetTextBlockProperty adds or replaces one property on a block.
+func SetTextBlockProperty(blocks []*graph.Block, index int, key string, value any) bool {
+	b := FindTextBlock(blocks, index)
+	if b == nil {
+		return false
+	}
+	content := SetItemProp(b.Content, key, value)
+	b.Content = content
+	b.PropsText = ParsePropLines(content)
+	return true
+}
+
+// InsertTextBlockChild appends a child block to the block at parentIndex and
+// returns it with its new preorder index.
+func InsertTextBlockChild(blocks []*graph.Block, parentIndex int, content string) (*graph.Block, int, bool) {
+	parent := FindTextBlock(blocks, parentIndex)
+	if parent == nil {
+		return nil, 0, false
+	}
+	child := &graph.Block{Content: content}
+	parent.Children = append(parent.Children, child)
+	return child, IndexOfTextBlock(blocks, child), true
 }
 
 // splitContentProps splits raw block content into its header lines and
@@ -197,6 +272,15 @@ func sortedProps(m map[string]any) [][2]string {
 			continue
 		}
 		out = append(out, [2]string{k, s})
+	}
+	slices.SortFunc(out, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
+	return out
+}
+
+func sortedPropsText(m map[string]string) [][2]string {
+	out := make([][2]string, 0, len(m))
+	for k, v := range m {
+		out = append(out, [2]string{k, v})
 	}
 	slices.SortFunc(out, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 	return out

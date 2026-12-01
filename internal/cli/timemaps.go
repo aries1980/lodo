@@ -63,7 +63,7 @@ func ensureTimeMapsPage(ctx context.Context, client graph.Client, page string, y
 		return false, err
 	}
 	_, _ = fmt.Fprintln(errW,
-		st.success(fmt.Sprintf("Created Time Maps page %q with the recommended defaults; edit it in Logseq to suit your week.", page)))
+		st.success(fmt.Sprintf("Created Time Maps page %q with the recommended defaults; edit it in Logseq or Keep to suit your week.", page)))
 	return true, nil
 }
 

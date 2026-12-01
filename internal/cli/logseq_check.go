@@ -203,13 +203,17 @@ func keepUnavailableError(s run.Source, err error, cause string) error {
 	}
 	if isLogseqAuthFailure(err) {
 		if s.Backend == keep.BackendPersonal {
-			return fmt.Errorf("%s: keep denied access: %s; check keep.sources.%s.token, %s, or pass --keep-source-token %s=TOKEN (personal setup, keep-integration.md)",
+			return fmt.Errorf("%s: keep denied access: %s; re-run `lodo auth keep --source %s --email <account>` or check %s / keep.sources.%s.token (personal setup, keep-integration.md)",
 				where, cause, s.Name, config.KeepTokenEnvVar(s.Name), s.Name)
 		}
 		return fmt.Errorf("%s: keep denied access: %s; the keep-workspace backend needs the keep scope — re-run `lodo auth google` once, or check the Workspace admin's third-party app policy (keep-integration.md)",
 			where, cause)
 	}
-	return fmt.Errorf("%s: keep unavailable: %s; check the endpoint and keep.sync_url (personal) or the OAuth grant (workspace); see keep-integration.md",
+	if s.Backend == keep.BackendPersonal {
+		return fmt.Errorf("%s: keep unavailable: %s; check the account token and network, then see keep-integration.md (personal setup)",
+			where, cause)
+	}
+	return fmt.Errorf("%s: keep unavailable: %s; the keep-workspace backend needs the OAuth grant and keep scope — re-run `lodo auth google`; see keep-integration.md",
 		where, cause)
 }
 
