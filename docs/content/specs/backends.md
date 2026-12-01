@@ -16,7 +16,7 @@ Task came from.
 
 | Backend | Source | Account | How Lodo talks to it |
 | --- | --- | --- | --- |
-| Logseq | A Logseq graph over its HTTP API | n/a (local app) | `logseq.*` config + API token |
+| Logseq (file and DB graphs) | A Logseq graph over its HTTP API | n/a (local app) | `logseq.*` config + API token |
 | Google Keep Personal (`keep-personal`) | Keep notes via the private mobile sync API | Free personal `@gmail.com` | Account email + master token, refreshed per run |
 | Google Keep Workspace (`keep-workspace`, not usable yet) | Keep notes via the official REST API | Workspace Enterprise | Same Google OAuth grant as Calendar + `keep` scope |
 

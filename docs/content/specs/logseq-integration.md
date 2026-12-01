@@ -39,9 +39,10 @@ read back as intent.
 
 ## Access
 
-Exclusively through the **Logseq HTTP API**, via a per-flavour adapter (file-based graph
-today, DB graph after the planned upgrade). The API URL comes from `config.yaml`; the
-token from `credentials.json`. See [`configuration.md`](./configuration.md).
+Exclusively through the **Logseq HTTP API**, via a per-flavour adapter (file-based
+and DB graphs share the `graph` seam; the adapter normalizes both shapes).
+The API URL comes from `config.yaml`; the token from `credentials.json`.
+See [`configuration.md`](./configuration.md).
 
 One endpoint always serves its **current graph only**: every `Editor.*` call
 resolves against `(state/get-current-repo)` with no repo argument, and
@@ -74,7 +75,43 @@ probes.
   token will not fix itself. A cancelled run aborts without further attempts.
 - The first source that stays down aborts the run; later graphs are not probed, so the
   error names the one endpoint to fix (`graph "family" at http://...` in multi-graph
-  mode).
+  mode). DB-graph failures say `DB graph` (`graph "work": logseq DB graph
+  unavailable ...`), so the flavour in use is visible in the error.
+
+## Flavours
+
+Logseq OG (file-based) and Logseq DB (2.x) expose the same HTTP methods
+with different payload shapes. Lodo accepts both on every read and
+explicit save, so scheduling meaning never changes:
+
+- Pages: `name`/`originalName` (file) or `title` (DB).
+- Blocks: `content`/`marker` (file) or `title` plus a `Status` property
+  (DB: `Todo`/`Doing`/`Done`/`Cancelled`); the adapter synthesizes the
+  `TODO`/`DOING` marker from `Status` (or from a `TODO` prefix when the
+  field is absent).
+- Properties: plain keys (file) or namespaced keys (DB:
+  `:plugin.property._test_plugin/duration`,
+  `:logseq.property/status`); namespaces are stripped before resolution.
+  DB values may be numbers or booleans; node references unwrap to their
+  title. `Status` itself never reaches the resolver.
+- Mixed graphs work: one source may be file while another is DB. Canonical
+  Time Maps still come from the first source.
+
+Configure per graph (or globally for single-graph mode):
+
+```yaml
+logseq:
+  flavour: auto   # auto (default) | file | db
+  graphs:
+    - name: work
+      api_url: http://127.0.0.1:12315/api
+      flavour: db
+```
+
+`auto` accepts either shape and is the compatible default. Pin `file`
+or `db` when detection must not guess. The TUI save and the Time Maps
+bootstrap use the same seam: a DB save writes the block then syncs
+`Status` from the marker prefix, so `TODO`/`DOING` round-trips.
 
 ## What Lodo reads
 

@@ -89,11 +89,12 @@ func buildSources(ctx context.Context, cfg config.Config, creds config.Credentia
 			if tok == "" {
 				return nil, missingLogseqTokenError(credPath)
 			}
-			client, err := logseq.NewClient(cfg.Logseq.APIURL, tok, hc)
+			flavour := cfg.Logseq.FlavourForGraph("")
+			client, err := logseq.NewClientForFlavour(cfg.Logseq.APIURL, tok, hc, flavour)
 			if err != nil {
 				return nil, err
 			}
-			sources = append(sources, run.Source{Client: client, APIURL: cfg.Logseq.APIURL, Backend: logseqBackend})
+			sources = append(sources, run.Source{Client: client, APIURL: cfg.Logseq.APIURL, Backend: logseq.BackendForFlavour(flavour)})
 		}
 	} else {
 		for i, g := range cfg.Logseq.Graphs {
@@ -101,7 +102,8 @@ func buildSources(ctx context.Context, cfg config.Config, creds config.Credentia
 			if tok == "" {
 				return nil, fmt.Errorf("graph %s: no Logseq token; set logseq.graphs.%s.token in %s or %s", g.Name, g.Name, credPath, config.GraphTokenEnvVar(g.Name))
 			}
-			client, err := logseq.NewClient(g.APIURL, tok, hc)
+			flavour := cfg.Logseq.FlavourForGraph(g.Name)
+			client, err := logseq.NewClientForFlavour(g.APIURL, tok, hc, flavour)
 			if err != nil {
 				return nil, fmt.Errorf("graph %s: %w", g.Name, err)
 			}
@@ -111,7 +113,7 @@ func buildSources(ctx context.Context, cfg config.Config, creds config.Credentia
 				Client:         client,
 				DefaultTimeMap: cfg.Logseq.GraphDefault(g.Name),
 				APIURL:         g.APIURL,
-				Backend:        logseqBackend,
+				Backend:        logseq.BackendForFlavour(flavour),
 			})
 		}
 	}
@@ -134,9 +136,6 @@ func buildSources(ctx context.Context, cfg config.Config, creds config.Credentia
 	}
 	return sources, nil
 }
-
-// logseqBackend names the Logseq adapter in run.Source.Backend.
-const logseqBackend = "logseq"
 
 // buildKeepClient constructs one Keep adapter from the source's backend:
 // official over the OAuth grant (keep scope), unofficial over the sync

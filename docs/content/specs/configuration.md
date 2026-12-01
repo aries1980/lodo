@@ -33,6 +33,7 @@ logseq:
   api_url: http://127.0.0.1:12315/api
   time_maps_page: Time Maps   # configurable so `lodo/time-maps` is a one-line change
   insecure: false             # true for an app serving a self-signed certificate
+  flavour: auto               # auto (default) | file (OG) | db (DB 2.x)
 
 keep:                         # Google Keep backends (keep-integration.md); omit when unused
   # sync_url: ""              # optional test/proxy override for the mobile API root
@@ -85,6 +86,7 @@ ui:
 - **`logseq.insecure`** — skip TLS verification for an app serving a self-signed
   certificate. It is machine-bound, so it lives in this file rather than a flag: writing
   `true` here is the acceptance of that one certificate.
+- **`logseq.flavour`** — which Logseq graph API to speak: `auto` (default, accepts file and DB shapes), `file` (Logseq OG), or `db` (Logseq DB 2.x). Scheduling meaning is identical; see [logseq-integration](./logseq-integration.md#flavours). A DB failure names the flavour, so the flavour in use is visible in probe errors.
 - **`keep.sources`** — Keep note sets to merge, in priority order after
   the Logseq graphs ([`backends.md`](./backends.md),
   [`keep-integration.md`](./keep-integration.md)). Each entry needs
@@ -127,6 +129,7 @@ logseq:
   graphs:
     - name: work
       api_url: http://127.0.0.1:12315/api
+      flavour: db
       default_time_map: deep-work
     - name: family
       api_url: http://127.0.0.1:12316/api
@@ -138,6 +141,8 @@ logseq:
   case-insensitively.
 - **`api_url`** — this graph HTTP API endpoint. Required per graph; the
   top-level `logseq.api_url` is then optional (single-graph mode uses it).
+- **`flavour`** — per-graph override: `auto`, `file`, or `db`. Empty means the
+  global `logseq.flavour`. Mixed file and DB graphs work in one run.
 - **`default_time_map`** — graph-level fallback Time Map slug. Explicit
   `time-map::` on a block, parent block, or page wins over it; it wins over
   the global `default:: true` map. Must name a map from the canonical page.

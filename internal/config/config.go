@@ -42,6 +42,14 @@ type UI struct {
 	Theme string `json:"theme" yaml:"theme"`
 }
 
+// Logseq flavour selection: which graph API the adapter speaks.
+// FlavourAuto detects per response (tolerant reads); file and db pin one.
+const (
+	FlavourAuto = "auto"
+	FlavourFile = "file"
+	FlavourDB   = "db"
+)
+
 // Logseq is the graph source: where Lodo reads over the HTTP API (ADR 0002).
 type Logseq struct {
 	// APIURL is the Logseq app's HTTP API endpoint, e.g.
@@ -53,6 +61,9 @@ type Logseq struct {
 	// certificate. It is machine-bound, so it lives in the file (ADR 0005),
 	// never as a flag: whoever wrote the config accepted that certificate.
 	Insecure bool `yaml:"insecure"`
+	// Flavour selects the graph API: auto (detect per response), file
+	// (file-based graph), or db (DB graph). Empty means auto.
+	Flavour string `yaml:"flavour"`
 	// Graphs lists the Logseq graphs to merge, in priority order. Empty
 	// means single-graph mode (APIURL alone). When non-empty, each entry
 	// needs its own Logseq window on its own HTTP port: one endpoint
@@ -67,6 +78,9 @@ type GraphSource struct {
 	Name string `yaml:"name"`
 	// APIURL is this graph HTTP API endpoint.
 	APIURL string `yaml:"api_url"`
+	// Flavour optionally pins this graph's API: auto, file, or db.
+	// Empty means the global flavour.
+	Flavour string `yaml:"flavour"`
 	// TimeMapsPage optionally overrides the canonical page for this graph;
 	// empty means the global TimeMapsPage. Canonical Time Maps are read
 	// from the first graph; this field is reserved for a future union.
@@ -210,6 +224,7 @@ const (
 func validate(cfg Config) (Config, error) {
 	cfg.Logseq.APIURL = strings.TrimSpace(cfg.Logseq.APIURL)
 	cfg.Logseq.TimeMapsPage = strings.TrimSpace(cfg.Logseq.TimeMapsPage)
+	cfg.Logseq.Flavour = normalizeFlavour(cfg.Logseq.Flavour)
 	cfg.Keep.SyncURL = strings.TrimSpace(cfg.Keep.SyncURL)
 	cfg.Keep.AuthURL = strings.TrimSpace(cfg.Keep.AuthURL)
 	for i := range cfg.Keep.Sources {
@@ -224,6 +239,7 @@ func validate(cfg Config) (Config, error) {
 		g := &cfg.Logseq.Graphs[i]
 		g.Name = strings.TrimSpace(g.Name)
 		g.APIURL = strings.TrimSpace(g.APIURL)
+		g.Flavour = strings.ToLower(strings.TrimSpace(g.Flavour))
 		g.TimeMapsPage = strings.TrimSpace(g.TimeMapsPage)
 		g.DefaultTimeMap = strings.TrimSpace(g.DefaultTimeMap)
 	}
@@ -238,6 +254,9 @@ func validate(cfg Config) (Config, error) {
 	}
 	if cfg.Logseq.APIURL != "" {
 		if err := checkAPIURL(cfg.Logseq.APIURL); err != nil {
+			return Config{}, err
+		}
+		if err := checkFlavour("logseq.flavour", cfg.Logseq.Flavour); err != nil {
 			return Config{}, err
 		}
 	}
@@ -313,7 +332,7 @@ func checkAPIURL(raw string) error {
 }
 
 // validateGraphs checks names (required, slugifiable, unique
-// case-insensitively), per-graph URLs and default_time_map slugs.
+// case-insensitively), per-graph URLs, flavours and default_time_map slugs.
 func validateGraphs(graphs []GraphSource) error {
 	seen := set.New[string]()
 	for i, g := range graphs {
@@ -334,11 +353,58 @@ func validateGraphs(graphs []GraphSource) error {
 		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
 			return fmt.Errorf("logseq.graphs[%d].api_url %q: must be an absolute http(s) URL", i, g.APIURL)
 		}
+		if err := checkFlavour(fmt.Sprintf("logseq.graphs[%d].flavour", i), g.Flavour); err != nil {
+			return err
+		}
 		if g.DefaultTimeMap != "" && parse.Slugify(g.DefaultTimeMap) == "" {
 			return fmt.Errorf("logseq.graphs[%d].default_time_map %q: must slugify to a non-empty key", i, g.DefaultTimeMap)
 		}
 	}
 	return nil
+}
+
+// normalizeFlavour trims and lowercases a flavour, defaulting empty to auto.
+func normalizeFlavour(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", FlavourAuto:
+		return FlavourAuto
+	case FlavourFile:
+		return FlavourFile
+	case FlavourDB:
+		return FlavourDB
+	default:
+		return strings.ToLower(strings.TrimSpace(s))
+	}
+}
+
+// checkFlavour validates one flavour value.
+func checkFlavour(field, flavour string) error {
+	switch flavour {
+	case "", FlavourAuto, FlavourFile, FlavourDB:
+		return nil
+	default:
+		return fmt.Errorf("%s %q: want %q, %q, or %q", field, flavour, FlavourAuto, FlavourFile, FlavourDB)
+	}
+}
+
+// FlavourForGraph returns the effective flavour for a graph name: the
+// per-graph override when set, else the global flavour. Empty name means
+// single-graph mode. Lookup is case-insensitive; unknown names fall back
+// to the global flavour.
+func (l Logseq) FlavourForGraph(name string) string {
+	want := parse.Slugify(name)
+	for _, g := range l.Graphs {
+		if parse.Slugify(g.Name) == want {
+			if g.Flavour != "" {
+				return g.Flavour
+			}
+			break
+		}
+	}
+	if l.Flavour != "" {
+		return l.Flavour
+	}
+	return FlavourAuto
 }
 
 // validateKeepSources checks Keep source names (required, slugifiable,

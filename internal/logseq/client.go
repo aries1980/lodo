@@ -22,19 +22,29 @@ import (
 // on a wall for half a minute has stopped answering.
 const DefaultTimeout = 30 * time.Second
 
-// apiClient is the file-based-graph adapter: a Logseq desktop app serving
-// its HTTP API (ADR 0002). Every call is POST {base}/api with a {"method",
-// "args"} body and a Bearer token.
+// apiClient is the Logseq HTTP API adapter (ADR 0002): a Logseq desktop
+// app serving its HTTP API. One client speaks both graph flavours: file
+// graphs answer with content/marker, DB graphs with title plus a Status
+// property, and tolerant decoding accepts either shape. Every call is
+// POST {base}/api with a {"method", "args"} body and a Bearer token.
 type apiClient struct {
-	base  *url.URL
-	token string
-	hc    *http.Client
+	base    *url.URL
+	token   string
+	hc      *http.Client
+	flavour string
 }
 
 // NewClient starts one adapter against the Logseq app's API endpoint (the
 // config's logseq.api_url) using the credentials.json token. hc nil means
-// the default transport with DefaultTimeout.
+// the default transport with DefaultTimeout. Flavour defaults to auto
+// (accept either graph shape).
 func NewClient(apiURL, token string, hc *http.Client) (*apiClient, error) {
+	return NewClientForFlavour(apiURL, token, hc, FlavourAuto)
+}
+
+// NewClientForFlavour starts one adapter pinned to a graph flavour:
+// auto accepts either shape, file and db tune write args for their API.
+func NewClientForFlavour(apiURL, token string, hc *http.Client, flavour string) (*apiClient, error) {
 	u, err := url.Parse(apiURL)
 	if err != nil {
 		return nil, fmt.Errorf("logseq client: %w", err)
@@ -45,7 +55,19 @@ func NewClient(apiURL, token string, hc *http.Client) (*apiClient, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
 	}
-	return &apiClient{base: u, token: token, hc: hc}, nil
+	switch flavour {
+	case "", FlavourAuto:
+		flavour = FlavourAuto
+	case FlavourFile, FlavourDB:
+	default:
+		return nil, fmt.Errorf("logseq client: flavour %q: want %q, %q, or %q", flavour, FlavourAuto, FlavourFile, FlavourDB)
+	}
+	return &apiClient{base: u, token: token, hc: hc, flavour: flavour}, nil
+}
+
+// Flavour reports the client's pinned flavour.
+func (c *apiClient) Flavour() string {
+	return c.flavour
 }
 
 // request is the one HTTP API call shape: {"method": "…", "args": […]}.
@@ -160,12 +182,18 @@ func (c *apiClient) Ping(ctx context.Context) error {
 	return nil
 }
 
-// Pages lists every page by calling editor_get_all_pages. The response rows
-// carry name plus metadata; decoding keeps only what the adapter returns.
+// Pages lists every page by calling editor_get_all_pages. The tolerant
+// decode accepts file rows (name/originalName) and DB rows (title).
 func (c *apiClient) Pages(ctx context.Context) ([]*Page, error) {
-	var pages []*Page
-	if err := c.call(ctx, "logseq.Editor.get_all_pages", []any{}, &pages); err != nil {
+	var rows []*pageDTO
+	if err := c.call(ctx, "logseq.Editor.get_all_pages", []any{}, &rows); err != nil {
 		return nil, err
+	}
+	pages := make([]*Page, 0, len(rows))
+	for _, r := range rows {
+		if p := normalizePage(r); p != nil {
+			pages = append(pages, p)
+		}
 	}
 	return pages, nil
 }
@@ -174,21 +202,35 @@ func (c *apiClient) Pages(ctx context.Context) ([]*Page, error) {
 // the page does not exist (the app answers JSON null). The page id is
 // unused: the app addresses pages by name.
 func (c *apiClient) Page(ctx context.Context, _, name string) (*Page, error) {
-	var p *Page
+	// JSON null leaves the pointer nil, so a missing page returns nil.
+	var p *pageDTO
 	if err := c.call(ctx, "logseq.Editor.get_page", []any{name}, &p); err != nil {
 		return nil, err
 	}
-	return p, nil
+	if p == nil {
+		return nil, nil
+	}
+	return normalizePage(p), nil
 }
 
 // Tree returns a page's block tree by calling editor_get_page_blocks_tree.
 // The app answers null for a missing page and [] for an empty one; the
-// adapter returns nil for both so callers never distinguish. The page id
-// is unused: the app addresses pages by name.
+// adapter returns nil for both so callers never distinguish. The tolerant
+// decode accepts file rows (content/marker) and DB rows (title/Status).
+// The page id is unused: the app addresses pages by name.
 func (c *apiClient) Tree(ctx context.Context, _, name string) ([]*Block, error) {
-	var tree []*Block
-	if err := c.call(ctx, "logseq.Editor.get_page_blocks_tree", []any{name}, &tree); err != nil {
+	var rows []*blockDTO
+	if err := c.call(ctx, "logseq.Editor.get_page_blocks_tree", []any{name}, &rows); err != nil {
 		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	tree := make([]*Block, 0, len(rows))
+	for _, r := range rows {
+		if b := normalizeBlock(r); b != nil {
+			tree = append(tree, b)
+		}
 	}
 	if len(tree) == 0 {
 		return nil, nil
@@ -202,54 +244,68 @@ func (c *apiClient) Tree(ctx context.Context, _, name string) ([]*Block, error) 
 // shape a null row does and callers never tell them apart.
 func canonTree(tree []*Block) {
 	for _, b := range tree {
-		if len(b.Properties) == 0 {
-			b.Properties = nil
-		}
-		if len(b.PropsText) == 0 {
-			b.PropsText = nil
-		}
+		canonBlock(b)
 		canonTree(b.Children)
-		if len(b.Children) == 0 {
-			b.Children = nil
-		}
 	}
 }
 
 // CreatePage creates a page with no blocks yet (logseq.Editor.create_page).
+// File graphs take the 3-arg form with redirect/format options; DB graphs
+// take the bare name. The response is decoded tolerantly (name or title).
 func (c *apiClient) CreatePage(ctx context.Context, name string) (*Page, error) {
-	var p *Page
-	if err := c.call(ctx, "logseq.Editor.create_page",
-		[]any{name, nil, map[string]any{"redirect": false, "format": "markdown"}}, &p); err != nil {
+	args := []any{name}
+	if c.flavour != FlavourDB {
+		args = []any{name, nil, map[string]any{"redirect": false, "format": "markdown"}}
+	}
+	var raw *pageDTO
+	if err := c.call(ctx, "logseq.Editor.create_page", args, &raw); err != nil {
 		return nil, err
 	}
-	return p, nil
+	return normalizePage(raw), nil
 }
 
 // AppendBlock appends one top-level block to a page
 // (logseq.Editor.append_block_in_page) and returns it.
 func (c *apiClient) AppendBlock(ctx context.Context, page, content string) (*Block, error) {
-	var b *Block
-	if err := c.call(ctx, "logseq.Editor.append_block_in_page", []any{page, content, nil}, &b); err != nil {
+	var raw *blockDTO
+	if err := c.call(ctx, "logseq.Editor.append_block_in_page", []any{page, content, nil}, &raw); err != nil {
 		return nil, err
 	}
-	return b, nil
+	return normalizeBlock(raw), nil
 }
 
 // UpdateBlock replaces a block's content in place
-// (logseq.Editor.update_block); the app answers an empty object.
+// (logseq.Editor.update_block); the app answers an empty object. On DB
+// graphs the Status property carries the task marker, so a marker prefix
+// in the saved content is also upserted as Status to keep scheduling
+// meaning identical across flavours.
 func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error {
-	return c.call(ctx, "logseq.Editor.update_block", []any{uuid, content, nil}, nil)
+	if err := c.call(ctx, "logseq.Editor.update_block", []any{uuid, content, nil}, nil); err != nil {
+		return err
+	}
+	if c.flavour != FlavourDB {
+		return nil
+	}
+	marker := markerFromContentPrefix(content)
+	status := statusFromMarker(marker)
+	if status == "" {
+		return nil
+	}
+	// Best effort: the title write already landed; a Status sync failure
+	// must not hide behind success.
+	return c.call(ctx, "logseq.Editor.upsert_block_property",
+		[]any{uuid, "logseq.property/status", status, nil}, nil)
 }
 
 // InsertBlock inserts a block as the last child of its parent
 // (logseq.Editor.insert_block) and returns it.
 func (c *apiClient) InsertBlock(ctx context.Context, parentUUID, content string) (*Block, error) {
-	var b *Block
+	var raw *blockDTO
 	if err := c.call(ctx, "logseq.Editor.insert_block",
-		[]any{parentUUID, content, map[string]any{"sibling": false}}, &b); err != nil {
+		[]any{parentUUID, content, map[string]any{"sibling": false}}, &raw); err != nil {
 		return nil, err
 	}
-	return b, nil
+	return normalizeBlock(raw), nil
 }
 
 // SetBlockProperty sets one block property, e.g. default:: true

@@ -7,8 +7,11 @@
 // Reads are the common path. The two writes are the Time Maps bootstrap
 // (ADR 0015) and a validated TUI block save (ADR 0017).
 //
-// The Client is an interface with one adapter per graph flavour: the
-// file-based graph today, the DB graph after Logseq's planned upgrade. The
+// The Client is an interface with one behaviour per graph flavour: the
+// file-based graph (Logseq OG) and the DB graph (Logseq DB 2.x). One
+// apiClient speaks both via tolerant decoding (content/title,
+// marker/Status, plain/namespaced properties); the configured flavour
+// (auto/file/db) only tunes write args and probe diagnostics. The
 // adapter must stay a swap, not a rewrite of everything above it, so it
 // exposes dumb query primitives with no domain logic: what to read (all
 // pages, page properties, block trees) is decided by the caller, and the
@@ -29,9 +32,9 @@ type Page = graph.Page
 type Block = graph.Block
 
 // Client reads from one Logseq app instance over the HTTP API. Canonical
-// definition: graph.Client — one adapter per backend flavour
-// (logseq-integration.md, keep-integration.md); the file-based-graph
-// adapter below is the only Logseq one in v0.1.
+// definition: graph.Client — one behaviour per flavour
+// (logseq-integration.md, keep-integration.md); apiClient speaks file and
+// DB graphs behind the same seam.
 //
 // Implementations must be safe for concurrent use: callers may fetch
 // independent pages at the same time, and the adapter must correlate the

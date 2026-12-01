@@ -1,0 +1,219 @@
+package logseq_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/aries1980/lodo/internal/logseq"
+)
+
+// dbTreeBody is a DB-graph page tree: titles instead of content, no marker
+// field, Status plus namespaced custom properties.
+const dbTreeBody = `[
+  {
+    "uuid": "db-11111111-1111-4111-8111-111111111111",
+    "title": "Review the draft",
+    "properties": {
+      ":logseq.property/status": "Doing",
+      ":plugin.property._test_plugin/duration": "30m",
+      ":plugin.property._test_plugin/time-map": "deep-work"
+    },
+    "children": []
+  },
+  {
+    "uuid": "db-22222222-2222-4222-8222-222222222222",
+    "title": "Assorted notes",
+    "properties": {},
+    "children": []
+  }
+]`
+
+// newStubAppForFlavour runs the minimal API server from client_test.go but
+// builds the client with an explicit flavour, so DB write shapes are
+// asserted on the flavour that sends them.
+func newStubAppForFlavour(t *testing.T, flavour string, route func(call stubCall) (string, int)) (logseq.Client, *[]stubCall) {
+	t.Helper()
+	var calls []stubCall
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth := r.Header.Get("Authorization"); auth != "Bearer "+token {
+			http.Error(w, "Access Denied", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/api" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req struct {
+			Method string `json:"method"`
+			Args   []any  `json:"args"`
+		}
+		if err := json.Unmarshal(raw, &req); err != nil {
+			t.Fatalf("stub received a request not in the documented call shape: %v (%s)", err, raw)
+		}
+		calls = append(calls, stubCall{Method: req.Method, Args: req.Args})
+		body, status := route(stubCall{Method: req.Method, Args: req.Args})
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	srv.Start()
+
+	client, err := logseq.NewClientForFlavour(srv.URL+"/api", token, srv.Client(), flavour)
+	if err != nil {
+		t.Fatalf("NewClientForFlavour: %v", err)
+	}
+	return client, &calls
+}
+
+func TestDBPagesAcceptTitleRows(t *testing.T) {
+	client, _ := newStubApp(t, func(_ stubCall) (string, int) {
+		return `[{"title":"Time Maps","uuid":"tm-db","properties":{}}]`, 200
+	})
+	pages, err := client.Pages(t.Context())
+	if err != nil {
+		t.Fatalf("Pages: %v", err)
+	}
+	if len(pages) != 1 || pages[0].Name != "Time Maps" || pages[0].UUID != "tm-db" {
+		t.Fatalf("pages = %+v, want the DB title row normalized", pages)
+	}
+}
+
+func TestDBTreeNormalizesTitleStatusAndNamespacedProps(t *testing.T) {
+	client, _ := newStubApp(t, func(_ stubCall) (string, int) {
+		return dbTreeBody, 200
+	})
+	tree, err := client.Tree(t.Context(), "", "2026-10-15")
+	if err != nil {
+		t.Fatalf("Tree: %v", err)
+	}
+	if len(tree) != 2 {
+		t.Fatalf("tree has %d blocks, want 2", len(tree))
+	}
+	task := tree[0]
+	if task.Marker != "DOING" {
+		t.Fatalf("marker = %q, want DOING from Status", task.Marker)
+	}
+	if task.Content != "Review the draft" {
+		t.Fatalf("content = %q, want the DB title", task.Content)
+	}
+	if task.Properties["duration"] != "30m" || task.Properties["time-map"] != "deep-work" {
+		t.Fatalf("properties = %+v, want stripped duration/time-map", task.Properties)
+	}
+	if _, ok := task.Properties["status"]; ok {
+		t.Fatalf("properties = %+v, status must not leak to the resolver", task.Properties)
+	}
+	if tree[1].Marker != "" {
+		t.Fatalf("note marker = %q, want empty", tree[1].Marker)
+	}
+}
+
+func TestDBTreeAcceptsMarkerPrefixWithoutStatus(t *testing.T) {
+	client, _ := newStubApp(t, func(_ stubCall) (string, int) {
+		return `[{"uuid":"u1","title":"TODO Write it\nduration:: 30m","properties":{},"children":[]}]`, 200
+	})
+	tree, err := client.Tree(t.Context(), "", "day")
+	if err != nil {
+		t.Fatalf("Tree: %v", err)
+	}
+	if len(tree) != 1 || tree[0].Marker != "TODO" {
+		t.Fatalf("tree = %+v, want TODO from the title prefix", tree)
+	}
+	if tree[0].Properties["duration"] != "30m" {
+		t.Fatalf("properties = %+v, want duration backfilled from the title", tree[0].Properties)
+	}
+}
+
+func TestDBCreatePageSendsBareName(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+		if c.Method != "logseq.Editor.create_page" {
+			t.Fatalf("unexpected method %q", c.Method)
+		}
+		return `{"title":"Time Maps","uuid":"tm-db"}`, 200
+	})
+	p, err := client.CreatePage(t.Context(), "Time Maps")
+	if err != nil {
+		t.Fatalf("CreatePage: %v", err)
+	}
+	if p == nil || p.Name != "Time Maps" || p.UUID != "tm-db" {
+		t.Fatalf("page = %+v, want the DB title row normalized", p)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("calls = %v, want one create_page", *calls)
+	}
+	if got := (*calls)[0].Args; len(got) != 1 || got[0] != "Time Maps" {
+		t.Fatalf("create_page args = %v, want the bare name on DB graphs", got)
+	}
+}
+
+func TestFileCreatePageKeepsOptions(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourFile, func(c stubCall) (string, int) {
+		return `{"name":"time maps","originalName":"Time Maps","uuid":"tm-new"}`, 200
+	})
+	if _, err := client.CreatePage(t.Context(), "Time Maps"); err != nil {
+		t.Fatalf("CreatePage: %v", err)
+	}
+	if got := (*calls)[0].Args; len(got) != 3 {
+		t.Fatalf("create_page args = %v, want the file 3-arg form", got)
+	}
+}
+
+func TestNewClientForFlavourRejectsUnknown(t *testing.T) {
+	if _, err := logseq.NewClientForFlavour("http://127.0.0.1:12315/api", token, nil, "stonetablets"); err == nil {
+		t.Fatal("NewClientForFlavour accepted an unknown flavour")
+	}
+}
+
+func TestDBFlavourBackendIds(t *testing.T) {
+	if got := logseq.BackendForFlavour(logseq.FlavourDB); got != logseq.BackendDB {
+		t.Fatalf("BackendForFlavour(db) = %q, want %q", got, logseq.BackendDB)
+	}
+	if got := logseq.BackendForFlavour(logseq.FlavourFile); got != logseq.BackendFile {
+		t.Fatalf("BackendForFlavour(file) = %q, want %q", got, logseq.BackendFile)
+	}
+	if logseq.IsDBBackend(logseq.BackendFile) {
+		t.Fatal("IsDBBackend(file) is true")
+	}
+	if !logseq.IsDBBackend(logseq.BackendDB) {
+		t.Fatal("IsDBBackend(db) is false")
+	}
+}
+
+func TestDBUpdateSyncsStatus(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+		return `{}`, 200
+	})
+	if err := client.UpdateBlock(t.Context(), "u1", "TODO Write it\nduration:: 30m"); err != nil {
+		t.Fatalf("UpdateBlock: %v", err)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("calls = %v, want update_block plus a Status sync", *calls)
+	}
+	if (*calls)[0].Method != "logseq.Editor.update_block" {
+		t.Fatalf("call 0 = %q, want update_block", (*calls)[0].Method)
+	}
+	upsert := (*calls)[1]
+	if upsert.Method != "logseq.Editor.upsert_block_property" {
+		t.Fatalf("call 1 = %q, want upsert_block_property", upsert.Method)
+	}
+	if upsert.Args[0] != "u1" || upsert.Args[1] != "logseq.property/status" || upsert.Args[2] != "Todo" {
+		t.Fatalf("status upsert args = %v, want [u1 logseq.property/status Todo]", upsert.Args)
+	}
+}
+
+func TestFileUpdateSkipsStatusSync(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourFile, func(c stubCall) (string, int) {
+		return `{}`, 200
+	})
+	if err := client.UpdateBlock(t.Context(), "u1", "TODO Write it"); err != nil {
+		t.Fatalf("UpdateBlock: %v", err)
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.update_block" {
+		t.Fatalf("calls = %v, want a single update_block on file graphs", *calls)
+	}
+}

@@ -49,6 +49,7 @@ func TestDocumentedKeysDecode(t *testing.T) {
 			APIURL:       "http://127.0.0.1:12315/api",
 			TimeMapsPage: "Time Maps",
 			Insecure:     true,
+			Flavour:      config.FlavourAuto,
 			Graphs: []config.GraphSource{{
 				Name:           "work",
 				APIURL:         "http://127.0.0.1:12316/api",
@@ -103,6 +104,7 @@ ui:
 		Logseq: config.Logseq{
 			APIURL:       "http://127.0.0.1:12315/api",
 			TimeMapsPage: "Time Maps",
+			Flavour:      config.FlavourAuto,
 			Graphs: []config.GraphSource{{
 				Name:           "work",
 				APIURL:         "http://127.0.0.1:12316/api",

@@ -43,6 +43,7 @@ func wantConfig() config.Config {
 		Logseq: config.Logseq{
 			APIURL:       "http://127.0.0.1:12315/api",
 			TimeMapsPage: "Time Maps",
+			Flavour:      config.FlavourAuto,
 		},
 		Scheduling: config.Scheduling{
 			Granularity: "15m",

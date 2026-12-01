@@ -151,6 +151,15 @@ func logseqProbeRetryMessage(a logseqProbeAttempt) string {
 		return fmt.Sprintf("keep: no answer from %s after %s (attempt %d of %d); retrying with a %s timeout...",
 			where, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
 	}
+	if logseq.IsDBBackend(a.Source.Backend) {
+		if a.Source.Name != "" {
+			where = fmt.Sprintf("graph %q (db) at %s", a.Source.Name, displayLogseqEndpoint(a.Source))
+		} else {
+			where = fmt.Sprintf("%s (db)", where)
+		}
+		return fmt.Sprintf("logseq: no answer from %s after %s (attempt %d of %d); retrying with a %s timeout...",
+			where, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
+	}
 	return fmt.Sprintf("logseq: no answer from %s after %s (attempt %d of %d); retrying with a %s timeout...",
 		where, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
 }
@@ -176,20 +185,24 @@ func logseqUnavailableError(s run.Source, err error, attempts int) error {
 	if keepBackend(s.Backend) {
 		return keepUnavailableError(s, err, cause)
 	}
+	flavour := ""
+	if logseq.IsDBBackend(s.Backend) {
+		flavour = " DB graph"
+	}
 	if isLogseqAuthFailure(err) {
 		if s.Name != "" {
-			return fmt.Errorf("graph %q: logseq denied access at %s: %s; check logseq.token (Logseq Settings → Integrations), %s, or pass --logseq-token / --logseq-graph-token %s=TOKEN",
-				s.Name, displayLogseqEndpoint(s), cause, config.EnvLogseqToken, s.Name)
+			return fmt.Errorf("graph %q: logseq%s denied access at %s: %s; check logseq.token (Logseq Settings → Integrations), %s, or pass --logseq-token / --logseq-graph-token %s=TOKEN",
+				s.Name, flavour, displayLogseqEndpoint(s), cause, config.EnvLogseqToken, s.Name)
 		}
-		return fmt.Errorf("logseq denied access at %s: %s; check logseq.token (paste the Logseq API token from the app (Settings → Integrations), set %s, or pass --logseq-token)",
-			displayLogseqEndpoint(s), cause, config.EnvLogseqToken)
+		return fmt.Errorf("logseq%s denied access at %s: %s; check logseq.token (paste the Logseq API token from the app (Settings → Integrations), set %s, or pass --logseq-token)",
+			flavour, displayLogseqEndpoint(s), cause, config.EnvLogseqToken)
 	}
 	if s.Name != "" {
-		return fmt.Errorf("graph %q: logseq unavailable at %s: %s; is Logseq running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
-			s.Name, displayLogseqEndpoint(s), cause)
+		return fmt.Errorf("graph %q: logseq%s unavailable at %s: %s; is Logseq%s running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
+			s.Name, flavour, displayLogseqEndpoint(s), cause, flavour)
 	}
-	return fmt.Errorf("logseq unavailable at %s: %s; is Logseq running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
-		displayLogseqEndpoint(s), cause)
+	return fmt.Errorf("logseq%s unavailable at %s: %s; is Logseq%s running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
+		flavour, displayLogseqEndpoint(s), cause, flavour)
 }
 
 // keepUnavailableError wraps the last Ping failure for a Keep source:
