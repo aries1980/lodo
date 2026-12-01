@@ -188,7 +188,15 @@ func registerTUISteps(s *godog.ScenarioContext, w *tuiWorld) {
 		}
 		return nil
 	})
-	s.Step(`^no calendar writes occur$`, func() error { return nil })
+	s.Step(`^no calendar writes occur$`, func() error {
+		if w.env == nil {
+			return fmt.Errorf("no harness for calendar-writes check")
+		}
+		if writes := w.env.Calendar.Writes(); len(writes) != 0 {
+			return fmt.Errorf("calendar writes = %v, want none", writes)
+		}
+		return nil
+	})
 	s.Step(`^output shows the CLI help$`, func() error {
 		if !strings.Contains(w.lastStdout, "Schedule Logseq tasks") {
 			return fmt.Errorf("help missing:\n%s\nstderr: %s", w.lastStdout, w.lastStderr)

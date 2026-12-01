@@ -74,38 +74,58 @@ func (r *resolver) collectCandidates() blockCollection {
 			continue
 		}
 		page := page
-		var walk func(blocks []*graph.Block, ancestors []*graph.Block)
-		walk = func(blocks []*graph.Block, ancestors []*graph.Block) {
-			for _, block := range blocks {
-				if block == nil {
-					continue
+		// Iterative depth-first walk with a visited set: a corrupt or
+		// hand-built tree with a child cycle must terminate instead of
+		// recursing until the stack gives out. Ancestor stacks are
+		// copied per node so sibling subtrees stay independent.
+		type item struct {
+			block     *graph.Block
+			ancestors []*graph.Block
+		}
+		seen := make(map[*graph.Block]struct{})
+		stack := make([]item, 0, len(tree))
+		for i := len(tree) - 1; i >= 0; i-- {
+			stack = append(stack, item{block: tree[i]})
+		}
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			block := cur.block
+			ancestors := cur.ancestors
+			if block == nil {
+				continue
+			}
+			if _, ok := seen[block]; ok {
+				continue
+			}
+			seen[block] = struct{}{}
+			all = append(all, everyBlock{page: page, block: block, ancestors: append([]*graph.Block(nil), ancestors...)})
+			marker := model.Marker(strings.ToUpper(strings.TrimSpace(block.Marker)))
+			if marker == model.MarkerDONE || marker == model.MarkerCANCELLED {
+				if id := norm.ID(block.UUID); id != "" {
+					doneSet.Add(id)
 				}
-				all = append(all, everyBlock{page: page, block: block, ancestors: append([]*graph.Block(nil), ancestors...)})
-				marker := model.Marker(strings.ToUpper(strings.TrimSpace(block.Marker)))
-				if marker == model.MarkerDONE || marker == model.MarkerCANCELLED {
-					if id := norm.ID(block.UUID); id != "" {
-						doneSet.Add(id)
-					}
+			}
+			// Suppression: any DONE/CANCELLED ancestor hides the subtree.
+			suppressed := false
+			for _, ancestor := range ancestors {
+				ancestorMarker := model.Marker(strings.ToUpper(strings.TrimSpace(ancestor.Marker)))
+				if ancestorMarker == model.MarkerDONE || ancestorMarker == model.MarkerCANCELLED {
+					suppressed = true
+					break
 				}
-				// Suppression: any DONE/CANCELLED ancestor hides the subtree.
-				suppressed := false
-				for _, ancestor := range ancestors {
-					ancestorMarker := model.Marker(strings.ToUpper(strings.TrimSpace(ancestor.Marker)))
-					if ancestorMarker == model.MarkerDONE || ancestorMarker == model.MarkerCANCELLED {
-						suppressed = true
-						break
-					}
+			}
+			switch marker {
+			case model.MarkerTODO, model.MarkerDOING:
+				if !suppressed {
+					cands = append(cands, candidate{page: page, block: block, ancestors: append([]*graph.Block(nil), ancestors...)})
 				}
-				switch marker {
-				case model.MarkerTODO, model.MarkerDOING:
-					if !suppressed {
-						cands = append(cands, candidate{page: page, block: block, ancestors: append([]*graph.Block(nil), ancestors...)})
-					}
-				}
-				walk(block.Children, append(ancestors, block))
+			}
+			next := append(append([]*graph.Block(nil), ancestors...), block)
+			for i := len(block.Children) - 1; i >= 0; i-- {
+				stack = append(stack, item{block: block.Children[i], ancestors: next})
 			}
 		}
-		walk(tree, nil)
 	}
 	return blockCollection{candidates: cands, all: all, doneSet: doneSet}
 }

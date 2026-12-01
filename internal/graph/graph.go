@@ -95,14 +95,38 @@ type Client interface {
 
 // Walk visits every block in depth-first, top-to-bottom display order —
 // the order the Outline shows and the source of Task.OutlineOrder.
+// Iterative with a visited set so a corrupt or hand-built tree with a
+// child cycle terminates instead of recursing forever.
 func Walk(blocks []*Block, visit func(*Block) error) error {
-	for _, b := range blocks {
+	type frame struct {
+		children []*Block
+		index    int
+	}
+	seen := make(map[*Block]struct{})
+	var stack []frame
+	push := func(children []*Block) {
+		stack = append(stack, frame{children: children})
+	}
+	push(blocks)
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		if top.index >= len(top.children) {
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		b := top.children[top.index]
+		top.index++
+		if b == nil {
+			continue
+		}
+		if _, ok := seen[b]; ok {
+			continue
+		}
+		seen[b] = struct{}{}
 		if err := visit(b); err != nil {
 			return err
 		}
-		if err := Walk(b.Children, visit); err != nil {
-			return err
-		}
+		push(b.Children)
 	}
 	return nil
 }

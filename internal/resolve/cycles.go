@@ -28,9 +28,11 @@ func (r *resolver) detectCycles(graph *taskGraph) {
 	}
 }
 
-// findCycleNodes returns the nodes on a dependency cycle via DFS colouring:
-// white unvisited, grey on the current stack, black done. When an edge hits
-// a grey node, every node from that target up to the stack top is on a cycle.
+// findCycleNodes returns the nodes on a dependency cycle via iterative DFS
+// colouring: white unvisited, grey on the current stack, black done. When
+// an edge hits a grey node, every node from that target up to the stack
+// top is on a cycle. Iterative so a long dependency chain cannot overflow
+// the goroutine stack.
 func findCycleNodes(n int, adj map[int][]int) set.Set[int] {
 	const (
 		white = 0
@@ -40,28 +42,45 @@ func findCycleNodes(n int, adj map[int][]int) set.Set[int] {
 	colour := make([]int, n)
 	inCycle := set.New[int]()
 	var stack []int
-	var visit func(int)
-	visit = func(u int) {
-		colour[u] = grey
-		stack = append(stack, u)
-		for _, v := range adj[u] {
-			if colour[v] == white {
-				visit(v)
-			} else if colour[v] == grey {
-				for _, node := range slices.Backward(stack) {
-					inCycle.Add(node)
-					if node == v {
-						break
+	pos := make(map[int]int, n)
+	type frame struct {
+		node int
+		next int
+	}
+	var call []frame
+	for i := 0; i < n; i++ {
+		if colour[i] != white {
+			continue
+		}
+		call = append(call, frame{node: i})
+		for len(call) > 0 {
+			top := &call[len(call)-1]
+			u := top.node
+			if colour[u] == white {
+				colour[u] = grey
+				pos[u] = len(stack)
+				stack = append(stack, u)
+			}
+			if top.next < len(adj[u]) {
+				v := adj[u][top.next]
+				top.next++
+				if v < 0 || v >= n {
+					continue
+				}
+				switch colour[v] {
+				case white:
+					call = append(call, frame{node: v})
+				case grey:
+					for _, node := range slices.Backward(stack[pos[v]:]) {
+						inCycle.Add(node)
 					}
 				}
+				continue
 			}
-		}
-		stack = stack[:len(stack)-1]
-		colour[u] = black
-	}
-	for i := 0; i < n; i++ {
-		if colour[i] == white {
-			visit(i)
+			stack = stack[:len(stack)-1]
+			delete(pos, u)
+			colour[u] = black
+			call = call[:len(call)-1]
 		}
 	}
 	return inCycle

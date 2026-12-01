@@ -237,13 +237,20 @@ func isNotFound(err error) bool {
 	}
 	if code, ok := calendar.StatusCodeOf(err); ok {
 		// 410 is Google's "gone" for an event that was deleted.
-		if code == http.StatusNotFound || code == http.StatusGone {
-			return true
-		}
+		// A status is authoritative: any other code (500, 403, …) is
+		// an API failure, never a deletion, even if its message
+		// happens to mention 404.
+		return code == http.StatusNotFound || code == http.StatusGone
 	}
-	s := err.Error()
-	return strings.Contains(s, "404") || strings.Contains(s, "410 Gone") ||
-		strings.Contains(s, "notFound") || strings.Contains(s, "no such event")
+	// No status (network wrap, test double without APIError): match only
+	// structured not-found signals, never a bare "404" substring which
+	// misfires on e.g. "error 4040" or an unrelated id.
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "no such event") ||
+		strings.Contains(s, "notfound") ||
+		strings.Contains(s, "resource has been deleted") ||
+		strings.Contains(s, "http 404") || strings.Contains(s, "http 410") ||
+		strings.Contains(s, `"code":404`) || strings.Contains(s, `"code":410`)
 }
 
 // isAlreadyExists reports Google's duplicate-id failure on insert: HTTP 409
@@ -254,8 +261,10 @@ func isAlreadyExists(err error) bool {
 	if err == nil {
 		return false
 	}
-	if code, ok := calendar.StatusCodeOf(err); ok && code == http.StatusConflict {
-		return true
+	if code, ok := calendar.StatusCodeOf(err); ok {
+		// Authoritative: a non-409 API failure is never an id collision,
+		// even if its body mentions duplicates.
+		return code == http.StatusConflict
 	}
 	s := strings.ToLower(err.Error())
 	return strings.Contains(s, "already exists") || strings.Contains(s, "duplicate")
@@ -266,9 +275,10 @@ func isPreconditionFailed(err error) bool {
 	if err == nil {
 		return false
 	}
-	if code, ok := calendar.StatusCodeOf(err); ok && code == http.StatusPreconditionFailed {
-		return true
+	if code, ok := calendar.StatusCodeOf(err); ok {
+		// Authoritative: a non-412 API failure is never an ETag mismatch.
+		return code == http.StatusPreconditionFailed
 	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "412") || strings.Contains(s, "precondition failed")
+	return strings.Contains(s, "precondition failed") || strings.Contains(s, "http 412")
 }

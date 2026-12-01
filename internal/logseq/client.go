@@ -241,11 +241,24 @@ func (c *apiClient) Tree(ctx context.Context, _, name string) ([]*Block, error) 
 
 // canonTree unifies the payload's absent values: empty property maps and
 // empty child lists become nil, so `{}` and `[]` rows decode to the same
-// shape a null row does and callers never tell them apart.
+// shape a null row does and callers never tell them apart. Iterative with
+// a visited set: a corrupt or hand-built payload with a child cycle must
+// not recurse forever.
 func canonTree(tree []*Block) {
-	for _, b := range tree {
+	stack := append([]*Block(nil), tree...)
+	seen := make(map[*Block]struct{}, len(stack))
+	for len(stack) > 0 {
+		b := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if b == nil {
+			continue
+		}
+		if _, ok := seen[b]; ok {
+			continue
+		}
+		seen[b] = struct{}{}
 		canonBlock(b)
-		canonTree(b.Children)
+		stack = append(stack, b.Children...)
 	}
 }
 

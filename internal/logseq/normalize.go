@@ -48,6 +48,12 @@ func normalizePage(d *pageDTO) *Page {
 	return &Page{Name: name, UUID: strings.TrimSpace(d.UUID), Properties: props}
 }
 
+// maxNormalizeDepth bounds recursion on Logseq payloads. JSON cannot be
+// cyclic, but a deeply nested payload (or a hand-built DTO in tests) would
+// otherwise recurse until the stack gives out. Past the cap the value is
+// kept as-is so the resolver reports it instead of crashing.
+const maxNormalizeDepth = 64
+
 // normalizeBlock maps a DTO to the canonical Block, synthesizing Marker
 // from the Status property or the content prefix when the flavour omits
 // the marker field, and backfilling Properties from inline property lines
@@ -55,6 +61,10 @@ func normalizePage(d *pageDTO) *Page {
 // PropsText stay separate (the resolver merges them); content lines only
 // fill keys neither map already carries.
 func normalizeBlock(d *blockDTO) *Block {
+	return normalizeBlockAt(d, 0)
+}
+
+func normalizeBlockAt(d *blockDTO, depth int) *Block {
 	if d == nil {
 		return nil
 	}
@@ -114,9 +124,11 @@ func normalizeBlock(d *blockDTO) *Block {
 		}
 	}
 	var children []*Block
-	for _, c := range d.Children {
-		if b := normalizeBlock(c); b != nil {
-			children = append(children, b)
+	if depth < maxNormalizeDepth {
+		for _, c := range d.Children {
+			if b := normalizeBlockAt(c, depth+1); b != nil {
+				children = append(children, b)
+			}
 		}
 	}
 	out := &Block{
@@ -185,7 +197,16 @@ func lcKey(k string) string {
 // normalizePropValue unwraps node references to their display text:
 // {title: "X"} or {name: "x"} wins, {value: scalar} unwraps, arrays map
 // elementwise. Anything else passes through for the resolver to report.
+// Depth-capped: past maxNormalizeDepth the value passes through untouched
+// rather than recursing into attacker- or corruption-shaped nesting.
 func normalizePropValue(v any) any {
+	return normalizePropValueAt(v, 0)
+}
+
+func normalizePropValueAt(v any, depth int) any {
+	if depth >= maxNormalizeDepth {
+		return v
+	}
 	switch t := v.(type) {
 	case map[string]any:
 		if s, ok := t["title"].(string); ok && strings.TrimSpace(s) != "" {
@@ -195,17 +216,17 @@ func normalizePropValue(v any) any {
 			return s
 		}
 		if inner, ok := t["value"]; ok {
-			return normalizePropValue(inner)
+			return normalizePropValueAt(inner, depth+1)
 		}
 		out := make(map[string]any, len(t))
 		for k, v := range t {
-			out[normalizePropKey(k)] = normalizePropValue(v)
+			out[normalizePropKey(k)] = normalizePropValueAt(v, depth+1)
 		}
 		return out
 	case []any:
 		out := make([]any, 0, len(t))
 		for _, item := range t {
-			out = append(out, normalizePropValue(item))
+			out = append(out, normalizePropValueAt(item, depth+1))
 		}
 		return out
 	default:

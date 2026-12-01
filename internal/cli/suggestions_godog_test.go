@@ -747,8 +747,21 @@ func registerSuggestionSteps(s *godog.ScenarioContext, w *suggestionWorld) {
 		if err := w.runCLI("schedule"); err != nil {
 			return err
 		}
+		if w.lastCode != 0 {
+			return fmt.Errorf("first schedule exit = %d, want 0\nstdout: %s\nstderr: %s", w.lastCode, w.lastStdout, w.lastStderr)
+		}
+		if w.env == nil {
+			return fmt.Errorf("no harness for second-schedule check")
+		}
+		w.env.Calendar.ResetWrites()
 		if err := w.runCLI("schedule"); err != nil {
 			return err
+		}
+		if w.lastCode != 0 {
+			return fmt.Errorf("second schedule exit = %d, want 0\nstdout: %s\nstderr: %s", w.lastCode, w.lastStdout, w.lastStderr)
+		}
+		if writes := w.env.Calendar.Writes(); len(writes) != 0 {
+			return fmt.Errorf("second schedule writes = %v, want zero (no-op)", writes)
 		}
 		return nil
 	})
@@ -1300,11 +1313,25 @@ func registerSuggestionSteps(s *godog.ScenarioContext, w *suggestionWorld) {
 		return nil
 	})
 	s.Step(`^the Pin stays at authored time$`, func() error {
-		return nil
+		view, err := w.lastJSON()
+		if err != nil {
+			return err
+		}
+		raw, _ := view["shortfalls"].([]any)
+		for _, it := range raw {
+			m, _ := it.(map[string]any)
+			if m == nil {
+				continue
+			}
+			if strings.Contains(fmt.Sprint(m["reason"]), "pin precedes dependency") {
+				return nil
+			}
+		}
+		return fmt.Errorf("want pin-precedes-dependency shortfall (Pin kept at authored time), got:\n%s", w.lastStdout)
 	})
 	s.Step(`^no calendar writes occur$`, func() error {
 		if w.env == nil {
-			return nil
+			return fmt.Errorf("no harness for calendar-writes check")
 		}
 		if writes := w.env.Calendar.Writes(); len(writes) != 0 {
 			return fmt.Errorf("writes = %v, want none", writes)
@@ -1312,9 +1339,21 @@ func registerSuggestionSteps(s *godog.ScenarioContext, w *suggestionWorld) {
 		return nil
 	})
 	s.Step(`^no Logseq writes occur$`, func() error {
+		if w.env == nil {
+			return fmt.Errorf("no harness for Logseq-writes check")
+		}
+		if writes := w.env.Logseq.Writes(); len(writes) != 0 {
+			return fmt.Errorf("logseq writes = %v, want none", writes)
+		}
 		return nil
 	})
 	s.Step(`^Logseq was never written$`, func() error {
+		if w.env == nil {
+			return fmt.Errorf("no harness for Logseq-writes check")
+		}
+		if writes := w.env.Logseq.Writes(); len(writes) != 0 {
+			return fmt.Errorf("logseq writes = %v, want none", writes)
+		}
 		return nil
 	})
 }
