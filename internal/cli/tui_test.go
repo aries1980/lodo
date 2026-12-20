@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,6 +34,37 @@ func TestBareLodoJSONShowsHelpNotTUI(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "Tasks") && strings.Contains(stdout.String(), "Duration") {
 		t.Fatalf("TUI table must not render for --json:\n%s", stdout.String())
+	}
+}
+
+func TestIsTTYRejectsNonTerminalFiles(t *testing.T) {
+	if isTTY(nil) {
+		t.Fatal("nil file treated as TTY")
+	}
+	file, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	if isTTY(file) {
+		t.Fatal("regular file treated as TTY")
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = writer.Close() }()
+	if isTTY(reader) || isTTY(writer) {
+		t.Fatal("pipe treated as TTY")
+	}
+	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = devNull.Close() }()
+	if isTTY(devNull) {
+		t.Fatal("/dev/null character device treated as TTY")
 	}
 }
 

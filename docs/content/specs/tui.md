@@ -35,8 +35,9 @@ and the selected row stays visible in concrete themes via reverse video.
 
 The rows are the `forecast`/`check` Task set in outline order by default; graph
 issues are counted, not listed (see `lodo check`). Keys: `enter` opens the view,
-`e` edits the full block, `c` completes the selected Task, `d` deletes it after
-confirmation, `n` adds a new Task, `r` reloads from the backends,
+`e` edits the full block, `c` completes the selected Task after confirmation,
+`d` deletes it after confirmation, `n` adds a new Task, `r` reloads from the
+backends,
 `/` starts an incremental case-insensitive filter over Task text, page, and
 graph (`esc` clears it; the header shows `x of y`), `s` cycles sort modes
 (`outline`, `deadline`, `priority`, `duration`, `page`) with a stable outline
@@ -141,8 +142,8 @@ returns to the list. Viewing is read-only: no calendar, store, or backend I/O.
 3. The edit is validated (see below) before any backend write.
 4. Before writing, the TUI fetches the block's current content from its
    backend and compares it with the content loaded when the TUI last loaded
-   data. If it changed remotely, the save is blocked and a conflict view
-   describes the situation (`o` overwrites with the drafted content, `r`
+   data. If it changed remotely, the save is blocked and a scrollable conflict
+   view describes the situation (`o` overwrites with the drafted content, `r`
    reloads and discards the draft, `e` re-edits, `esc` discards). If the
    remote content is unchanged, the edit saves through the backend (Logseq
    `update_block`, Keep note update, SQLite task block `UpdateBlock`) and the
@@ -155,21 +156,25 @@ returns to the list. Viewing is read-only: no calendar, store, or backend I/O.
 
 ## Complete (`c`)
 
-`c` marks the selected Task `DONE` on the backend and reloads; the completed
-Task drops out of the Task list because `DONE` blocks are not scheduled. The
-block's full content is preserved except for the leading marker (or a `DONE `
-prefix is added when the backend carries the marker out of band, as Keep
-checkboxes do). The stale-write guard compares the remote block with the
-loaded content first and blocks completion with a persistent status if it
-changed. Success shows `Completed "<title>".`; a backend failure keeps the
-Task visible and reports it in the status line. It never touches the calendar
-or the store.
+`c` asks for confirmation (`y` completes, `esc`/`n` cancels), then marks the
+selected Task `DONE` on the backend and reloads; the completed Task drops out
+of the Task list because `DONE` blocks are not scheduled. The block's full
+content is preserved except for the leading marker (or a `DONE ` prefix is
+added when the backend carries the marker out of band, as Keep checkboxes do).
+The stale-write guard compares the remote block with the loaded content first;
+if it changed or disappeared, completion is blocked by the conflict view (`o`
+completes anyway, `r` reloads and cancels the action, `esc` aborts; the
+overwrite option is hidden when the block is gone). Success shows
+`Completed "<title>".`; a backend failure keeps the Task visible and reports it
+in the status line. It never touches the calendar or the store.
 
 ## Delete (`d`)
 
 `d` asks for confirmation (`y` deletes, `esc`/`n` cancels), then removes the
 block and its descendants from its backend through `DeleteBlock` and reloads.
-The same stale-write guard runs first. Success shows `Deleted "<title>".`;
+The same stale-write guard runs first, using the same conflict view (`o`
+deletes anyway, `r` reloads and cancels the action, `esc` aborts; the overwrite
+option is hidden when the block is gone). Success shows `Deleted "<title>".`;
 failure keeps the Task visible with the error in the status line. Deleting a
 block can leave other blocks' `depends::` references dangling or orphan its
 calendar binding, exactly as deleting it in the backend application would;
@@ -192,10 +197,12 @@ without forcing a re-edit.
 
 ## Help (`?`)
 
-`?` toggles a help overlay listing the keys for the current state (list, view,
-pickers, and validation/editor/save/conflict failure screens). The overlay is
-hidden otherwise and is dismissed by `?`, `esc`, or any other key (or `ctrl+c`
-to quit).
+`?` toggles a scrollable help overlay listing the keys for the current state
+(list, view, pickers, confirmation screens, and validation/editor/save/conflict
+failure screens). On short terminals `up/down/j/k`, `pgup/pgdn`, and
+`home/end/g/G` scroll the overlay; `?`, `esc`, or any other key dismisses it
+(or `ctrl+c` to quit). Conflict and help views are clipped to the terminal
+height and wrap to its width.
 
 ## What the TUI never does
 

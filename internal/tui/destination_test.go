@@ -55,7 +55,6 @@ func viewOriginNewTaskModel(t *testing.T, editor func(editorRequest) (string, te
 	m := modelForTest(context.Background(), data, nil)
 	m.state = stateView
 	m.selectedID = "task-1"
-	m.selectedTask = data.Tasks[0]
 	m.refreshTaskView()
 	m.ops.editor = editor
 	return m
@@ -146,7 +145,6 @@ func TestNewTaskFromViewIsAllowedAndPreselects(t *testing.T) {
 	m := modelForTest(context.Background(), data, nil)
 	m.state = stateView
 	m.selectedID = "task-1"
-	m.selectedTask = data.Tasks[0]
 	m.refreshTaskView()
 	next, _ := m.Update(runeKey('n'))
 	m = next.(Model)

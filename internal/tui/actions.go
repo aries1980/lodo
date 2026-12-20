@@ -52,11 +52,32 @@ func (a taskAction) reloadFailureTitle() string {
 	}
 }
 
+func (a taskAction) conflictStatus() string {
+	switch a {
+	case actionComplete:
+		return "remote content changed; complete blocked"
+	case actionDelete:
+		return "remote content changed; delete blocked"
+	default:
+		return "remote content changed; save blocked"
+	}
+}
+
 type taskActionMsg struct {
 	id     string
 	action taskAction
 	text   string
 	err    error
+}
+
+type actionStaleMsg struct {
+	id        string
+	action    taskAction
+	text      string
+	loaded    string
+	remote    string
+	found     bool
+	completed string
 }
 
 func hasMarkerPrefix(line, marker string) bool {
@@ -135,11 +156,29 @@ func (m *Model) beginComplete() (tea.Model, tea.Cmd) {
 	m.clearStatus()
 	m.selectedID = task.ID
 	m.actionOrigin = m.state
-	m.actionID = task.ID
 	m.actionText = task.Text
+	m.actionContent = completed
+	m.state = stateCompleteConfirm
+	return *m, nil
+}
+
+func (m *Model) confirmComplete() (tea.Model, tea.Cmd) {
+	id := m.selectedID
+	if id == "" {
+		return m.cancelAction()
+	}
+	loaded := m.rawContent(id)
+	completed := m.actionContent
+	if completed == "" {
+		var ok bool
+		completed, ok = completeTaskContent(loaded)
+		if !ok {
+			return m.cancelAction()
+		}
+	}
 	m.state = stateSaving
 	m.setTransientStatus("completing…")
-	return *m, m.guardedCompleteCmd(task.ID, loaded, completed)
+	return *m, m.guardedCompleteCmd(id, loaded, completed)
 }
 
 func (m *Model) startDelete() {
@@ -149,25 +188,28 @@ func (m *Model) startDelete() {
 	}
 	m.selectedID = task.ID
 	m.actionOrigin = m.state
-	m.actionID = task.ID
 	m.actionText = task.Text
 	m.deleteID = task.ID
 	m.deleteText = task.Text
+	m.actionContent = ""
 	m.state = stateDeleteConfirm
 	m.clearStatus()
 }
 
 func (m *Model) cancelDelete() (tea.Model, tea.Cmd) {
+	return m.cancelAction()
+}
+
+func (m *Model) cancelAction() (tea.Model, tea.Cmd) {
 	origin := m.actionOrigin
+	m.clearConflict()
+	m.actionOrigin = stateList
+	m.actionText = ""
+	m.actionContent = ""
 	m.deleteID = ""
 	m.deleteText = ""
 	m.clearStatus()
-	if origin == stateView && m.taskExists(m.selectedID) {
-		m.state = stateView
-		m.refreshTaskView()
-		return *m, nil
-	}
-	m.state = stateList
+	m.restoreOrigin(origin)
 	return *m, nil
 }
 
@@ -177,30 +219,15 @@ func (m *Model) confirmDelete() (tea.Model, tea.Cmd) {
 		return m.cancelDelete()
 	}
 	loaded := m.rawContent(id)
+	m.selectedID = id
 	m.state = stateSaving
 	m.setTransientStatus("deleting…")
 	return *m, m.guardedDeleteCmd(id, loaded)
 }
 
-func (m *Model) guardedCompleteCmd(id, loaded, completed string) tea.Cmd {
-	ctx := m.ctx
-	data := m.data
-	fetch := m.ops.fetchBlock
-	save := m.ops.saveEdited
-	text := m.actionText
+func completeTaskCmd(ctx context.Context, data Data, ops ioOps, id, completed, text string) tea.Cmd {
+	save := ops.saveEdited
 	return func() tea.Msg {
-		if fetch != nil {
-			current, found, err := fetch(ctx, data, id)
-			if err != nil {
-				return taskActionMsg{id: id, action: actionComplete, text: text, err: err}
-			}
-			if !found {
-				return taskActionMsg{id: id, action: actionComplete, text: text, err: errors.New("task no longer exists; reload first")}
-			}
-			if current != loaded {
-				return taskActionMsg{id: id, action: actionComplete, text: text, err: errors.New("task changed remotely; reload first")}
-			}
-		}
 		if save == nil {
 			return taskActionMsg{id: id, action: actionComplete, text: text, err: errors.New("save is not available")}
 		}
@@ -213,25 +240,9 @@ func (m *Model) guardedCompleteCmd(id, loaded, completed string) tea.Cmd {
 	}
 }
 
-func (m *Model) guardedDeleteCmd(id, loaded string) tea.Cmd {
-	ctx := m.ctx
-	data := m.data
-	fetch := m.ops.fetchBlock
-	del := m.ops.deleteBlock
-	text := m.actionText
+func deleteTaskCmd(ctx context.Context, data Data, ops ioOps, id, text string) tea.Cmd {
+	del := ops.deleteBlock
 	return func() tea.Msg {
-		if fetch != nil {
-			current, found, err := fetch(ctx, data, id)
-			if err != nil {
-				return taskActionMsg{id: id, action: actionDelete, text: text, err: err}
-			}
-			if !found {
-				return taskActionMsg{id: id, action: actionDelete, text: text, err: errors.New("task no longer exists; reload first")}
-			}
-			if current != loaded {
-				return taskActionMsg{id: id, action: actionDelete, text: text, err: errors.New("task changed remotely; reload first")}
-			}
-		}
 		if del == nil {
 			return taskActionMsg{id: id, action: actionDelete, text: text, err: errors.New("delete is not available")}
 		}
@@ -240,4 +251,133 @@ func (m *Model) guardedDeleteCmd(id, loaded string) tea.Cmd {
 		}
 		return taskActionMsg{id: id, action: actionDelete, text: text}
 	}
+}
+
+func (m *Model) guardedCompleteCmd(id, loaded, completed string) tea.Cmd {
+	ctx := m.ctx
+	data := m.data
+	ops := m.ops
+	fetch := m.ops.fetchBlock
+	text := m.actionText
+	return func() tea.Msg {
+		if fetch != nil {
+			current, found, err := fetch(ctx, data, id)
+			if err != nil {
+				return taskActionMsg{id: id, action: actionComplete, text: text, err: err}
+			}
+			if !found || current != loaded {
+				return actionStaleMsg{
+					id: id, action: actionComplete, text: text, loaded: loaded,
+					remote: current, found: found, completed: completed,
+				}
+			}
+		}
+		return completeTaskCmd(ctx, data, ops, id, completed, text)()
+	}
+}
+
+func (m *Model) guardedDeleteCmd(id, loaded string) tea.Cmd {
+	ctx := m.ctx
+	data := m.data
+	ops := m.ops
+	fetch := m.ops.fetchBlock
+	text := m.actionText
+	return func() tea.Msg {
+		if fetch != nil {
+			current, found, err := fetch(ctx, data, id)
+			if err != nil {
+				return taskActionMsg{id: id, action: actionDelete, text: text, err: err}
+			}
+			if !found || current != loaded {
+				return actionStaleMsg{
+					id: id, action: actionDelete, text: text, loaded: loaded,
+					remote: current, found: found,
+				}
+			}
+		}
+		return deleteTaskCmd(ctx, data, ops, id, text)()
+	}
+}
+
+func (m *Model) overwriteActionConflict() (tea.Model, tea.Cmd) {
+	action := m.conflictAction
+	if action == actionNone || m.conflictMissing {
+		return *m, nil
+	}
+	id := m.selectedID
+	text := m.actionText
+	completed := m.actionContent
+	m.clearConflict()
+	m.state = stateSaving
+	switch action {
+	case actionComplete:
+		m.setTransientStatus("completing…")
+		return *m, completeTaskCmd(m.ctx, m.data, m.ops, id, completed, text)
+	case actionDelete:
+		m.setTransientStatus("deleting…")
+		return *m, deleteTaskCmd(m.ctx, m.data, m.ops, id, text)
+	default:
+		m.state = stateList
+		return *m, nil
+	}
+}
+
+func (m *Model) reloadActionConflict() (tea.Model, tea.Cmd) {
+	origin := m.actionOrigin
+	m.clearConflict()
+	m.editedContent = ""
+	m.issues = nil
+	m.actionOrigin = stateList
+	m.actionText = ""
+	m.actionContent = ""
+	m.deleteID = ""
+	m.deleteText = ""
+	m.reloadOrigin = origin
+	m.reloadAfterSave = false
+	m.state = stateSaving
+	m.setTransientStatus("reloading…")
+	return *m, reloadCmd(m.ctx, m.reload)
+}
+
+func (m Model) handleTaskAction(msg taskActionMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		origin := m.actionOrigin
+		m.clearConflict()
+		m.actionOrigin = stateList
+		m.actionText = ""
+		m.actionContent = ""
+		m.deleteID = ""
+		m.deleteText = ""
+		m.restoreOrigin(origin)
+		m.setPersistentStatus(msg.action.failureStatus(msg.err))
+		return m, nil
+	}
+	m.reloadOrigin = stateList
+	m.reloadAfterSave = true
+	m.reloadAction = msg.action
+	m.reloadActionText = msg.text
+	m.actionOrigin = stateList
+	m.actionText = ""
+	m.actionContent = ""
+	m.deleteID = ""
+	m.deleteText = ""
+	m.state = stateSaving
+	m.setTransientStatus("reloading…")
+	return m, reloadCmd(m.ctx, m.reload)
+}
+
+func (m Model) handleActionStale(msg actionStaleMsg) (tea.Model, tea.Cmd) {
+	m.state = stateConflict
+	m.selectedID = msg.id
+	m.actionText = msg.text
+	m.actionContent = msg.completed
+	m.conflictLoaded = msg.loaded
+	m.conflictRemote = msg.remote
+	m.conflictMissing = !msg.found
+	m.conflictAction = msg.action
+	m.editedContent = ""
+	m.issues = nil
+	m.setPersistentStatus(msg.action.conflictStatus())
+	m.prepareConflictViewport()
+	return m, nil
 }

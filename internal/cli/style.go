@@ -26,14 +26,7 @@ func newStyler(w io.Writer, disableColors bool, th theme.Theme) styler {
 		return styler{th: theme.For(theme.Concrete)}
 	}
 	f, ok := w.(*os.File)
-	if !ok {
-		return styler{th: theme.For(theme.Concrete)}
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		return styler{th: theme.For(theme.Concrete)}
-	}
-	if fi.Mode()&os.ModeCharDevice == 0 {
+	if !ok || !isTTY(f) {
 		return styler{th: theme.For(theme.Concrete)}
 	}
 	return styler{enabled: true, th: th}

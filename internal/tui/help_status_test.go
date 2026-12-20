@@ -45,6 +45,11 @@ func TestHelpOverlayTogglesAndListsKeysForCurrentState(t *testing.T) {
 	m = next.(Model)
 	next, _ = m.Update(runeKey('j'))
 	m = next.(Model)
+	if !m.helpOpen {
+		t.Fatal("scroll key dismissed help overlay")
+	}
+	next, _ = m.Update(runeKey('x'))
+	m = next.(Model)
 	if m.helpOpen {
 		t.Fatal("documented key did not dismiss help overlay")
 	}

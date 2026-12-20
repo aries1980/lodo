@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,17 @@ func TestStylerRespectsDisableAndEnv(t *testing.T) {
 	// already prove the non-terminal path.
 	if got := newStyler(&strings.Builder{}, false, theme.For(theme.Monokai)); got.enabled {
 		t.Fatal("NO_COLOR must disable colors")
+	}
+}
+
+func TestStylerRejectsNonTerminalCharacterDevice(t *testing.T) {
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if got := newStyler(f, false, theme.For(theme.Monokai)); got.enabled {
+		t.Fatal("/dev/null character device must not be treated as a terminal")
 	}
 }
 

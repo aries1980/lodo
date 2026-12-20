@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/aries1980/lodo/internal/theme"
 	"github.com/aries1980/lodo/internal/tui"
 )
@@ -13,11 +15,10 @@ var ttyCheck = func() bool {
 }
 
 func isTTY(f *os.File) bool {
-	st, err := f.Stat()
-	if err != nil {
+	if f == nil {
 		return false
 	}
-	return st.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(f.Fd())
 }
 
 func tuiTheme(disableColors bool, th theme.Theme) theme.Theme {

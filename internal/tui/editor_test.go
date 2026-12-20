@@ -172,8 +172,8 @@ func TestEditorNonZeroExitPreservesChangedDraftAndReopens(t *testing.T) {
 	if saveCmd != nil || updateCalls != 0 {
 		t.Fatalf("failed editor wrote: saveCmd=%v updates=%d", saveCmd != nil, updateCalls)
 	}
-	if got.state != stateEditorFailed || got.failure != failureEditor {
-		t.Fatalf("state=%v failure=%v, want editor failure", got.state, got.failure)
+	if got.state != stateEditorFailed {
+		t.Fatalf("state=%v, want editor failure", got.state)
 	}
 	if !strings.Contains(got.editedContent, "Write revised") || !strings.Contains(got.editedContent, "duration:: 45m") {
 		t.Fatalf("draft not preserved: %q", got.editedContent)
@@ -224,8 +224,8 @@ func TestNewTaskEditorFailurePreservesChangedDraftAndReopens(t *testing.T) {
 	}
 	next, _ = m.Update(cmd())
 	got := next.(Model)
-	if got.state != stateEditorFailed || got.failure != failureEditor || !got.creating {
-		t.Fatalf("state=%v failure=%v creating=%v", got.state, got.failure, got.creating)
+	if got.state != stateEditorFailed || !got.creating {
+		t.Fatalf("state=%v creating=%v, want editor failure with new task", got.state, got.creating)
 	}
 	if !strings.Contains(got.editedContent, "Recovered task") {
 		t.Fatalf("new task draft not preserved: %q", got.editedContent)

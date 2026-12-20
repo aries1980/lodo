@@ -88,6 +88,24 @@ func (m Model) lineWidth() int {
 	return m.width
 }
 
+func (m Model) terminalHeight() int {
+	if m.height <= 0 {
+		return 24
+	}
+	return m.height
+}
+
+func clipLines(s string, maxLines int) string {
+	if maxLines <= 0 || s == "" {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) <= maxLines {
+		return s
+	}
+	return strings.Join(lines[:maxLines], "\n")
+}
+
 func (m Model) statusStyle() lipgloss.Style {
 	if m.statusPersistent {
 		return m.st.err
@@ -258,23 +276,68 @@ func (m Model) viewSaveFailed() string {
 		m.viewport.View() + "\n" + m.failureHelp(saveHints())
 }
 
-func (m Model) viewConflict() string {
-	width := m.lineWidth()
+func (m Model) conflictBody() string {
 	var sb strings.Builder
-	sb.WriteString(m.st.err.Render(fitWidth("Remote content changed — save blocked", width)) + "\n")
+	switch m.conflictAction {
+	case actionDelete:
+		if !m.conflictMissing {
+			sb.WriteString(m.st.dim.Render("Remote:") + "\n")
+			sb.WriteString(Highlight(m.conflictRemote, m.th))
+		}
+	case actionComplete:
+		sb.WriteString(m.st.dim.Render("Draft:") + "\n")
+		sb.WriteString(Highlight(m.actionContent, m.th))
+		if !m.conflictMissing {
+			sb.WriteString("\n" + m.st.dim.Render("Remote:") + "\n")
+			sb.WriteString(Highlight(m.conflictRemote, m.th))
+		}
+	default:
+		sb.WriteString(m.st.dim.Render("Draft:") + "\n")
+		sb.WriteString(Highlight(m.editedContent, m.th))
+		if !m.conflictMissing {
+			sb.WriteString("\n" + m.st.dim.Render("Remote:") + "\n")
+			sb.WriteString(Highlight(m.conflictRemote, m.th))
+		}
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m *Model) syncConflictViewport() {
+	m.conflictViewport.SetContent(m.conflictBody())
+}
+
+func (m *Model) prepareConflictViewport() {
+	m.syncConflictViewport()
+	m.conflictViewport.GotoTop()
+}
+
+func (m Model) viewConflict() string {
+	m.resizeOverlays()
+	m.syncConflictViewport()
+	width := m.lineWidth()
+	title := "Remote content changed — save blocked"
+	hints := "o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard"
+	switch m.conflictAction {
+	case actionComplete:
+		title = "Remote content changed — complete blocked"
+		hints = "o: complete anyway  r: reload/discard  esc: cancel"
+	case actionDelete:
+		title = "Remote content changed — delete blocked"
+		hints = "o: delete anyway  r: reload/discard  esc: cancel"
+	}
+	if m.conflictMissing && m.conflictAction != actionNone {
+		hints = "r: reload/discard  esc: cancel"
+	}
+	var sb strings.Builder
+	sb.WriteString(m.st.err.Render(fitWidth(title, width)) + "\n")
 	if m.conflictMissing {
 		sb.WriteString(fitWidth("The task block no longer exists in its backend.", width) + "\n")
 	} else {
 		sb.WriteString(fitWidth("The task block was changed by another writer since the TUI loaded it.", width) + "\n")
 	}
-	sb.WriteString(m.st.dim.Render("Draft:") + "\n")
-	sb.WriteString(Highlight(m.editedContent, m.th) + "\n")
-	if !m.conflictMissing {
-		sb.WriteString(m.st.dim.Render("Remote:") + "\n")
-		sb.WriteString(Highlight(m.conflictRemote, m.th) + "\n")
-	}
-	sb.WriteString(m.failureHelp("o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard"))
-	return sb.String()
+	sb.WriteString(m.conflictViewport.View() + "\n")
+	sb.WriteString(m.failureHelp(hints))
+	return clipLines(sb.String(), m.terminalHeight())
 }
 
 func (m Model) viewSaving() string {
@@ -286,6 +349,20 @@ func (m Model) viewReloadFailed() string {
 	return m.st.err.Render(fitWidth(title, m.lineWidth())) + "\n" +
 		m.st.dim.Render(fitWidth(m.status, m.lineWidth())) + "\n" +
 		m.failureHelp("r: retry reload")
+}
+
+func (m Model) viewCompleteConfirm() string {
+	width := m.lineWidth()
+	var sb strings.Builder
+	sb.WriteString(m.st.err.Render(fitWidth("Complete task — confirmation", width)) + "\n")
+	sb.WriteString(fitWidth(fmt.Sprintf("Complete %q?", m.actionText), width) + "\n")
+	detail := "This marks the block DONE and removes it from the Task list."
+	if page := m.data.PageOf[m.selectedID]; page != "" {
+		detail = fmt.Sprintf("Page: %s  %s", page, detail)
+	}
+	sb.WriteString(m.st.dim.Render(fitWidth(detail, width)) + "\n")
+	sb.WriteString(m.failureHelp("y: complete  esc/n: cancel"))
+	return sb.String()
 }
 
 func (m Model) viewDeleteConfirm() string {
@@ -302,7 +379,7 @@ func (m Model) viewDeleteConfirm() string {
 	return sb.String()
 }
 
-func (m Model) viewHelp() string {
+func (m Model) helpContent() (string, []string) {
 	title := "Help"
 	lines := []string{
 		"?: close this help",
@@ -390,6 +467,14 @@ func (m Model) viewHelp() string {
 			"?: help",
 			"q/ctrl+c: quit",
 		)
+	case stateCompleteConfirm:
+		title = "Help — Complete task"
+		lines = append(lines,
+			"y: complete task",
+			"esc/n: cancel",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
 	case stateDeleteConfirm:
 		title = "Help — Delete task"
 		lines = append(lines,
@@ -400,14 +485,39 @@ func (m Model) viewHelp() string {
 		)
 	case stateConflict:
 		title = "Help — Remote content changed"
-		lines = append(lines,
-			"o: overwrite with draft",
-			"r: reload/discard",
-			"e: re-edit in $EDITOR",
-			"esc: discard",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
+		switch m.conflictAction {
+		case actionComplete:
+			lines = append(lines,
+				"o: complete anyway",
+				"r: reload/discard",
+				"esc: cancel",
+				"up/down/j/k: scroll",
+				"pgup/pgdn: page",
+				"?: help",
+				"q/ctrl+c: quit",
+			)
+		case actionDelete:
+			lines = append(lines,
+				"o: delete anyway",
+				"r: reload/discard",
+				"esc: cancel",
+				"up/down/j/k: scroll",
+				"pgup/pgdn: page",
+				"?: help",
+				"q/ctrl+c: quit",
+			)
+		default:
+			lines = append(lines,
+				"o: overwrite with draft",
+				"r: reload/discard",
+				"e: re-edit in $EDITOR",
+				"esc: discard",
+				"up/down/j/k: scroll",
+				"pgup/pgdn: page",
+				"?: help",
+				"q/ctrl+c: quit",
+			)
+		}
 	case stateReloadFailed:
 		title = "Help — Reload failed"
 		lines = append(lines,
@@ -419,12 +529,26 @@ func (m Model) viewHelp() string {
 		title = "Help — Working"
 		lines = append(lines, "ctrl+c: quit", "?: help")
 	}
-	width := m.lineWidth()
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(fitWidth(title, width)))
+	return title, lines
+}
+
+func (m Model) helpBody() string {
+	_, lines := m.helpContent()
+	out := make([]string, 0, len(lines))
 	for _, line := range lines {
-		sb.WriteString("\n" + fitWidth("  "+line, width))
+		out = append(out, "  "+line)
 	}
-	sb.WriteString("\n" + m.footerLine([]string{"esc: close", "?: close"}))
-	return sb.String()
+	return strings.Join(out, "\n")
+}
+
+func (m Model) viewHelp() string {
+	title, _ := m.helpContent()
+	m.resizeOverlays()
+	width := m.lineWidth()
+	m.helpViewport.SetContent(m.helpBody())
+	var sb strings.Builder
+	sb.WriteString(m.st.title.Render(fitWidth(title, width)) + "\n")
+	sb.WriteString(m.helpViewport.View() + "\n")
+	sb.WriteString(m.footerLine([]string{"j/k: scroll", "esc: close", "?: close"}))
+	return clipLines(sb.String(), m.terminalHeight())
 }

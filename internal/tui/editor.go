@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -119,17 +120,102 @@ func editorCmdFor(req editorRequest) (string, tea.Cmd) {
 	}
 	_ = tmp.Close()
 	path := tmp.Name()
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
+	cmd, err := editorCommand(configuredEditor(), path)
+	if err != nil {
+		return path, func() tea.Msg {
+			return editorFinishedMsg{id: req.id, path: path, err: err, create: req.create}
+		}
 	}
-	if editor == "" {
-		editor = "vi"
-	}
-	cmd := exec.Command("sh", "-c", editor+" \"$1\"", "lodo-tui-sh", path)
 	return path, tea.ExecProcess(cmd, func(err error) tea.Msg {
 		return editorFinishedMsg{id: req.id, path: path, err: err, create: req.create}
 	})
+}
+
+func configuredEditor() string {
+	for _, name := range []string{"VISUAL", "EDITOR"} {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			return value
+		}
+	}
+	return "vi"
+}
+
+func editorCommand(editor, path string) (*exec.Cmd, error) {
+	if strings.TrimSpace(editor) == "" {
+		editor = "vi"
+	}
+	args, err := splitEditorCommand(editor)
+	if err != nil {
+		return nil, err
+	}
+	if len(args) == 0 || args[0] == "" {
+		args = []string{"vi"}
+	}
+	return exec.Command(args[0], append(args[1:], path)...), nil
+}
+
+func splitEditorCommand(command string) ([]string, error) {
+	var args []string
+	var current strings.Builder
+	inArg := false
+	quote := rune(0)
+	escaped := false
+	for _, r := range command {
+		if escaped {
+			current.WriteRune(r)
+			inArg = true
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if quote == '\'' {
+				if r == '\'' {
+					quote = 0
+				} else {
+					current.WriteRune(r)
+				}
+				inArg = true
+				continue
+			}
+			switch r {
+			case '\\':
+				escaped = true
+			case '"':
+				quote = 0
+			default:
+				current.WriteRune(r)
+			}
+			inArg = true
+			continue
+		}
+		switch {
+		case r == '\\':
+			escaped = true
+			inArg = true
+		case r == '\'' || r == '"':
+			quote = r
+			inArg = true
+		case unicode.IsSpace(r):
+			if inArg {
+				args = append(args, current.String())
+				current.Reset()
+				inArg = false
+			}
+		default:
+			current.WriteRune(r)
+			inArg = true
+		}
+	}
+	if escaped {
+		return nil, errors.New("unterminated escape in editor command")
+	}
+	if quote != 0 {
+		return nil, errors.New("unterminated quote in editor command")
+	}
+	if inArg {
+		args = append(args, current.String())
+	}
+	return args, nil
 }
 
 func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {

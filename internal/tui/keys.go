@@ -1,0 +1,453 @@
+package tui
+
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+func (m *Model) openHelp() {
+	m.helpOpen = true
+	m.helpViewport.SetContent(m.helpBody())
+	m.helpViewport.GotoTop()
+}
+
+func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.resizeOverlays()
+	key := msg.String()
+	if m.helpOpen {
+		if key == "ctrl+c" {
+			return m.quit()
+		}
+		switch key {
+		case "?", "esc":
+			m.helpOpen = false
+			return m, nil
+		case "up", "down", "j", "k", "pgup", "pgdown":
+			var cmd tea.Cmd
+			m.helpViewport, cmd = m.helpViewport.Update(msg)
+			return m, cmd
+		case "home", "g":
+			m.helpViewport.GotoTop()
+			return m, nil
+		case "end", "G":
+			m.helpViewport.GotoBottom()
+			return m, nil
+		}
+		m.helpOpen = false
+		return m, nil
+	}
+	if key == "?" && (m.state != stateList || !m.filtering) {
+		m.openHelp()
+		return m, nil
+	}
+	switch m.state {
+	case stateList:
+		if m.filtering {
+			return m.updateListFilterKey(msg, key)
+		}
+		switch key {
+		case "ctrl+c", "q":
+			return m.quit()
+		case "r":
+			m.selectedID = m.currentTaskID()
+			m.reloadOrigin = stateList
+			m.reloadAfterSave = false
+			m.state = stateSaving
+			m.setTransientStatus("reloading…")
+			return m, reloadCmd(m.ctx, m.reload)
+		case "/":
+			m.filtering = true
+			m.clearStatus()
+			return m, nil
+		case "s":
+			id := m.currentTaskID()
+			m.sortMode = m.sortMode.next()
+			m.refreshList(id)
+			m.clearStatus()
+			return m, nil
+		case "esc":
+			if m.listFilter != "" {
+				m.clearListFilter()
+				return m, nil
+			}
+			if m.status != "" {
+				m.clearStatus()
+			}
+			return m, nil
+		case "enter":
+			_, id, ok := m.taskAtCursor()
+			if !ok {
+				return m, nil
+			}
+			m.selectedID = id
+			m.state = stateView
+			m.refreshTaskView()
+			m.viewport.GotoTop()
+			return m, nil
+		case "e":
+			_, id, ok := m.taskAtCursor()
+			if !ok {
+				return m, nil
+			}
+			m.selectedID = id
+			return m, m.launchEditor(editorRequest{id: id, content: m.rawContent(id)}, stateList)
+		case "c":
+			return m.beginComplete()
+		case "d":
+			m.startDelete()
+			return m, nil
+		case "n":
+			m.startNewItem()
+			return m, nil
+		default:
+			var cmd tea.Cmd
+			m.table, cmd = m.table.Update(msg)
+			return m, cmd
+		}
+	case stateView:
+		switch key {
+		case "esc", "q":
+			m.clearStatus()
+			m.state = stateList
+			return m, nil
+		case "e":
+			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)}, stateView)
+		case "c":
+			return m.beginComplete()
+		case "d":
+			m.startDelete()
+			return m, nil
+		case "r":
+			m.reloadOrigin = stateView
+			m.reloadAfterSave = false
+			m.state = stateSaving
+			m.setTransientStatus("reloading…")
+			return m, reloadCmd(m.ctx, m.reload)
+		case "n":
+			m.startNewItem()
+			return m, nil
+		case "ctrl+c":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateInvalid:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateInvalid)
+		case "t":
+			if !m.canFixTimeMap() {
+				return m, nil
+			}
+			slugs := TimeMapSlugs(&m.data)
+			options := append([]string{"(default — clear time-map::)"}, slugs...)
+			values := append([]string{""}, slugs...)
+			m.picker.set("Select time-map", options, values, 0, pickerApplyFooter)
+			m.state = stateFixMap
+			return m, nil
+		case "d":
+			if m.creating {
+				m.startDestinationChange()
+				return m, nil
+			}
+			return m, nil
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateDuplicateConfirm:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateDuplicateConfirm)
+		case "d":
+			m.startDestinationChange()
+			return m, nil
+		case "y", "Y":
+			m.duplicateWarning = ""
+			m.issues = nil
+			m.state = stateSaving
+			m.setTransientStatus("saving…")
+			return m, m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, m.editedContent)
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateCompleteConfirm:
+		switch key {
+		case "y", "Y":
+			return m.confirmComplete()
+		case "esc", "n", "N":
+			return m.cancelAction()
+		case "ctrl+c", "q":
+			return m.quit()
+		}
+		return m, nil
+	case stateDeleteConfirm:
+		switch key {
+		case "y", "Y":
+			return m.confirmDelete()
+		case "esc", "n", "N":
+			return m.cancelDelete()
+		case "ctrl+c", "q":
+			return m.quit()
+		}
+		return m, nil
+	case stateConflict:
+		m.syncConflictViewport()
+		switch key {
+		case "esc":
+			if m.conflictAction == actionNone {
+				return m.discardDraft()
+			}
+			return m.cancelAction()
+		case "e":
+			if m.conflictAction == actionNone {
+				return m, m.launchEditor(m.editorRequestForDraft(), stateConflict)
+			}
+			return m, nil
+		case "o":
+			if m.conflictAction == actionNone {
+				m.clearConflict()
+				m.issues = nil
+				m.state = stateSaving
+				m.setTransientStatus("saving…")
+				return m, m.ops.saveEdited(m.ctx, m.data, m.selectedID, m.editedContent)
+			}
+			return m.overwriteActionConflict()
+		case "r":
+			if m.conflictAction == actionNone {
+				origin := m.editOrigin
+				m.editOrigin = stateList
+				m.clearConflict()
+				m.editedContent = ""
+				m.issues = nil
+				m.reloadOrigin = origin
+				m.reloadAfterSave = false
+				m.state = stateSaving
+				m.setTransientStatus("reloading…")
+				return m, reloadCmd(m.ctx, m.reload)
+			}
+			return m.reloadActionConflict()
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.conflictViewport, cmd = m.conflictViewport.Update(msg)
+			return m, cmd
+		}
+	case stateEditorFailed:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateEditorFailed)
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateSaveFailed:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateSaveFailed)
+		case "s", "ctrl+s":
+			return m.retrySave()
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateFixMap:
+		return m.updatePickerKey(msg)
+	case statePickSource, statePickPage:
+		return m.updatePickerKey(msg)
+	case stateSaving:
+		if key == "ctrl+c" {
+			return m.quit()
+		}
+		return m, nil
+	case stateReloadFailed:
+		switch key {
+		case "r":
+			m.reloadOrigin = stateReloadFailed
+			m.reloadAfterSave = true
+			m.state = stateSaving
+			m.setTransientStatus("reloading…")
+			return m, reloadCmd(m.ctx, m.reload)
+		case "ctrl+c", "q":
+			return m.quit()
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) updateListFilterKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "ctrl+c":
+		return m.quit()
+	case "esc":
+		m.filtering = false
+		m.clearListFilter()
+		return m, nil
+	case "enter":
+		m.filtering = false
+		return m, nil
+	case "backspace":
+		m.backspaceListFilter()
+		return m, nil
+	case "ctrl+u":
+		m.clearListFilter()
+		return m, nil
+	case "space":
+		m.appendListFilter(" ")
+		return m, nil
+	}
+	if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		m.appendListFilter(msg.Text)
+	}
+	return m, nil
+}
+
+func (m Model) inPicker() bool {
+	return m.state == stateFixMap || m.state == statePickSource || m.state == statePickPage
+}
+
+func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	page := m.pickerWindowSize()
+	if page < 1 {
+		page = 1
+	}
+	switch key {
+	case "ctrl+c":
+		return m.quit()
+	case "esc":
+		if m.picker.query != "" {
+			m.picker.clearQuery()
+			return m, nil
+		}
+		if m.changingDestination {
+			if m.state == statePickPage && len(writableTaskSources(m.data)) > 1 {
+				m.startDestinationChange()
+				return m, nil
+			}
+			m.changingDestination = false
+			return m.submitDraft(m.editedContent)
+		}
+		switch m.state {
+		case stateFixMap:
+			m.state = stateInvalid
+		case statePickPage:
+			if len(writableTaskSources(m.data)) > 1 {
+				m.startNewItem()
+				return m, nil
+			}
+			return m.cancelNewItemFlow()
+		default:
+			return m.cancelNewItemFlow()
+		}
+		return m, nil
+	case "ctrl+u":
+		m.picker.clearQuery()
+		return m, nil
+	case "up":
+		m.picker.moveUp()
+		return m, nil
+	case "down":
+		m.picker.moveDown()
+		return m, nil
+	case "pgup":
+		m.picker.moveBy(-page)
+		return m, nil
+	case "pgdown":
+		m.picker.moveBy(page)
+		return m, nil
+	case "home":
+		m.picker.gotoTop()
+		return m, nil
+	case "end":
+		m.picker.gotoBottom()
+		return m, nil
+	case "backspace":
+		m.picker.backspaceQuery()
+		return m, nil
+	case "space":
+		if m.picker.query == "" {
+			return m, nil
+		}
+		m.picker.appendQuery(" ")
+		return m, nil
+	case "enter":
+		val, ok := m.picker.selectedValue()
+		if !ok {
+			return m, nil
+		}
+		switch m.state {
+		case statePickSource:
+			m.chooseSource(val)
+			return m, nil
+		case statePickPage:
+			page := val
+			isNew := false
+			if val == newPageMarker {
+				page = strings.TrimSpace(m.picker.query)
+				isNew = true
+			}
+			if m.changingDestination {
+				m.changingDestination = false
+				m.newPage = page
+				m.newPageNew = isNew
+				m.lastSource = m.newSource
+				m.lastPage = page
+				return m.submitDraft(m.editedContent)
+			}
+			return m, m.startNewEditor(page, isNew)
+		case stateFixMap:
+			patched := PatchTimeMap(m.editedContent, val, val == "")
+			return m.submitDraft(patched)
+		}
+		return m, nil
+	}
+	if m.picker.query == "" {
+		switch key {
+		case "q":
+			return m.quit()
+		case "j":
+			m.picker.moveDown()
+			return m, nil
+		case "k":
+			m.picker.moveUp()
+			return m, nil
+		case "g":
+			m.picker.gotoTop()
+			return m, nil
+		case "G":
+			m.picker.gotoBottom()
+			return m, nil
+		}
+	}
+	if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		m.picker.appendQuery(msg.Text)
+	}
+	return m, nil
+}

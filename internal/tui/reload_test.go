@@ -72,7 +72,6 @@ func TestManualReloadFromViewRefreshesView(t *testing.T) {
 	})
 	m.state = stateView
 	m.selectedID = "task-1"
-	m.selectedTask = initial.Tasks[0]
 	m.refreshTaskView()
 	next, cmd := m.Update(runeKey('r'))
 	loading := next.(Model)
