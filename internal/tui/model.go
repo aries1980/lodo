@@ -12,7 +12,6 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/logseq"
@@ -77,6 +76,8 @@ type Model struct {
 	reload         func(context.Context) (Data, error)
 	ops            ioOps
 	table          table.Model
+	tableCols      []tableColumn
+	tablePad       int
 	viewport       viewport.Model
 	spinner        spinner.Model
 	state          state
@@ -119,72 +120,6 @@ func formatDuration(d time.Duration) string {
 	return s
 }
 
-func formatTaskRow(t model.Task) table.Row {
-	dur := formatDuration(t.Duration)
-	maps := "(default)"
-	if len(t.TimeMaps) > 0 {
-		maps = strings.Join(t.TimeMaps, ", ")
-	}
-	pri := "—"
-	if t.Priority != "" {
-		pri = string(t.Priority)
-	}
-	dead := "—"
-	if t.Deadline != nil {
-		dead = t.Deadline.String()
-	}
-	graph := t.Graph
-	if graph == "" {
-		graph = "—"
-	}
-	return table.Row{t.Text, graph, dur, maps, pri, dead}
-}
-
-func buildTable(tasks []model.Task, th theme.Theme) table.Model {
-	cols := []table.Column{
-		{Title: "Task", Width: 44},
-		{Title: "Graph", Width: 10},
-		{Title: "Duration", Width: 10},
-		{Title: "Time Maps", Width: 22},
-		{Title: "Pri", Width: 5},
-		{Title: "Deadline", Width: 12},
-	}
-	rows := make([]table.Row, 0, len(tasks))
-	for _, t := range tasks {
-		rows = append(rows, formatTaskRow(t))
-	}
-	tb := table.New(
-		table.WithColumns(cols),
-		table.WithRows(rows),
-		table.WithFocused(true),
-		table.WithWidth(80),
-		table.WithHeight(20),
-	)
-	s := table.DefaultStyles()
-	border := "8"
-	selFg := "15"
-	selBg := "8"
-	if !th.Concrete {
-		if th.Palette.TableBorder != "" {
-			border = th.Palette.TableBorder
-		}
-		if th.Palette.TableSelFg != "" {
-			selFg = th.Palette.TableSelFg
-		}
-		if th.Palette.TableSelBg != "" {
-			selBg = th.Palette.TableSelBg
-		}
-	}
-	s.Header = s.Header.BorderStyle(lipgloss.NormalBorder()).BorderForeground(lipgloss.Color(border)).BorderBottom(true).Bold(true)
-	if th.Concrete {
-		s.Selected = s.Selected.Bold(false)
-	} else {
-		s.Selected = s.Selected.Foreground(lipgloss.Color(selFg)).Background(lipgloss.Color(selBg)).Bold(false)
-	}
-	tb.SetStyles(s)
-	return tb
-}
-
 const pageInputPrompt = "Name: "
 
 func pageInputWidth(total int) int {
@@ -206,14 +141,16 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tb := buildTable(data.Tasks, th)
+	tb := table.New(table.WithFocused(true))
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
-	return Model{
+	m := Model{
 		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb, viewport: vp, spinner: sp,
 		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
 		pageField: newPageInput(80),
 	}
+	m.applyTableLayout()
+	return m
 }
 
 func (m Model) Init() tea.Cmd {
@@ -594,12 +531,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.table.SetWidth(msg.Width)
 		h := msg.Height - 6
 		if h < 5 {
 			h = 5
 		}
-		m.table.SetHeight(h)
+		m.applyTableLayout()
 		m.pageField.SetWidth(pageInputWidth(msg.Width))
 		m.viewport.SetWidth(msg.Width)
 		m.viewport.SetHeight(h)
@@ -639,6 +575,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.data = msg.data
+		m.applyTableLayout()
 		m.refreshList(m.selectedID)
 		m.resetNewItem()
 		m.state = stateList
@@ -680,14 +617,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
-}
-
-func rowsFromTasks(tasks []model.Task) []table.Row {
-	rows := make([]table.Row, 0, len(tasks))
-	for _, t := range tasks {
-		rows = append(rows, formatTaskRow(t))
-	}
-	return rows
 }
 
 func issuesText(issues []resolve.Issue, st styles) string {

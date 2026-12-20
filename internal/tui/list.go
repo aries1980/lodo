@@ -125,7 +125,7 @@ func (m Model) visibleTasks() []model.Task {
 func (m *Model) refreshList(preferID string) {
 	prevCursor := m.table.Cursor()
 	tasks := m.visibleTasks()
-	m.table.SetRows(rowsFromTasks(tasks))
+	m.table.SetRows(m.taskRows(tasks))
 	if len(tasks) == 0 {
 		m.table.SetCursor(0)
 		m.selectedID = ""

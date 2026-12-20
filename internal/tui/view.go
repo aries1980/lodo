@@ -15,7 +15,15 @@ func (m Model) viewList() string {
 		title += "  filter: " + m.listFilter
 	}
 	help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  /: filter  s: sort  q: quit")
-	s := m.st.title.Render(title) + "\n" + m.table.View() + "\n" + help
+	tableBody := m.table.View()
+	if len(m.visibleTasks()) == 0 {
+		empty := "No tasks loaded."
+		if m.listFilter != "" {
+			empty = "No tasks match the current filter."
+		}
+		tableBody = m.st.dim.Render(empty)
+	}
+	s := m.st.title.Render(title) + "\n" + tableBody + "\n" + help
 	if m.status != "" {
 		s += "\n" + m.st.dim.Render(m.status)
 	}
