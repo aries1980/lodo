@@ -1,0 +1,443 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/keep"
+	"github.com/aries1980/lodo/internal/model"
+	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/run"
+	tasksqlite "github.com/aries1980/lodo/internal/sqlite"
+)
+
+func runeKey(r rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: r, Text: string(r)}
+}
+
+func newItemTestInput(graphName string, pages ...string) resolve.Input {
+	in := resolve.Input{
+		Graph:        graphName,
+		Trees:        map[string][]*graph.Block{},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	for _, name := range pages {
+		in.Pages = append(in.Pages, &graph.Page{Name: name})
+		in.Trees[name] = nil
+	}
+	return in
+}
+
+func writeTempTask(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "task.md")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestNewItemFlowSelectsBackendAndSaves(t *testing.T) {
+	var localCalls, workCalls []string
+	local := &modelTestClient{appendBlock: func(_ context.Context, page, content string) (*graph.Block, error) {
+		localCalls = append(localCalls, page+":"+content)
+		return &graph.Block{UUID: "local-1"}, nil
+	}}
+	work := &modelTestClient{appendBlock: func(_ context.Context, page, content string) (*graph.Block, error) {
+		workCalls = append(workCalls, page+":"+content)
+		return &graph.Block{UUID: "new-1"}, nil
+	}}
+	reloadData := Data{
+		Sources: []run.Source{
+			{Name: "local", Backend: tasksqlite.Backend, Client: local},
+			{Name: "work", Backend: tasksqlite.Backend, Client: work},
+		},
+		Tasks: []model.Task{{
+			ID:       "new-1",
+			Text:     "New task",
+			Graph:    "work",
+			Duration: 45 * time.Minute,
+		}},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), Data{
+		Sources: reloadData.Sources,
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", "Inbox", "Time Maps"),
+			"work":  newItemTestInput("work", "Work"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}, func(context.Context) (Data, error) { return reloadData, nil })
+
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickSource {
+		t.Fatalf("state after n = %v, want pick-source", m.state)
+	}
+	if view := m.View().Content; !strings.Contains(view, "Select task backend") || !strings.Contains(view, "local") || !strings.Contains(view, "work") {
+		t.Fatalf("source picker view:\n%s", view)
+	}
+
+	next, _ = m.Update(runeKey('j'))
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != statePickPage || m.newSource != "work" {
+		t.Fatalf("state/source after source pick = (%v, %q), want pick-page work", m.state, m.newSource)
+	}
+	if len(m.pickValues) != 2 || m.pickValues[0] != "Work" || m.pickValues[1] != newPageMarker {
+		t.Fatalf("page picker values = %#v", m.pickValues)
+	}
+
+	next, editorTeaCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if editorTeaCmd == nil || !m.creating || m.newPage != "Work" || m.newPageNew {
+		t.Fatalf("after page pick: creating=%v page=%q new=%v cmd=%v", m.creating, m.newPage, m.newPageNew, editorTeaCmd != nil)
+	}
+	if template, err := os.ReadFile(m.pendingTmp); err != nil || !strings.Contains(string(template), "TODO") {
+		t.Fatalf("new item template = %q, err = %v", template, err)
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	path := writeTempTask(t, "TODO New task\nduration:: 45m\n  # lodo-tui: hidden hint")
+	next, saveTeaCmd := m.Update(editorFinishedMsg{path: path, create: true})
+	m = next.(Model)
+	if saveTeaCmd == nil || m.state != stateSaving {
+		t.Fatalf("after valid new item editor: state=%v cmd=%v", m.state, saveTeaCmd != nil)
+	}
+	saveMsg, ok := saveTeaCmd().(saveFinishedMsg)
+	if !ok {
+		t.Fatalf("save command returned %T, want saveFinishedMsg", saveTeaCmd())
+	}
+	if saveMsg.err != nil || saveMsg.id != "new-1" {
+		t.Fatalf("save message = %+v", saveMsg)
+	}
+	wantContent := "TODO New task\nduration:: 45m"
+	if len(workCalls) != 1 || workCalls[0] != "Work:"+wantContent {
+		t.Fatalf("work calls = %#v, want one append to Work", workCalls)
+	}
+	if len(localCalls) != 0 {
+		t.Fatalf("local calls = %#v, want none", localCalls)
+	}
+
+	next, reloadTeaCmd := m.Update(saveMsg)
+	m = next.(Model)
+	if reloadTeaCmd == nil {
+		t.Fatal("successful new item returned no reload command")
+	}
+	next, _ = m.Update(reloadTeaCmd())
+	m = next.(Model)
+	if m.state != stateList || m.creating || m.newSource != "" || m.newPage != "" || m.selectedID != "new-1" {
+		t.Fatalf("after reload: state=%v creating=%v source=%q page=%q selected=%q", m.state, m.creating, m.newSource, m.newPage, m.selectedID)
+	}
+}
+
+func TestNewItemFlowCreatesNewPage(t *testing.T) {
+	var order []string
+	var createdPage, appendedPage, appendedContent string
+	client := &modelTestClient{
+		createPage: func(_ context.Context, name string) (*graph.Page, error) {
+			order = append(order, "create")
+			createdPage = name
+			return &graph.Page{Name: name}, nil
+		},
+		appendBlock: func(_ context.Context, page, content string) (*graph.Block, error) {
+			order = append(order, "append")
+			appendedPage = page
+			appendedContent = content
+			return &graph.Block{UUID: "new-2"}, nil
+		},
+	}
+	data := Data{
+		Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}},
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage || len(m.pickValues) != 1 || m.pickValues[0] != newPageMarker {
+		t.Fatalf("state after n = %v values=%#v", m.state, m.pickValues)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != stateNewPageName {
+		t.Fatalf("state after new page pick = %v", m.state)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != stateNewPageName || !strings.Contains(m.View().Content, "page name is required") {
+		t.Fatalf("empty page name not rejected:\n%s", m.View().Content)
+	}
+	for _, r := range "Inbox" {
+		next, _ = m.Update(runeKey(r))
+		m = next.(Model)
+	}
+	next, editorTeaCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if editorTeaCmd == nil || m.state != stateList || !m.creating || m.newPage != "Inbox" || !m.newPageNew {
+		t.Fatalf("after new page name: state=%v creating=%v page=%q new=%v", m.state, m.creating, m.newPage, m.newPageNew)
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	path := writeTempTask(t, "TODO New page task\nduration:: 1h")
+	next, saveTeaCmd := m.Update(editorFinishedMsg{path: path, create: true})
+	m = next.(Model)
+	if saveTeaCmd == nil {
+		t.Fatalf("valid new page task blocked:\n%s", m.View().Content)
+	}
+	saveMsg := saveTeaCmd().(saveFinishedMsg)
+	if saveMsg.err != nil || saveMsg.id != "new-2" {
+		t.Fatalf("save message = %+v", saveMsg)
+	}
+	if strings.Join(order, ",") != "create,append" {
+		t.Fatalf("call order = %v, want create then append", order)
+	}
+	if createdPage != "Inbox" || appendedPage != "Inbox" || appendedContent != "TODO New page task\nduration:: 1h" {
+		t.Fatalf("created=%q appended=%q content=%q", createdPage, appendedPage, appendedContent)
+	}
+}
+
+func TestNewItemSaveToleratesExistingPageAfterCreateError(t *testing.T) {
+	appended := false
+	client := &modelTestClient{
+		createPage: func(context.Context, string) (*graph.Page, error) {
+			return nil, errors.New("page already exists")
+		},
+		page: func(_ context.Context, _, name string) (*graph.Page, error) {
+			return &graph.Page{Name: name}, nil
+		},
+		appendBlock: func(_ context.Context, _, _ string) (*graph.Block, error) {
+			appended = true
+			return &graph.Block{UUID: "new-3"}, nil
+		},
+	}
+	data := Data{Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}}}
+	msg := newItemSaveCmd(context.Background(), data, "local", "Inbox", true, "TODO Retry\nduration:: 30m")().(saveFinishedMsg)
+	if msg.err != nil || msg.id != "new-3" || !appended {
+		t.Fatalf("save message = %+v appended=%v", msg, appended)
+	}
+}
+
+func TestNewItemValidationFailureBlocksSaveAndDiscardResets(t *testing.T) {
+	appendCalls := 0
+	client := &modelTestClient{appendBlock: func(context.Context, string, string) (*graph.Block, error) {
+		appendCalls++
+		return &graph.Block{UUID: "never"}, nil
+	}}
+	data := Data{
+		Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}},
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", "Inbox", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	path := writeTempTask(t, "TODO Broken\nduration:: banana")
+	next, cmd := m.Update(editorFinishedMsg{path: path, create: true})
+	m = next.(Model)
+	if cmd != nil || m.state != stateInvalid || !m.creating {
+		t.Fatalf("invalid new item: state=%v cmd=%v creating=%v", m.state, cmd != nil, m.creating)
+	}
+	if !strings.Contains(m.View().Content, "bad-property-value") {
+		t.Fatalf("validation issue not visible:\n%s", m.View().Content)
+	}
+	if appendCalls != 0 {
+		t.Fatalf("append calls = %d, want none", appendCalls)
+	}
+
+	next, cmd = m.Update(runeKey('e'))
+	m = next.(Model)
+	if cmd == nil || m.pendingTmp == "" {
+		t.Fatal("re-edit did not open a new-item editor")
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = next.(Model)
+	if m.state != stateList || m.creating || m.newSource != "" || m.newPage != "" || m.issues != nil {
+		t.Fatalf("after discard: state=%v creating=%v source=%q page=%q issues=%v", m.state, m.creating, m.newSource, m.newPage, m.issues)
+	}
+	if appendCalls != 0 {
+		t.Fatalf("append calls after discard = %d, want none", appendCalls)
+	}
+}
+
+func TestNewItemTimeMapFixSaves(t *testing.T) {
+	var gotContent string
+	client := &modelTestClient{appendBlock: func(_ context.Context, _, content string) (*graph.Block, error) {
+		gotContent = content
+		return &graph.Block{UUID: "new-4"}, nil
+	}}
+	input := newItemTestInput("local", "Inbox", "Time Maps")
+	input.Trees["Time Maps"] = []*graph.Block{{
+		UUID:       "map-1",
+		Content:    "Deep Work",
+		Properties: map[string]any{"default": true},
+		Children:   []*graph.Block{{UUID: "w-1", Content: "Mon-Fri 09:00-12:00"}},
+	}}
+	data := Data{
+		Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}},
+		Inputs: map[string]resolve.Input{
+			"local": input,
+		},
+		TimeMaps:     []model.TimeMap{{Slug: "deep-work"}},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	path := writeTempTask(t, "TODO New task\nduration:: 30m\ntime-map:: nope")
+	next, _ = m.Update(editorFinishedMsg{path: path, create: true})
+	m = next.(Model)
+	if m.state != stateInvalid || !strings.Contains(m.View().Content, "unknown-time-map") {
+		t.Fatalf("unknown time-map not blocked:\n%s", m.View().Content)
+	}
+	next, _ = m.Update(runeKey('t'))
+	m = next.(Model)
+	if m.state != stateFixMap {
+		t.Fatalf("state after t = %v, want fix-map", m.state)
+	}
+	next, _ = m.Update(runeKey('j'))
+	m = next.(Model)
+	next, saveTeaCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if saveTeaCmd == nil || m.state != stateSaving {
+		t.Fatalf("patched new item did not save: state=%v cmd=%v\n%s", m.state, saveTeaCmd != nil, m.View().Content)
+	}
+	msg := saveTeaCmd().(saveFinishedMsg)
+	if msg.err != nil {
+		t.Fatalf("save error = %v", msg.err)
+	}
+	if !strings.Contains(gotContent, "time-map:: deep-work") || strings.Contains(gotContent, "nope") {
+		t.Fatalf("saved content = %q", gotContent)
+	}
+}
+
+func TestNewItemKeepHasNoNewPageOption(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{{Name: "keep", Backend: keep.BackendPersonal, Client: &modelTestClient{}}},
+		Inputs: map[string]resolve.Input{
+			"keep": newItemTestInput("keep", "Work", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage || len(m.pickValues) != 1 || m.pickValues[0] != "Work" {
+		t.Fatalf("keep picker state=%v values=%#v, want only existing Work", m.state, m.pickValues)
+	}
+
+	empty := Data{
+		Sources:      data.Sources,
+		Inputs:       map[string]resolve.Input{"keep": newItemTestInput("keep", "Time Maps")},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	next, _ = modelForTest(context.Background(), empty, nil).Update(runeKey('n'))
+	got := next.(Model)
+	if got.state != stateList || !strings.Contains(got.status, "no task lists in keep") {
+		t.Fatalf("state=%v status=%q, want list with no-task-lists status", got.state, got.status)
+	}
+}
+
+func TestNewItemSaveToSQLitePersists(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "tasks.db")
+	client, err := tasksqlite.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	if _, err := client.CreatePage(ctx, "Inbox"); err != nil {
+		t.Fatal(err)
+	}
+	source := run.Source{Name: "local", Client: client, Backend: tasksqlite.Backend}
+	_, input, _, _, err := run.LoadGraph(ctx, source, "Time Maps", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := Data{
+		Sources:      []run.Source{source},
+		Inputs:       map[string]resolve.Input{"local": input},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	content := "TODO SQLite new task\nduration:: 20m"
+	if _, issues, ok := ValidateNew(&data, "local", "Inbox", content); !ok {
+		t.Fatalf("sqlite new task validation failed: %+v", issues)
+	}
+	msg := newItemSaveCmd(ctx, data, "local", "Inbox", false, content)().(saveFinishedMsg)
+	if msg.err != nil || msg.id == "" {
+		t.Fatalf("sqlite save message = %+v", msg)
+	}
+	res, _, _, _, err := run.LoadGraph(ctx, source, "Time Maps", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, task := range res.Tasks {
+		if task.ID == msg.id && task.Text == "SQLite new task" && task.Duration == 20*time.Minute {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("saved sqlite task %q not found in %+v", msg.id, res.Tasks)
+	}
+
+	newPageContent := "TODO New list task\nduration:: 15m"
+	if _, issues, ok := ValidateNew(&data, "local", "Projects", newPageContent); !ok {
+		t.Fatalf("sqlite new page validation failed: %+v", issues)
+	}
+	pageMsg := newItemSaveCmd(ctx, data, "local", "Projects", true, newPageContent)().(saveFinishedMsg)
+	if pageMsg.err != nil || pageMsg.id == "" {
+		t.Fatalf("sqlite new page save message = %+v", pageMsg)
+	}
+	res, _, _, _, err = run.LoadGraph(ctx, source, "Time Maps", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, task := range res.Tasks {
+		if task.ID == pageMsg.id && task.Text == "New list task" && task.Duration == 15*time.Minute {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("saved sqlite new-page task %q not found in %+v", pageMsg.id, res.Tasks)
+	}
+}

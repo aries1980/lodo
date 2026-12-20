@@ -231,6 +231,100 @@ func invalidEdit(uuid, detail string) (model.Task, []resolve.Issue, bool) {
 	return model.Task{}, []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: fmt.Sprintf("block %s", uuid), Detail: detail}}, false
 }
 
+const newBlockUUID = "lodo-new-task"
+
+func cleanNewContent(edited string) string {
+	return strings.TrimSpace(stripHintLines(edited))
+}
+
+// ValidateNew overlays a new top-level block onto a copy of the selected
+// source's graph and re-resolves it before any backend write. The page may be
+// an existing task list or a new page on backends that support creating one.
+func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []resolve.Issue, bool) {
+	page = strings.TrimSpace(page)
+	if page == "" {
+		return invalidNew(page, "the page name is required")
+	}
+	input, ok := data.Inputs[sourceName]
+	if !ok {
+		return invalidNew(page, "the selected task backend is no longer loaded")
+	}
+	if input.TimeMapsPage != "" && strings.EqualFold(page, strings.TrimSpace(input.TimeMapsPage)) {
+		return invalidNew(page, "tasks cannot be added to the Time Maps page")
+	}
+	pages := append([]*graph.Page(nil), input.Pages...)
+	exists := false
+	for _, p := range pages {
+		if p == nil {
+			continue
+		}
+		if p.Name == page {
+			exists = true
+			break
+		}
+		if strings.EqualFold(strings.TrimSpace(p.Name), page) {
+			return invalidNew(page, fmt.Sprintf("page %q already exists", p.Name))
+		}
+	}
+	input.Pages = pages
+	input.Trees = deepCopyTrees(input.Trees)
+	if _, ok := input.Trees[page]; !ok {
+		if !exists {
+			input.Pages = append(input.Pages, &graph.Page{Name: page})
+		}
+		input.Trees[page] = nil
+	}
+	clean := cleanNewContent(edited)
+	marker := inferMarker(clean)
+	if marker != string(model.MarkerTODO) && marker != string(model.MarkerDOING) {
+		return invalidNew(page, "keep the new block marked TODO or DOING")
+	}
+	block := &graph.Block{
+		UUID:    newBlockUUID,
+		Content: clean,
+		Marker:  marker,
+	}
+	props := parsePropLines(clean)
+	if len(props) > 0 {
+		block.PropsText = make(map[string]any, len(props))
+		for k, v := range props {
+			block.PropsText[k] = v
+		}
+	}
+	input.Trees[page] = append(input.Trees[page], block)
+	res, err := resolve.Resolve(input)
+	if err != nil {
+		return invalidNew(page, err.Error())
+	}
+	var relevant []resolve.Issue
+	for _, is := range res.Issues {
+		if !issueReferencesBlock(is, newBlockUUID) {
+			continue
+		}
+		if is.Kind == resolve.IssueUnknownProperty {
+			continue
+		}
+		relevant = append(relevant, is)
+	}
+	if len(relevant) > 0 {
+		return model.Task{}, relevant, false
+	}
+	for _, t := range res.Tasks {
+		if t.ID == newBlockUUID {
+			return t, nil, true
+		}
+	}
+	return invalidNew(page, "the new block must be a Task with an explicit positive duration")
+}
+
+func invalidNew(page, detail string) (model.Task, []resolve.Issue, bool) {
+	context := "new block"
+	if page != "" {
+		context = fmt.Sprintf("new block on page %q", page)
+	}
+	return model.Task{}, []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: context, Detail: detail}}, false
+}
+
 func PatchTimeMap(content, slug string, clear bool) string {
 	lines := strings.Split(stripHintLines(content), "\n")
 	patched := false

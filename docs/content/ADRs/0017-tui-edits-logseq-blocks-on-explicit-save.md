@@ -34,6 +34,10 @@ was rejected. Authoring a Task belongs here. Computing the Schedule stays with
 The TUI re-resolves after every save and keeps the cursor on the edited Task.
 Demoting a Task out of schedulability is not a valid TUI edit in v0.1. The TUI
 does not plan and does not touch the calendar or the store. Creating a missing
-Time Maps page stays on `check`, `forecast`, and `schedule`. Logseq remains a
-second writer, so a block edited in Logseq while the TUI is open is overwritten
-by the TUI save. Last write wins, as it does between two Logseq windows.
+Time Maps page stays on `check`, `forecast`, and `schedule`. New Tasks use the
+same validation gate and backend seam: `n` selects a source and task list,
+overlays the new top-level block for validation, and writes it with
+`AppendBlock` (creating a missing page first where the backend supports it) only
+after the explicit editor save. Logseq remains a second writer, so a block
+edited in Logseq while the TUI is open is overwritten by the TUI save. Last
+write wins, as it does between two Logseq windows.

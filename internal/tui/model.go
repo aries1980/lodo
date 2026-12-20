@@ -8,13 +8,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/table"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
+	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -27,12 +29,21 @@ const (
 	stateFixMap
 	stateSaving
 	stateReloadFailed
+	statePickSource
+	statePickPage
+	stateNewPageName
+)
+
+const (
+	newPageMarker   = "\x00new-page"
+	newItemTemplate = "TODO \nduration:: \n"
 )
 
 type editorFinishedMsg struct {
-	id   string
-	path string
-	err  error
+	id     string
+	path   string
+	err    error
+	create bool
 }
 
 type saveFinishedMsg struct {
@@ -65,6 +76,15 @@ type Model struct {
 	fixValues     []string
 	fixCursor     int
 	fixForID      string
+	pickOptions   []string
+	pickValues    []string
+	pickCursor    int
+	pickTitle     string
+	creating      bool
+	newSource     string
+	newPage       string
+	newPageNew    bool
+	pageInput     string
 	pendingTmp    string
 	th            theme.Theme
 	st            styles
@@ -154,7 +174,7 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 		ctx = context.Background()
 	}
 	tb := buildTable(data.Tasks, th)
-	vp := viewport.New(80, 20)
+	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	return Model{data: data, ctx: ctx, reload: reload, table: tb, viewport: vp, state: stateList, width: 80, height: 24, th: th, st: stylesFor(th)}
 }
 
@@ -208,18 +228,157 @@ func footerFor(id string, data *Data) string {
 	return sb.String()
 }
 
+func sourceLabel(s run.Source) string {
+	if name := strings.TrimSpace(s.Name); name != "" {
+		return name
+	}
+	if backend := strings.TrimSpace(s.Backend); backend != "" {
+		return backend
+	}
+	return "default"
+}
+
+func findSource(data Data, name string) (run.Source, bool) {
+	for _, s := range data.Sources {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return run.Source{}, false
+}
+
+func allowsNewPage(s run.Source) bool {
+	return s.Backend != keep.BackendPersonal && s.Backend != keep.BackendWorkspace
+}
+
+func isTimeMapsPageName(name, timeMapsPage string) bool {
+	return timeMapsPage != "" && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(timeMapsPage))
+}
+
+func pageExists(input resolve.Input, name string) bool {
+	for _, p := range input.Pages {
+		if p != nil && strings.EqualFold(strings.TrimSpace(p.Name), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) resetNewItem() {
+	m.creating = false
+	m.newSource = ""
+	m.newPage = ""
+	m.newPageNew = false
+	m.pageInput = ""
+	m.pickOptions = nil
+	m.pickValues = nil
+	m.pickCursor = 0
+	m.pickTitle = ""
+}
+
+func (m *Model) startNewItem() {
+	m.status = ""
+	m.resetNewItem()
+	if len(m.data.Sources) == 0 {
+		m.status = "no task source configured"
+		return
+	}
+	if len(m.data.Sources) == 1 {
+		m.chooseSource(m.data.Sources[0].Name)
+		return
+	}
+	labels := make([]string, 0, len(m.data.Sources))
+	values := make([]string, 0, len(m.data.Sources))
+	for _, s := range m.data.Sources {
+		labels = append(labels, sourceLabel(s))
+		values = append(values, s.Name)
+	}
+	m.pickOptions = labels
+	m.pickValues = values
+	m.pickCursor = 0
+	m.pickTitle = "Select task backend"
+	m.state = statePickSource
+}
+
+func (m *Model) chooseSource(name string) {
+	m.newSource = name
+	input, ok := m.data.Inputs[name]
+	if !ok {
+		m.newSource = ""
+		m.state = stateList
+		m.status = fmt.Sprintf("task backend %q is no longer loaded", name)
+		return
+	}
+	timeMapsPage := m.data.TimeMapsPage
+	if timeMapsPage == "" {
+		timeMapsPage = input.TimeMapsPage
+	}
+	var labels, values []string
+	for _, p := range input.Pages {
+		if p == nil || isTimeMapsPageName(p.Name, timeMapsPage) {
+			continue
+		}
+		labels = append(labels, p.Name)
+		values = append(values, p.Name)
+	}
+	source, found := findSource(m.data, name)
+	if found && allowsNewPage(source) {
+		labels = append(labels, "+ new page…")
+		values = append(values, newPageMarker)
+	}
+	if len(values) == 0 {
+		m.newSource = ""
+		m.state = stateList
+		label := name
+		if found {
+			label = sourceLabel(source)
+		}
+		m.status = fmt.Sprintf("no task lists in %s", label)
+		return
+	}
+	m.pickOptions = labels
+	m.pickValues = values
+	m.pickCursor = 0
+	m.pickTitle = "Select task list"
+	m.state = statePickPage
+}
+
+func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
+	m.newPage = page
+	m.newPageNew = newPage
+	m.creating = true
+	m.selectedID = ""
+	m.state = stateList
+	m.status = ""
+	m.editedContent = newItemTemplate
+	path, cmd := newItemEditorCmd(newItemTemplate)
+	m.pendingTmp = path
+	return cmd
+}
+
 func editorCmd(id, content string) (string, tea.Cmd) {
+	return editorCmdWith(id, content, false)
+}
+
+func newItemEditorCmd(content string) (string, tea.Cmd) {
+	return editorCmdWith("", content, true)
+}
+
+func editorCmdWith(id, content string, create bool) (string, tea.Cmd) {
 	tmp, err := os.CreateTemp("", "lodo-*.md")
 	if err != nil {
 		return "", func() tea.Msg {
-			return editorFinishedMsg{id: id, err: err}
+			return editorFinishedMsg{id: id, err: err, create: create}
 		}
 	}
 	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
+	if create {
+		hint = "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
+	}
 	if _, err := tmp.WriteString(content + "\n\n" + hint); err != nil {
 		_ = tmp.Close()
 		return tmp.Name(), func() tea.Msg {
-			return editorFinishedMsg{id: id, path: tmp.Name(), err: err}
+			return editorFinishedMsg{id: id, path: tmp.Name(), err: err, create: create}
 		}
 	}
 	_ = tmp.Close()
@@ -233,7 +392,7 @@ func editorCmd(id, content string) (string, tea.Cmd) {
 	}
 	cmd := exec.Command("sh", "-c", editor+" \"$1\"", "lodo-tui-sh", path)
 	return path, tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return editorFinishedMsg{id: id, path: path, err: err}
+		return editorFinishedMsg{id: id, path: path, err: err, create: create}
 	})
 }
 
@@ -252,6 +411,31 @@ func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
 		}
 		if !found {
 			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graph)}
+		}
+		return saveFinishedMsg{id: id, content: content}
+	}
+}
+
+func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, createPage bool, content string) tea.Cmd {
+	return func() tea.Msg {
+		source, found := findSource(data, sourceName)
+		if !found || source.Client == nil {
+			return saveFinishedMsg{content: content, err: fmt.Errorf("no task source for graph %q", sourceName)}
+		}
+		if createPage {
+			if _, err := source.Client.CreatePage(ctx, page); err != nil {
+				if p, pageErr := source.Client.Page(ctx, "", page); pageErr != nil || p == nil {
+					return saveFinishedMsg{content: content, err: err}
+				}
+			}
+		}
+		block, err := source.Client.AppendBlock(ctx, page, content)
+		if err != nil {
+			return saveFinishedMsg{content: content, err: err}
+		}
+		id := ""
+		if block != nil {
+			id = block.UUID
 		}
 		return saveFinishedMsg{id: id, content: content}
 	}
@@ -294,14 +478,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h = 5
 		}
 		m.table.SetHeight(h)
-		m.viewport.Width = msg.Width
-		m.viewport.Height = h
+		m.viewport.SetWidth(msg.Width)
+		m.viewport.SetHeight(h)
 		return m, nil
 	case editorFinishedMsg:
 		if msg.err != nil {
 			m.cleanupEditorFile(msg.path)
 			m.state = stateInvalid
-			m.selectedID = msg.id
+			if !msg.create {
+				m.selectedID = msg.id
+			}
 			m.issues = []resolve.Issue{{Kind: "editor", Context: "editor", Detail: msg.err.Error()}}
 			m.status = "editor failed: " + msg.err.Error()
 			m.viewport.SetContent(issuesText(m.issues, m.st))
@@ -312,10 +498,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cleanupEditorFile(msg.path)
 		if err != nil {
 			m.state = stateInvalid
-			m.selectedID = msg.id
+			if !msg.create {
+				m.selectedID = msg.id
+			}
 			m.issues = []resolve.Issue{{Kind: "editor-read", Context: "editor", Detail: err.Error()}}
 			m.status = "cannot read temp file: " + err.Error()
 			m.viewport.SetContent(issuesText(m.issues, m.st))
+			m.viewport.GotoTop()
+			return m, nil
+		}
+		if msg.create {
+			clean := cleanNewContent(string(raw))
+			m.editedContent = clean
+			_, issues, ok := ValidateNew(&m.data, m.newSource, m.newPage, clean)
+			if ok {
+				m.state = stateSaving
+				m.status = "saving…"
+				return m, newItemSaveCmd(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, clean)
+			}
+			m.state = stateInvalid
+			m.issues = issues
+			m.status = "validation failed; save blocked"
+			m.viewport.SetContent(Highlight(clean, m.th) + "\n\n" + issuesText(issues, m.st))
 			m.viewport.GotoTop()
 			return m, nil
 		}
@@ -338,13 +542,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case saveFinishedMsg:
 		if msg.err != nil {
 			m.state = stateInvalid
-			m.selectedID = msg.id
+			if !m.creating {
+				m.selectedID = msg.id
+			}
 			m.editedContent = msg.content
-			m.issues = []resolve.Issue{{Kind: "logseq-write", Context: "logseq", Detail: msg.err.Error()}}
+			kind := "logseq-write"
+			context := "logseq"
+			if m.creating {
+				kind = "write"
+				context = m.newSource
+			}
+			m.issues = []resolve.Issue{{Kind: kind, Context: context, Detail: msg.err.Error()}}
 			m.status = "save failed: " + msg.err.Error()
 			m.viewport.SetContent(Highlight(msg.content, m.th) + "\n\n" + issuesText(m.issues, m.st))
 			m.viewport.GotoTop()
 			return m, nil
+		}
+		if m.creating {
+			m.selectedID = msg.id
 		}
 		m.state = stateSaving
 		m.status = "reloading…"
@@ -370,12 +585,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !restored && len(msg.data.Tasks) == 0 {
 			m.selectedID = ""
 		}
+		m.resetNewItem()
 		m.state = stateList
 		m.status = "saved."
 		m.editedContent = ""
 		m.issues = nil
 		return m, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.updateKey(msg)
 	}
 	if m.state == stateList {
@@ -413,7 +629,7 @@ func issuesText(issues []resolve.Issue, st styles) string {
 	return sb.String()
 }
 
-func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch m.state {
 	case stateList:
@@ -441,6 +657,9 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			path, cmd := editorCmd(id, m.rawContent(id))
 			m.pendingTmp = path
 			return m, cmd
+		case "n":
+			m.startNewItem()
+			return m, nil
 		default:
 			var cmd tea.Cmd
 			m.table, cmd = m.table.Update(msg)
@@ -468,9 +687,20 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.state = stateList
 			m.editedContent = ""
 			m.issues = nil
+			m.status = ""
+			if m.creating {
+				m.resetNewItem()
+				m.selectedID = ""
+			}
 			return m, nil
 		case "e":
-			path, cmd := editorCmd(m.selectedID, m.editedContent)
+			var path string
+			var cmd tea.Cmd
+			if m.creating {
+				path, cmd = newItemEditorCmd(m.editedContent)
+			} else {
+				path, cmd = editorCmd(m.selectedID, m.editedContent)
+			}
 			m.pendingTmp = path
 			return m, cmd
 		case "t":
@@ -507,6 +737,20 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			val := m.fixValues[m.fixCursor]
 			patched := PatchTimeMap(m.editedContent, val, val == "")
 			m.editedContent = patched
+			if m.creating {
+				_, issues, ok := ValidateNew(&m.data, m.newSource, m.newPage, patched)
+				if ok {
+					m.state = stateSaving
+					m.status = "saving…"
+					return m, newItemSaveCmd(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, patched)
+				}
+				m.state = stateInvalid
+				m.issues = issues
+				m.status = "validation failed; save blocked"
+				m.viewport.SetContent(Highlight(patched, m.th) + "\n\n" + issuesText(issues, m.st))
+				m.viewport.GotoTop()
+				return m, nil
+			}
 			_, issues, ok := ValidateEdited(&m.data, m.fixForID, patched)
 			if ok {
 				m.state = stateSaving
@@ -524,6 +768,87 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "ctrl+c", "q":
 			return m.quit()
 		}
+	case statePickSource, statePickPage:
+		switch key {
+		case "esc":
+			if m.state == statePickPage && len(m.data.Sources) > 1 {
+				m.startNewItem()
+				return m, nil
+			}
+			m.resetNewItem()
+			m.state = stateList
+			m.status = ""
+			return m, nil
+		case "ctrl+c", "q":
+			return m.quit()
+		case "up", "k":
+			if m.pickCursor > 0 {
+				m.pickCursor--
+			}
+			return m, nil
+		case "down", "j":
+			if m.pickCursor < len(m.pickOptions)-1 {
+				m.pickCursor++
+			}
+			return m, nil
+		case "enter":
+			if len(m.pickValues) == 0 {
+				return m, nil
+			}
+			val := m.pickValues[m.pickCursor]
+			if m.state == statePickSource {
+				m.chooseSource(val)
+				return m, nil
+			}
+			if val == newPageMarker {
+				m.state = stateNewPageName
+				m.pageInput = ""
+				m.status = ""
+				return m, nil
+			}
+			return m, m.startNewEditor(val, false)
+		}
+		return m, nil
+	case stateNewPageName:
+		switch {
+		case key == "ctrl+c":
+			return m.quit()
+		case msg.Code == tea.KeyEsc:
+			m.state = statePickPage
+			m.pageInput = ""
+			m.status = ""
+			return m, nil
+		case msg.Code == tea.KeyEnter:
+			name := strings.TrimSpace(m.pageInput)
+			if name == "" {
+				m.status = "page name is required"
+				return m, nil
+			}
+			input := m.data.Inputs[m.newSource]
+			timeMapsPage := m.data.TimeMapsPage
+			if timeMapsPage == "" {
+				timeMapsPage = input.TimeMapsPage
+			}
+			if isTimeMapsPageName(name, timeMapsPage) {
+				m.status = "cannot add tasks to the Time Maps page"
+				return m, nil
+			}
+			if pageExists(input, name) {
+				m.status = fmt.Sprintf("page %q already exists", name)
+				return m, nil
+			}
+			return m, m.startNewEditor(name, true)
+		case msg.Code == tea.KeyBackspace:
+			runes := []rune(m.pageInput)
+			if len(runes) > 0 {
+				m.pageInput = string(runes[:len(runes)-1])
+			}
+			return m, nil
+		case msg.Text != "":
+			m.pageInput += msg.Text
+			return m, nil
+		}
+		return m, nil
 	case stateSaving:
 		if key == "ctrl+c" {
 			return m.quit()
@@ -543,10 +868,31 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) View() string {
+func (m Model) pickView() string {
+	var sb strings.Builder
+	sb.WriteString(m.st.title.Render(m.pickTitle) + "\n")
+	for i, opt := range m.pickOptions {
+		cursor := "  "
+		if i == m.pickCursor {
+			sb.WriteString(m.st.select_.Render("> ") + m.st.select_.Render(opt) + "\n")
+			continue
+		}
+		sb.WriteString(cursor + opt + "\n")
+	}
+	sb.WriteString(m.st.dim.Render("enter: select  esc: back  q: quit"))
+	return sb.String()
+}
+
+func (m Model) View() tea.View {
+	v := tea.NewView(m.viewContent())
+	v.AltScreen = true
+	return v
+}
+
+func (m Model) viewContent() string {
 	switch m.state {
 	case stateList:
-		help := m.st.dim.Render("enter: view  e: edit in $EDITOR  q: quit   tasks: " + fmt.Sprint(len(m.data.Tasks)))
+		help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  q: quit   tasks: " + fmt.Sprint(len(m.data.Tasks)))
 		s := m.st.title.Render("Tasks") + "\n" + m.table.View() + "\n" + help
 		if m.status != "" {
 			s += "\n" + m.st.dim.Render(m.status)
@@ -578,6 +924,17 @@ func (m Model) View() string {
 			sb.WriteString(cursor + opt + "\n")
 		}
 		sb.WriteString(m.st.dim.Render("enter: apply  esc: back"))
+		return sb.String()
+	case statePickSource, statePickPage:
+		return m.pickView()
+	case stateNewPageName:
+		var sb strings.Builder
+		sb.WriteString(m.st.title.Render("New task list") + "\n")
+		sb.WriteString("Name: " + m.pageInput + "\n")
+		if m.status != "" {
+			sb.WriteString(m.st.err.Render(m.status) + "\n")
+		}
+		sb.WriteString(m.st.dim.Render("enter: create  esc: back"))
 		return sb.String()
 	case stateSaving:
 		return m.st.dim.Render(m.status)

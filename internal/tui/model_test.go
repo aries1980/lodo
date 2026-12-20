@@ -8,32 +8,44 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
 type modelTestClient struct {
-	update func(context.Context, string, string) error
+	update      func(context.Context, string, string) error
+	appendBlock func(context.Context, string, string) (*graph.Block, error)
+	createPage  func(context.Context, string) (*graph.Page, error)
+	page        func(context.Context, string, string) (*graph.Page, error)
 }
 
 func (c *modelTestClient) Ping(context.Context) error { return nil }
 
 func (c *modelTestClient) Pages(context.Context) ([]*graph.Page, error) { return nil, nil }
 
-func (c *modelTestClient) Page(context.Context, string, string) (*graph.Page, error) { return nil, nil }
+func (c *modelTestClient) Page(ctx context.Context, uuid, name string) (*graph.Page, error) {
+	if c.page != nil {
+		return c.page(ctx, uuid, name)
+	}
+	return nil, nil
+}
 
 func (c *modelTestClient) Tree(context.Context, string, string) ([]*graph.Block, error) {
 	return nil, nil
 }
 
-func (c *modelTestClient) CreatePage(context.Context, string) (*graph.Page, error) {
+func (c *modelTestClient) CreatePage(ctx context.Context, name string) (*graph.Page, error) {
+	if c.createPage != nil {
+		return c.createPage(ctx, name)
+	}
 	return nil, nil
 }
 
-func (c *modelTestClient) AppendBlock(context.Context, string, string) (*graph.Block, error) {
+func (c *modelTestClient) AppendBlock(ctx context.Context, page, content string) (*graph.Block, error) {
+	if c.appendBlock != nil {
+		return c.appendBlock(ctx, page, content)
+	}
 	return nil, nil
 }
 
@@ -66,8 +78,8 @@ func TestEditorFailureIsVisibleAndTempFileIsRemoved(t *testing.T) {
 
 	next, _ := m.Update(editorFinishedMsg{id: "task-1", path: path, err: errors.New("editor exited 1")})
 	got := next.(Model)
-	if !strings.Contains(got.View(), "editor exited 1") {
-		t.Fatalf("editor failure not visible:\n%s", got.View())
+	if !strings.Contains(got.View().Content, "editor exited 1") {
+		t.Fatalf("editor failure not visible:\n%s", got.View().Content)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("temp file stat error = %v, want removed", err)
@@ -81,8 +93,8 @@ func TestEditorReadFailureIsVisible(t *testing.T) {
 
 	next, _ := m.Update(editorFinishedMsg{id: "task-1", path: path})
 	got := next.(Model)
-	if !strings.Contains(got.View(), "cannot read temp file") {
-		t.Fatalf("editor read failure not visible:\n%s", got.View())
+	if !strings.Contains(got.View().Content, "cannot read temp file") {
+		t.Fatalf("editor read failure not visible:\n%s", got.View().Content)
 	}
 }
 
@@ -94,8 +106,8 @@ func TestPartialWriteFailureIsVisible(t *testing.T) {
 		err:     errors.New("block content was updated, but DB Status sync failed"),
 	})
 	got := next.(Model)
-	if !strings.Contains(got.View(), "DB Status sync failed") {
-		t.Fatalf("partial write failure not visible:\n%s", got.View())
+	if !strings.Contains(got.View().Content, "DB Status sync failed") {
+		t.Fatalf("partial write failure not visible:\n%s", got.View().Content)
 	}
 }
 
@@ -191,15 +203,15 @@ func TestReloadFailurePreventsEditingStaleDataAndCanRetry(t *testing.T) {
 	if got.state != stateReloadFailed {
 		t.Fatalf("state = %v, want reload-failed", got.state)
 	}
-	if !strings.Contains(got.View(), "Save completed, but reload failed") ||
-		!strings.Contains(got.View(), "Logseq unavailable") {
-		t.Fatalf("reload failure not visible:\n%s", got.View())
+	if !strings.Contains(got.View().Content, "Save completed, but reload failed") ||
+		!strings.Contains(got.View().Content, "Logseq unavailable") {
+		t.Fatalf("reload failure not visible:\n%s", got.View().Content)
 	}
-	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	next, _ = got.Update(runeKey('e'))
 	if next.(Model).state != stateReloadFailed {
 		t.Fatalf("editing key left reload-failed state: %v", next.(Model).state)
 	}
-	retryModel, retryCmd := got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	retryModel, retryCmd := got.Update(runeKey('r'))
 	if retryCmd == nil {
 		t.Fatal("retry key returned no reload command")
 	}

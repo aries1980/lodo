@@ -198,6 +198,80 @@ func TestStripHintLinesStripsIndentedHints(t *testing.T) {
 	}
 }
 
+func TestValidateNewAddsTaskWithoutMutatingData(t *testing.T) {
+	d := testData()
+	before := len(d.Inputs[""].Trees["2026-01-01"])
+	task, issues, ok := ValidateNew(&d, "", "2026-01-01", "TODO New task\nduration:: 1h\npriority:: A")
+	if !ok {
+		t.Fatalf("valid new task blocked: %+v", issues)
+	}
+	if task.Text != "New task" || task.Duration != time.Hour || task.Priority != "A" {
+		t.Fatalf("resolved new task = %+v", task)
+	}
+	if got := len(d.Inputs[""].Trees["2026-01-01"]); got != before {
+		t.Fatalf("input tree mutated: len = %d, want %d", got, before)
+	}
+}
+
+func TestValidateNewAllowsNewPageWithoutMutatingData(t *testing.T) {
+	d := testData()
+	_, issues, ok := ValidateNew(&d, "", "Inbox", "TODO New task\nduration:: 30m")
+	if !ok {
+		t.Fatalf("new page blocked: %+v", issues)
+	}
+	if _, exists := d.Inputs[""].Trees["Inbox"]; exists {
+		t.Fatal("input trees gained the new page")
+	}
+	for _, p := range d.Inputs[""].Pages {
+		if p.Name == "Inbox" {
+			t.Fatal("input pages gained the new page")
+		}
+	}
+}
+
+func TestValidateNewRejectsInvalidContent(t *testing.T) {
+	tests := []struct {
+		name    string
+		page    string
+		content string
+	}{
+		{name: "bad duration", page: "2026-01-01", content: "TODO New task\nduration:: banana"},
+		{name: "missing duration", page: "2026-01-01", content: "TODO New task"},
+		{name: "done marker", page: "2026-01-01", content: "DONE New task\nduration:: 30m"},
+		{name: "unknown time-map", page: "2026-01-01", content: "TODO New task\nduration:: 30m\ntime-map:: nope"},
+		{name: "time maps page", page: "Time Maps", content: "TODO New task\nduration:: 30m"},
+		{name: "duplicate page case", page: "2026-01-01", content: "TODO New task\nduration:: 30m"},
+	}
+	d := testData()
+	d.Inputs[""] = func() resolve.Input {
+		in := d.Inputs[""]
+		in.Trees["Duplicate"] = nil
+		in.Pages = append(in.Pages, &logseq.Page{Name: "Other"})
+		return in
+	}()
+	d.TimeMapsPage = "Time Maps"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page := tt.page
+			if tt.name == "duplicate page case" {
+				page = "other"
+			}
+			_, issues, ok := ValidateNew(&d, "", page, tt.content)
+			if ok || len(issues) == 0 {
+				t.Fatalf("ValidateNew(%q, %q) = (%v, %v), want rejection", page, tt.content, ok, issues)
+			}
+		})
+	}
+}
+
+func TestValidateNewRejectsUnknownBackend(t *testing.T) {
+	d := testData()
+	_, issues, ok := ValidateNew(&d, "missing", "2026-01-01", "TODO New task\nduration:: 30m")
+	if ok || len(issues) == 0 {
+		t.Fatalf("ValidateNew unknown backend = (%v, %v), want rejection", ok, issues)
+	}
+}
+
 func TestHighlightPreservesRaw(t *testing.T) {
 	in := "TODO **Write** the note\nduration:: 30m\n[[Link]] ((12345678-1234-1234-1234-123456789012))"
 	out := Highlight(in, theme.For(theme.Concrete))

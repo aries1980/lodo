@@ -28,6 +28,33 @@ machine-readable output stays pipeable.
 The TUI lists resolved Tasks in a table: Task text, graph, duration,
 Time Maps, priority, deadline. The rows are the `forecast`/`check` Task set
 in outline order; graph issues are counted, not listed (see `lodo check`).
+Keys: `enter` opens the view, `e` edits the full block, `n` adds a new Task,
+and `q` quits.
+
+## New (`n`)
+
+`n` creates one top-level Task in a chosen backend:
+
+1. If more than one task source is configured, a picker lists them in source
+   order; a single source is selected automatically.
+2. A picker lists that source's task lists/pages, excluding the `Time Maps`
+   page. On Logseq and SQLite sources it also offers `+ new page…`; Keep
+   sources only offer existing list notes because `CreatePage` there creates
+   a text note.
+3. The full block opens in the same `$VISUAL`/`$EDITOR` flow with a `TODO` +
+   `duration::` template. Indented `# lodo-tui:` hint lines are stripped on
+   return.
+4. The new block is validated before any write with the same in-graph overlay
+   and `resolve` rerun as an edit: it must remain a `TODO`/`DOING` Task with
+   a positive `duration::`, and issues naming it (`bad-property-value`,
+   `todo-missing-duration`, `unknown-time-map`, `unknown-dependency`,
+   `dependency-cycle`, …) block the save. `unknown-property` stays advisory.
+   The new-page name must be non-empty, not the Time Maps page, and unique
+   case-insensitively within the source.
+5. Saving calls `CreatePage` when the list is new, then `AppendBlock` on the
+   selected source, reloads, and selects the new Task. New-page creation is
+   retried idempotently if the page already exists. Nothing is written until
+   the editor save passes validation; `esc` discards.
 
 ## View (`enter`)
 

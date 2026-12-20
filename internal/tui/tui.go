@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/aries1980/lodo/internal/theme"
 )
@@ -17,7 +17,7 @@ func RunProgram(ctx context.Context, data Data, reload func(context.Context) (Da
 	defer cancel()
 	m := NewModel(sessionCtx, data, reload, th)
 	m.cancel = cancel
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(sessionCtx))
+	p := tea.NewProgram(m, tea.WithContext(sessionCtx))
 	final, err := p.Run()
 	if model, ok := final.(Model); ok && model.pendingTmp != "" {
 		_ = os.Remove(model.pendingTmp)
