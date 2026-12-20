@@ -3,6 +3,39 @@
 All notable changes to Lodo, generated from the commit history by
 [git-cliff](https://git-cliff.org).
 
+## Unreleased
+
+### Features
+
+- Add help overlay, view header, status lifecycle, width-aware hints #53 ([fb284a7](https://github.com/aries1980/lodo/commit/fb284a7f3f5d7a839616791e3caa8b5e33934b15))
+- Add new-task editor guidance and configurable template #52 ([a630234](https://github.com/aries1980/lodo/commit/a63023486363825a1222b1fe8e925275aad1912a))
+- Refine new-task validation with title, duplicate confirm, destination change, partial failure #51 ([82f01c7](https://github.com/aries1980/lodo/commit/82f01c77a5f71650ff2d8fcb160d78786140235a))
+- Remember new-task destination and show breadcrumb and success feedback #49 ([c966bf2](https://github.com/aries1980/lodo/commit/c966bf25823d6806fd9f0a1e28cc8291887675f9))
+- Merge page creation into filterable create-or-select picker #50 ([1f516b9](https://github.com/aries1980/lodo/commit/1f516b960c93d1ffa670f52d7eb17f0109715951))
+- Add manual reload and stale-write guard #46 ([a0939b1](https://github.com/aries1980/lodo/commit/a0939b1d0cbed80c9c7c010440b710f768698dd9))
+- Add responsive task table with Page column and empty state #45 ([5c1315d](https://github.com/aries1980/lodo/commit/5c1315d73d8e64d37409a8d08341fd1e66ea789b))
+- Add list filter and sort modes #44 ([0d6d84e](https://github.com/aries1980/lodo/commit/0d6d84e3e1cdfd0315b49f52967018061cf5124d))
+- Split failure states, add save retry and progress feedback #48 ([7087a8d](https://github.com/aries1980/lodo/commit/7087a8df5dccc10dad469c43ac4d3207a03a5fb7))
+- Add shared filterable picker with paging #43 ([43f748b](https://github.com/aries1980/lodo/commit/43f748b35416146720a44404b3beb39a2adaf288))
+- Add task creation flow and migrate to Charm v2 #39 ([fae4506](https://github.com/aries1980/lodo/commit/fae4506a736c2c6bf2da61857fef0acd60e4b9d5))
+- Add native SQLite task lists backend #34 ([e60c4fb](https://github.com/aries1980/lodo/commit/e60c4fbf9f87ec48113eb6023c2a694c1186b7cd))
+
+### Bug fixes
+
+- Treat unchanged editor sessions as no-op and preserve drafts #47 ([1ecf725](https://github.com/aries1980/lodo/commit/1ecf725f12b83e84ca0f171d4915df4698fe94c4))
+- Handle paste and trimming in new page input #39 ([b58bbce](https://github.com/aries1980/lodo/commit/b58bbced1e0ece563d0e0743ee66b2c632ddbb03))
+- Gate task creation on backend write capabilities #39 ([cc87a22](https://github.com/aries1980/lodo/commit/cc87a2210a8f46b78053f6bbea40d8cdf42dbf77))
+- Keep page picker within terminal height #39 ([fafb949](https://github.com/aries1980/lodo/commit/fafb9497b2fe677dbba84d1f84080256ab2dd5d2))
+- Sync DB status when appending task blocks #39 ([768d5e2](https://github.com/aries1980/lodo/commit/768d5e286a5605c69f21fcd20511d731de62ad30))
+- Validate new tasks against canonical time maps #39 ([a7e7614](https://github.com/aries1980/lodo/commit/a7e7614bc202a493314b0334ae8f5f8d607e9aaa))
+
+### Maintenance
+
+- Bump github.com/charmbracelet/bubbletea (#37) ([bcc2d9b](https://github.com/aries1980/lodo/commit/bcc2d9b3b504cd1291e19f0b4cf4821b4cdda49f))
+- Bump modernc.org/sqlite from 1.63.0 to 1.64.0 (#38) ([4671dfd](https://github.com/aries1980/lodo/commit/4671dfd4104f06a27df803fb4088c3bf5cf7dd31))
+- Bump github.com/charmbracelet/bubbles from 1.0.0 to 1.0.1 (#36) ([09b4bd2](https://github.com/aries1980/lodo/commit/09b4bd234e224dd6c3bb7ac20b9e74f5cafb0223))
+- Bump github.com/charmbracelet/lipgloss from 1.1.0 to 1.1.1 (#35) ([1a3e325](https://github.com/aries1980/lodo/commit/1a3e32541dab140a61c398cb8a29de9cf8c18e4c))
+
 ## 0.3.0 - 2026-12-01
 
 ### Features
