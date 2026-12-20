@@ -36,6 +36,14 @@ const (
 	stateNewPageName
 )
 
+type failureKind int
+
+const (
+	failureValidation failureKind = iota
+	failureEditor
+	failureSave
+)
+
 const (
 	newPageMarker   = "\x00new-page"
 	newItemTemplate = "TODO \nduration:: \n"
@@ -60,30 +68,34 @@ type reloadedMsg struct {
 }
 
 type Model struct {
-	data          Data
-	ctx           context.Context
-	cancel        context.CancelFunc
-	reload        func(context.Context) (Data, error)
-	ops           ioOps
-	table         table.Model
-	viewport      viewport.Model
-	state         state
-	width         int
-	height        int
-	selectedID    string
-	selectedTask  model.Task
-	editedContent string
-	issues        []resolve.Issue
-	status        string
-	picker        pickerState
-	creating      bool
-	newSource     string
-	newPage       string
-	newPageNew    bool
-	pageField     textinput.Model
-	pendingTmp    string
-	th            theme.Theme
-	st            styles
+	data           Data
+	ctx            context.Context
+	cancel         context.CancelFunc
+	reload         func(context.Context) (Data, error)
+	ops            ioOps
+	table          table.Model
+	viewport       viewport.Model
+	state          state
+	width          int
+	height         int
+	selectedID     string
+	selectedTask   model.Task
+	editedContent  string
+	issues         []resolve.Issue
+	status         string
+	picker         pickerState
+	creating       bool
+	newSource      string
+	newPage        string
+	newPageNew     bool
+	pageField      textinput.Model
+	pendingTmp     string
+	editorBaseline string
+	editorReturn   state
+	editorActive   bool
+	failure        failureKind
+	th             theme.Theme
+	st             styles
 }
 
 func formatDuration(d time.Duration) string {
@@ -307,6 +319,19 @@ func pageExists(input resolve.Input, name string) bool {
 	return false
 }
 
+func normalizeEditorText(content string) string {
+	return strings.TrimSpace(stripHintLines(content))
+}
+
+func (m *Model) launchEditor(req editorRequest, returnState state) tea.Cmd {
+	m.editorBaseline = normalizeEditorText(req.content)
+	m.editorReturn = returnState
+	m.editorActive = true
+	path, cmd := m.ops.editor(req)
+	m.pendingTmp = path
+	return cmd
+}
+
 func (m *Model) resetPageInput() {
 	m.pageField.Reset()
 	m.pageField.Blur()
@@ -400,9 +425,7 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	m.state = stateList
 	m.status = ""
 	m.editedContent = newItemTemplate
-	path, cmd := m.ops.editor(editorRequest{content: newItemTemplate, create: true})
-	m.pendingTmp = path
-	return cmd
+	return m.launchEditor(editorRequest{content: newItemTemplate, create: true}, stateList)
 }
 
 func (m *Model) cleanupEditorFile(path string) {
@@ -451,6 +474,7 @@ func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 	cmd, issues := m.prepareSave(content)
 	if len(issues) > 0 {
 		m.state = stateInvalid
+		m.failure = failureValidation
 		m.issues = issues
 		m.status = "validation failed; save blocked"
 		m.viewport.SetContent(Highlight(content, m.th) + "\n\n" + issuesText(issues, m.st))
@@ -461,6 +485,98 @@ func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 	m.status = "saving…"
 	m.issues = nil
 	return *m, cmd
+}
+
+func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) {
+	raw, readErr := os.ReadFile(msg.path)
+	m.cleanupEditorFile(msg.path)
+	baseline := m.editorBaseline
+	if !m.editorActive {
+		if msg.create {
+			baseline = normalizeEditorText(newItemTemplate)
+		} else {
+			baseline = normalizeEditorText(m.rawContent(msg.id))
+		}
+	}
+	m.editorActive = false
+	m.editorBaseline = ""
+	changed := readErr == nil && normalizeEditorText(string(raw)) != baseline
+
+	if readErr != nil || msg.err != nil {
+		detail := ""
+		if msg.err != nil {
+			detail = msg.err.Error()
+		} else {
+			detail = readErr.Error()
+		}
+		m.state = stateInvalid
+		m.failure = failureEditor
+		m.selectedID = msg.id
+		if msg.create {
+			m.creating = true
+			m.selectedID = ""
+		}
+		if changed {
+			if msg.create {
+				m.editedContent = cleanNewContent(string(raw))
+			} else {
+				m.editedContent = stripHintLines(string(raw))
+			}
+		} else if m.editedContent == "" && !msg.create {
+			m.editedContent = strings.TrimSpace(stripHintLines(m.rawContent(msg.id)))
+		} else if m.editedContent == "" && msg.create {
+			m.editedContent = newItemTemplate
+		}
+		detailMsg := msg.err
+		if detailMsg == nil {
+			detailMsg = readErr
+		}
+		m.issues = []resolve.Issue{{Kind: "editor", Context: "editor", Detail: detail}}
+		m.status = "editor failed: " + detailMsg.Error()
+		if msg.err == nil {
+			m.status = "cannot read temp file: " + detailMsg.Error()
+			m.issues = []resolve.Issue{{Kind: "editor-read", Context: "editor", Detail: detail}}
+		}
+		m.viewport.SetContent(issuesText(m.issues, m.st))
+		m.viewport.GotoTop()
+		return m, nil
+	}
+
+	if !changed {
+		if m.editorReturn == stateInvalid {
+			m.state = stateInvalid
+			return m, nil
+		}
+		m.issues = nil
+		m.status = ""
+		if msg.create {
+			m.resetNewItem()
+			m.editedContent = ""
+			m.state = stateList
+			return m, nil
+		}
+		m.selectedID = msg.id
+		m.editedContent = ""
+		if m.editorReturn == stateView {
+			m.state = stateView
+			m.refreshTaskView()
+		} else {
+			m.state = stateList
+		}
+		return m, nil
+	}
+
+	if msg.create {
+		return m.submitDraft(cleanNewContent(string(raw)))
+	}
+	m.selectedID = msg.id
+	m.editedContent = stripHintLines(string(raw))
+	return m.submitDraft(m.editedContent)
+}
+
+func (m *Model) refreshTaskView() {
+	content := Highlight(m.rawContent(m.selectedID), m.th) + footerFor(m.selectedID, &m.data)
+	m.viewport.SetContent(content)
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -479,40 +595,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.viewport.SetHeight(h)
 		return m, nil
 	case editorFinishedMsg:
-		if msg.err != nil {
-			m.cleanupEditorFile(msg.path)
-			m.state = stateInvalid
-			if !msg.create {
-				m.selectedID = msg.id
-			}
-			m.issues = []resolve.Issue{{Kind: "editor", Context: "editor", Detail: msg.err.Error()}}
-			m.status = "editor failed: " + msg.err.Error()
-			m.viewport.SetContent(issuesText(m.issues, m.st))
-			m.viewport.GotoTop()
-			return m, nil
-		}
-		raw, err := os.ReadFile(msg.path)
-		m.cleanupEditorFile(msg.path)
-		if err != nil {
-			m.state = stateInvalid
-			if !msg.create {
-				m.selectedID = msg.id
-			}
-			m.issues = []resolve.Issue{{Kind: "editor-read", Context: "editor", Detail: err.Error()}}
-			m.status = "cannot read temp file: " + err.Error()
-			m.viewport.SetContent(issuesText(m.issues, m.st))
-			m.viewport.GotoTop()
-			return m, nil
-		}
-		if msg.create {
-			return m.submitDraft(cleanNewContent(string(raw)))
-		}
-		m.selectedID = msg.id
-		m.editedContent = stripHintLines(string(raw))
-		return m.submitDraft(m.editedContent)
+		return m.handleEditorFinished(msg)
 	case saveFinishedMsg:
 		if msg.err != nil {
 			m.state = stateInvalid
+			m.failure = failureSave
 			if !m.creating {
 				m.selectedID = msg.id
 			}
@@ -612,8 +699,32 @@ func issuesText(issues []resolve.Issue, st styles) string {
 	for _, is := range issues {
 		fmt.Fprintf(&sb, "  [%s] %s: %s\n", is.Kind, is.Context, is.Detail)
 	}
-	sb.WriteString(st.dim.Render("e: re-edit  t: fix time-map  esc: discard"))
+	sb.WriteString(st.dim.Render(issueHints(issues)))
 	return sb.String()
+}
+
+func hasIssueKind(issues []resolve.Issue, kinds ...string) bool {
+	for _, is := range issues {
+		for _, kind := range kinds {
+			if is.Kind == kind {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m Model) canFixTimeMap() bool {
+	return hasIssueKind(m.issues, resolve.IssueUnknownTimeMap)
+}
+
+func issueHints(issues []resolve.Issue) string {
+	hints := []string{"e: re-edit"}
+	if hasIssueKind(issues, resolve.IssueUnknownTimeMap) {
+		hints = append(hints, "t: fix time-map")
+	}
+	hints = append(hints, "esc: discard")
+	return strings.Join(hints, "  ")
 }
 
 func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -641,9 +752,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.selectedID = id
-			path, cmd := m.ops.editor(editorRequest{id: id, content: m.rawContent(id)})
-			m.pendingTmp = path
-			return m, cmd
+			return m, m.launchEditor(editorRequest{id: id, content: m.rawContent(id)}, stateList)
 		case "n":
 			m.startNewItem()
 			return m, nil
@@ -658,9 +767,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.state = stateList
 			return m, nil
 		case "e":
-			path, cmd := m.ops.editor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)})
-			m.pendingTmp = path
-			return m, cmd
+			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)}, stateView)
 		case "ctrl+c":
 			return m.quit()
 		default:
@@ -681,16 +788,14 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "e":
-			var path string
-			var cmd tea.Cmd
 			if m.creating {
-				path, cmd = m.ops.editor(editorRequest{content: m.editedContent, create: true})
-			} else {
-				path, cmd = m.ops.editor(editorRequest{id: m.selectedID, content: m.editedContent})
+				return m, m.launchEditor(editorRequest{content: m.editedContent, create: true}, stateInvalid)
 			}
-			m.pendingTmp = path
-			return m, cmd
+			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.editedContent}, stateInvalid)
 		case "t":
+			if !m.canFixTimeMap() {
+				return m, nil
+			}
 			slugs := TimeMapSlugs(&m.data)
 			options := append([]string{"(default — clear time-map::)"}, slugs...)
 			values := append([]string{""}, slugs...)

@@ -60,6 +60,7 @@ func TestSharedPickerStateUsedForTimeMapFix(t *testing.T) {
 	m.newSource = ""
 	m.newPage = "2026-01-01"
 	m.editedContent = "TODO New task\nduration:: 30m\ntime-map:: nope"
+	m.issues = []resolve.Issue{{Kind: resolve.IssueUnknownTimeMap, Detail: "nope"}}
 	var saved string
 	m.ops.saveNew = func(_ context.Context, _ Data, source, page string, create bool, content string) tea.Cmd {
 		return func() tea.Msg {

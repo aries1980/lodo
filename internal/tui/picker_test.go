@@ -212,6 +212,7 @@ func TestTimeMapPickerUsesSharedFilter(t *testing.T) {
 	m.state = stateInvalid
 	m.selectedID = "task-1"
 	m.editedContent = "TODO Write the note\nduration:: 30m\ntime-map:: nope"
+	m.issues = []resolve.Issue{{Kind: resolve.IssueUnknownTimeMap, Detail: "nope"}}
 	next, _ := m.Update(runeKey('t'))
 	m = next.(Model)
 	if m.state != stateFixMap || m.picker.options[0] != "(default — clear time-map::)" {

@@ -23,7 +23,7 @@ func (m Model) viewTask() string {
 }
 
 func (m Model) viewInvalid() string {
-	help := m.st.dim.Render("e: re-edit  t: fix time-map  esc: discard  q: quit")
+	help := m.st.dim.Render(issueHints(m.issues) + "  q: quit")
 	title := m.status
 	if title == "" {
 		title = "Validation blocked save"
