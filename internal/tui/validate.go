@@ -10,6 +10,7 @@ import (
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/set"
 )
 
@@ -206,17 +207,7 @@ func ValidateEdited(data *Data, uuid, edited string) (model.Task, []resolve.Issu
 	if err != nil {
 		return invalidEdit(uuid, err.Error())
 	}
-	var relevant []resolve.Issue
-	for _, is := range res.Issues {
-		if !issueReferencesBlock(is, uuid) {
-			continue
-		}
-		if is.Kind == resolve.IssueUnknownProperty {
-			continue
-		}
-		relevant = append(relevant, is)
-	}
-	if len(relevant) > 0 {
+	if relevant := relevantIssues(data, graph, input, res, uuid); len(relevant) > 0 {
 		return model.Task{}, relevant, false
 	}
 	for _, t := range res.Tasks {
@@ -229,6 +220,39 @@ func ValidateEdited(data *Data, uuid, edited string) (model.Task, []resolve.Issu
 
 func invalidEdit(uuid, detail string) (model.Task, []resolve.Issue, bool) {
 	return model.Task{}, []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: fmt.Sprintf("block %s", uuid), Detail: detail}}, false
+}
+
+func timeMapsPageFor(data *Data, input resolve.Input) string {
+	if strings.TrimSpace(data.TimeMapsPage) != "" {
+		return data.TimeMapsPage
+	}
+	return input.TimeMapsPage
+}
+
+func canonicalTimeMaps(data *Data, sourceName string, resolved []model.TimeMap) []model.TimeMap {
+	if len(data.TimeMaps) > 0 {
+		return data.TimeMaps
+	}
+	if len(data.Sources) > 0 && sourceName != data.Sources[0].Name {
+		return nil
+	}
+	return resolved
+}
+
+func relevantIssues(data *Data, sourceName string, input resolve.Input, res resolve.Result, uuid string) []resolve.Issue {
+	maps := canonicalTimeMaps(data, sourceName, res.TimeMaps)
+	issues := run.RevalidateTimeMaps(res.Tasks, maps, timeMapsPageFor(data, input), res.Issues)
+	var relevant []resolve.Issue
+	for _, is := range issues {
+		if !issueReferencesBlock(is, uuid) {
+			continue
+		}
+		if is.Kind == resolve.IssueUnknownProperty {
+			continue
+		}
+		relevant = append(relevant, is)
+	}
+	return relevant
 }
 
 const newBlockUUID = "lodo-new-task"
@@ -249,7 +273,7 @@ func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []res
 	if !ok {
 		return invalidNew(page, "the selected task backend is no longer loaded")
 	}
-	if input.TimeMapsPage != "" && strings.EqualFold(page, strings.TrimSpace(input.TimeMapsPage)) {
+	if isTimeMapsPageName(page, timeMapsPageFor(data, input)) {
 		return invalidNew(page, "tasks cannot be added to the Time Maps page")
 	}
 	pages := append([]*graph.Page(nil), input.Pages...)
@@ -296,17 +320,7 @@ func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []res
 	if err != nil {
 		return invalidNew(page, err.Error())
 	}
-	var relevant []resolve.Issue
-	for _, is := range res.Issues {
-		if !issueReferencesBlock(is, newBlockUUID) {
-			continue
-		}
-		if is.Kind == resolve.IssueUnknownProperty {
-			continue
-		}
-		relevant = append(relevant, is)
-	}
-	if len(relevant) > 0 {
+	if relevant := relevantIssues(data, sourceName, input, res, newBlockUUID); len(relevant) > 0 {
 		return model.Task{}, relevant, false
 	}
 	for _, t := range res.Tasks {

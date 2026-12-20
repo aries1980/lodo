@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/aries1980/lodo/internal/logseq"
+	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -270,6 +272,118 @@ func TestValidateNewRejectsUnknownBackend(t *testing.T) {
 	if ok || len(issues) == 0 {
 		t.Fatalf("ValidateNew unknown backend = (%v, %v), want rejection", ok, issues)
 	}
+}
+
+func multiSourceValidationData(secondaryTimeMaps bool) Data {
+	loc := time.UTC
+	secondaryPages := []*logseq.Page{{Name: "Work"}}
+	secondaryTask := &logseq.Block{
+		UUID:      "secondary-task",
+		Content:   "TODO Existing\nduration:: 30m",
+		Marker:    "TODO",
+		PropsText: map[string]any{"duration": "30m"},
+	}
+	secondaryTrees := map[string][]*logseq.Block{"Work": {secondaryTask}}
+	if secondaryTimeMaps {
+		secondaryPages = append(secondaryPages, &logseq.Page{Name: "Time Maps"})
+		secondaryTrees["Time Maps"] = []*logseq.Block{{
+			UUID:       "local-map",
+			Content:    "Local Only",
+			Properties: map[string]any{"default": true},
+			Children:   []*logseq.Block{{UUID: "local-window", Content: "Mon-Fri 09:00-17:00"}},
+		}}
+	}
+	return Data{
+		Sources: []run.Source{{Name: "local"}, {Name: "work"}},
+		Inputs: map[string]resolve.Input{
+			"local": {
+				Graph:        "local",
+				Pages:        []*logseq.Page{{Name: "2026-01-01"}, {Name: "Time Maps"}},
+				Trees:        map[string][]*logseq.Block{"2026-01-01": nil, "Time Maps": {{UUID: "map-1", Content: "Deep Work", Properties: map[string]any{"default": true}, Children: []*logseq.Block{{UUID: "w-1", Content: "Mon-Fri 09:00-12:00"}}}}},
+				TimeMapsPage: "Time Maps",
+				Location:     loc,
+			},
+			"work": {
+				Graph:        "work",
+				Pages:        secondaryPages,
+				Trees:        secondaryTrees,
+				TimeMapsPage: "Time Maps",
+				Location:     loc,
+			},
+		},
+		GraphOf:      map[string]string{"secondary-task": "work"},
+		TimeMaps:     []model.TimeMap{{Slug: "deep-work", Default: true}},
+		TimeMapsPage: "Time Maps",
+		Location:     loc,
+	}
+}
+
+func TestValidateNewUsesCanonicalTimeMapsForSecondarySource(t *testing.T) {
+	t.Run("canonical map accepted without local Time Maps page", func(t *testing.T) {
+		d := multiSourceValidationData(false)
+		task, issues, ok := ValidateNew(&d, "work", "Work", "TODO New task\nduration:: 30m\ntime-map:: deep-work")
+		if !ok {
+			t.Fatalf("canonical time-map blocked on secondary source: %+v", issues)
+		}
+		if task.Text != "New task" {
+			t.Fatalf("resolved task = %+v", task)
+		}
+	})
+
+	t.Run("local-only map rejected", func(t *testing.T) {
+		d := multiSourceValidationData(true)
+		_, issues, ok := ValidateNew(&d, "work", "Work", "TODO New task\nduration:: 30m\ntime-map:: local-only")
+		if ok || len(issues) == 0 {
+			t.Fatalf("local-only time-map accepted on secondary source: ok=%v issues=%+v", ok, issues)
+		}
+		found := false
+		for _, is := range issues {
+			if is.Kind == resolve.IssueUnknownTimeMap {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("want unknown-time-map, got %+v", issues)
+		}
+	})
+
+	t.Run("canonical Time Maps page rejected despite source override", func(t *testing.T) {
+		d := multiSourceValidationData(false)
+		input := d.Inputs["work"]
+		input.TimeMapsPage = "Work Maps"
+		d.Inputs["work"] = input
+		_, issues, ok := ValidateNew(&d, "work", "Time Maps", "TODO New task\nduration:: 30m")
+		if ok || len(issues) == 0 {
+			t.Fatalf("canonical Time Maps page accepted: ok=%v issues=%+v", ok, issues)
+		}
+	})
+}
+
+func TestValidateEditedUsesCanonicalTimeMapsForSecondarySource(t *testing.T) {
+	t.Run("canonical map accepted without local Time Maps page", func(t *testing.T) {
+		d := multiSourceValidationData(false)
+		_, issues, ok := ValidateEdited(&d, "secondary-task", "TODO Existing\nduration:: 30m\ntime-map:: deep-work")
+		if !ok {
+			t.Fatalf("canonical time-map blocked on secondary source: %+v", issues)
+		}
+	})
+
+	t.Run("local-only map rejected", func(t *testing.T) {
+		d := multiSourceValidationData(true)
+		_, issues, ok := ValidateEdited(&d, "secondary-task", "TODO Existing\nduration:: 30m\ntime-map:: local-only")
+		if ok || len(issues) == 0 {
+			t.Fatalf("local-only time-map accepted on secondary source: ok=%v issues=%+v", ok, issues)
+		}
+		found := false
+		for _, is := range issues {
+			if is.Kind == resolve.IssueUnknownTimeMap {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("want unknown-time-map, got %+v", issues)
+		}
+	})
 }
 
 func TestHighlightPreservesRaw(t *testing.T) {
