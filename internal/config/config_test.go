@@ -570,3 +570,29 @@ func TestReadCalendarsOverrideReplaces(t *testing.T) {
 		t.Fatalf("Apply mutated the caller's config (-want +got):\n%s", diff)
 	}
 }
+
+func TestNewTaskTemplateConfig(t *testing.T) {
+	body := `
+logseq:
+  api_url: https://logseq.example/api
+scheduling:
+  granularity: 30m
+  window_days: 21
+  timezone: Pacific/Auckland
+calendar:
+  provider: google
+tui:
+  new_task_template: |
+    TODO Custom task
+    duration:: 30m
+    priority:: A
+`
+	cfg, err := config.Load(write(t, body))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := "TODO Custom task\nduration:: 30m\npriority:: A"
+	if cfg.TUI.NewTaskTemplate != want {
+		t.Fatalf("TUI.NewTaskTemplate = %q, want %q", cfg.TUI.NewTaskTemplate, want)
+	}
+}

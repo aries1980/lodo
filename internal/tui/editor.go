@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -13,10 +14,11 @@ import (
 )
 
 type editorRequest struct {
-	id      string
-	content string
-	create  bool
-	target  string
+	id       string
+	content  string
+	create   bool
+	target   string
+	timeMaps []string
 }
 
 type editorFunc func(editorRequest) (string, tea.Cmd)
@@ -79,6 +81,22 @@ func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool,
 	return content, foundBlock, nil
 }
 
+func newTaskHintLines(target string, timeMaps []string) string {
+	lines := make([]string, 0, 6)
+	if target != "" {
+		lines = append(lines, "# lodo-tui: new task in "+target)
+	}
+	lines = append(lines, "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.")
+	lines = append(lines, "# lodo-tui: properties: duration:: 30m | time-map:: <slug> | priority:: A|B|C | deadline:: YYYY-MM-DD")
+	lines = append(lines, "# lodo-tui:             order:: sequential|parallel | depends:: <block-uuid> | plan-start:: YYYY-MM-DD | plan-end:: YYYY-MM-DD | scheduled:: <timestamp>")
+	maps := "(none configured)"
+	if len(timeMaps) > 0 {
+		maps = strings.Join(timeMaps, ", ")
+	}
+	lines = append(lines, "# lodo-tui: time maps: "+maps)
+	return strings.Join(lines, "\n") + "\n"
+}
+
 func editorCmdFor(req editorRequest) (string, tea.Cmd) {
 	tmp, err := os.CreateTemp("", "lodo-*.md")
 	if err != nil {
@@ -88,10 +106,7 @@ func editorCmdFor(req editorRequest) (string, tea.Cmd) {
 	}
 	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
 	if req.create {
-		hint = "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
-		if req.target != "" {
-			hint = "# lodo-tui: new task in " + req.target + "\n" + hint
-		}
+		hint = newTaskHintLines(req.target, req.timeMaps)
 	}
 	if _, err := tmp.WriteString(req.content + "\n\n" + hint); err != nil {
 		_ = tmp.Close()

@@ -498,9 +498,17 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	m.status = ""
 	m.lastSource = m.newSource
 	m.lastPage = page
-	m.editedContent = newItemTemplate
+	template := m.newTaskTemplate()
+	m.editedContent = template
 	target := m.destinationLabel()
-	return m.launchEditor(editorRequest{content: newItemTemplate, create: true, target: target}, stateList)
+	return m.launchEditor(editorRequest{content: template, create: true, target: target, timeMaps: TimeMapSlugs(&m.data)}, stateList)
+}
+
+func (m Model) newTaskTemplate() string {
+	if strings.TrimSpace(m.data.NewTaskTemplate) != "" {
+		return m.data.NewTaskTemplate
+	}
+	return newItemTemplate
 }
 
 func (m *Model) cleanupEditorFile(path string) {
@@ -613,7 +621,7 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 	baseline := m.editorBaseline
 	if !m.editorActive {
 		if msg.create {
-			baseline = normalizeEditorText(newItemTemplate)
+			baseline = normalizeEditorText(m.newTaskTemplate())
 		} else {
 			baseline = normalizeEditorText(m.rawContent(msg.id))
 		}
@@ -645,7 +653,7 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 		} else if m.editedContent == "" && !msg.create {
 			m.editedContent = strings.TrimSpace(stripHintLines(m.rawContent(msg.id)))
 		} else if m.editedContent == "" && msg.create {
-			m.editedContent = newItemTemplate
+			m.editedContent = m.newTaskTemplate()
 		}
 		detailMsg := msg.err
 		if detailMsg == nil {
@@ -956,7 +964,7 @@ func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
 
 func (m Model) editorRequestForDraft() editorRequest {
 	if m.creating {
-		return editorRequest{content: m.editedContent, create: true, target: m.destinationLabel()}
+		return editorRequest{content: m.editedContent, create: true, target: m.destinationLabel(), timeMaps: TimeMapSlugs(&m.data)}
 	}
 	return editorRequest{id: m.selectedID, content: m.editedContent}
 }

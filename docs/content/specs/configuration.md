@@ -72,6 +72,11 @@ calendar:
 
 ui:
   theme: concrete      # concrete (default, plain) | shipped name | path to a theme file
+
+tui:
+  # new_task_template: |
+  #   TODO 
+  #   duration::
 ```
 
 - **`scheduling.granularity`** — the quantum of the Schedule. A whole number of minutes
@@ -133,6 +138,12 @@ ui:
   Unknown or unreadable themes warn on stderr and fall back to `concrete`, so a
   bad theme never fails a run. `--disable-colors`, `NO_COLOR`, `TERM=dumb`, and
   non-TTY output still force plain regardless of theme. See [themes](./themes.md).
+- **`tui.new_task_template`** — optional initial content for the new-task
+  editor (`n`). When absent, the TUI uses `TODO ` + `duration::` as before.
+  The template is only a starting point: the returned block still passes the
+  same validation gate, and `# lodo-tui:` hint lines (including the property
+  guide and resolved Time Map slugs shown in the editor file) are stripped and
+  never saved.
 
 ## Multiple graphs
 

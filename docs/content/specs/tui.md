@@ -81,8 +81,13 @@ known.
    creates a text note; backends without page creation never show the create
    row.
 3. The full block opens in the same `$VISUAL`/`$EDITOR` flow with a `TODO` +
-   `duration::` template and a `# lodo-tui: new task in <source> / <page>` hint
-   line. Indented `# lodo-tui:` hint lines are stripped on return.
+   `duration::` template (or `tui.new_task_template` from the config when set)
+   and `# lodo-tui:` hint lines: the destination
+   (`# lodo-tui: new task in <source> / <page>`), a short property guide
+   (duration, time-map, priority, deadline, order, depends, plan-start,
+   plan-end, scheduled), and the graph's resolved Time Map slugs. Indented
+   `# lodo-tui:` hint lines are stripped on return and never saved; the editor
+   session still passes through the same validation gate before any write.
 4. The new block is validated before any write with the same in-graph overlay
    and `resolve` rerun as an edit: it must remain a `TODO`/`DOING` Task with
    a non-empty Task title (new-task path only; existing graph tasks keep

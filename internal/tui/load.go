@@ -13,17 +13,18 @@ import (
 )
 
 type Data struct {
-	Tasks        []model.Task
-	TimeMaps     []model.TimeMap
-	Issues       []resolve.Issue
-	Provenance   map[string]resolve.TaskProvenance
-	Blocks       map[string]*graph.Block
-	PageOf       map[string]string
-	GraphOf      map[string]string
-	Inputs       map[string]resolve.Input
-	Sources      []run.Source
-	Location     *time.Location
-	TimeMapsPage string
+	Tasks           []model.Task
+	TimeMaps        []model.TimeMap
+	Issues          []resolve.Issue
+	Provenance      map[string]resolve.TaskProvenance
+	Blocks          map[string]*graph.Block
+	PageOf          map[string]string
+	GraphOf         map[string]string
+	Inputs          map[string]resolve.Input
+	Sources         []run.Source
+	Location        *time.Location
+	TimeMapsPage    string
+	NewTaskTemplate string
 }
 
 func Load(ctx context.Context, cfg config.Config, sources []run.Source) (Data, error) {
@@ -33,14 +34,15 @@ func Load(ctx context.Context, cfg config.Config, sources []run.Source) (Data, e
 	}
 	timeMapsPage := cfg.Logseq.PrimaryTimeMapsPage()
 	out := Data{
-		Provenance:   map[string]resolve.TaskProvenance{},
-		Blocks:       map[string]*graph.Block{},
-		PageOf:       map[string]string{},
-		GraphOf:      map[string]string{},
-		Inputs:       map[string]resolve.Input{},
-		Sources:      sources,
-		Location:     location,
-		TimeMapsPage: timeMapsPage,
+		Provenance:      map[string]resolve.TaskProvenance{},
+		Blocks:          map[string]*graph.Block{},
+		PageOf:          map[string]string{},
+		GraphOf:         map[string]string{},
+		Inputs:          map[string]resolve.Input{},
+		Sources:         sources,
+		Location:        location,
+		TimeMapsPage:    timeMapsPage,
+		NewTaskTemplate: cfg.TUI.NewTaskTemplate,
 	}
 	var allTasks []model.Task
 	var allIssues []resolve.Issue

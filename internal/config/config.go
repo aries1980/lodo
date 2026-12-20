@@ -36,11 +36,19 @@ type Config struct {
 	Scheduling Scheduling `json:"scheduling" yaml:"scheduling"`
 	Calendar   Calendar   `json:"calendar" yaml:"calendar"`
 	UI         UI         `json:"ui" yaml:"ui"`
+	TUI        TUI        `json:"tui" yaml:"tui"`
 }
 
 // UI holds human-output presentation: the named color scheme.
 type UI struct {
 	Theme string `json:"theme" yaml:"theme"`
+}
+
+// TUI holds interactive TUI settings.
+type TUI struct {
+	// NewTaskTemplate is the initial content of a new task in the editor.
+	// Empty keeps the built-in TODO + duration template.
+	NewTaskTemplate string `json:"new_task_template" yaml:"new_task_template"`
 }
 
 // Logseq flavour selection: which graph API the adapter speaks.
@@ -283,6 +291,7 @@ func validate(cfg Config) (Config, error) {
 	cfg.Calendar.Provider = strings.TrimSpace(cfg.Calendar.Provider)
 	cfg.Calendar.ID = strings.TrimSpace(cfg.Calendar.ID)
 	cfg.UI.Theme = strings.TrimSpace(cfg.UI.Theme)
+	cfg.TUI.NewTaskTemplate = strings.TrimSpace(cfg.TUI.NewTaskTemplate)
 
 	if len(cfg.Logseq.Graphs) == 0 && cfg.Logseq.APIURL == "" && len(cfg.Keep.Sources) == 0 && len(cfg.SQLite.Sources) == 0 {
 		return Config{}, fmt.Errorf("no task source configured: set logseq.api_url, logseq.graphs, keep.sources, or sqlite.sources")

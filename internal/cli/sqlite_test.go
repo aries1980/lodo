@@ -719,3 +719,19 @@ func TestSQLiteSourceRegistrationOrderAndBuild(t *testing.T) {
 		t.Fatal("sqlite vacuum has no commandNeeds registration")
 	}
 }
+
+func TestSQLiteTUILoadPassesNewTaskTemplate(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "tasks.db")
+	sqliteYAML := singleSQLiteYAML("local", dbPath) + "tui:\n  new_task_template: |-\n    TODO Custom task\n    duration:: 25m\n"
+	conf := writeSQLiteConfig(t, dir, sqliteYAML)
+	seedSQLite(t, dbPath, func(ctx context.Context, c *tasksqlite.Client) {
+		seedDefaultTimeMaps(t, c)
+	})
+	data, sources := loadSQLiteTUI(t, conf)
+	defer closeSourceClients(sources)
+	want := "TODO Custom task\nduration:: 25m"
+	if data.NewTaskTemplate != want {
+		t.Fatalf("data.NewTaskTemplate = %q, want %q", data.NewTaskTemplate, want)
+	}
+}

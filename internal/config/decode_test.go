@@ -37,6 +37,8 @@ calendar:
     - Birthday
 ui:
   theme: monokai
+tui:
+  new_task_template: "TODO Custom\nduration:: 45m"
 `
 
 func TestDocumentedKeysDecode(t *testing.T) {
@@ -69,7 +71,8 @@ func TestDocumentedKeysDecode(t *testing.T) {
 			IgnoreReadAllDay:         true,
 			IgnoreReadAllDayMatching: []string{"birthday"},
 		},
-		UI: config.UI{Theme: "monokai"},
+		UI:  config.UI{Theme: "monokai"},
+		TUI: config.TUI{NewTaskTemplate: "TODO Custom\nduration:: 45m"},
 	}
 	if diff := cmp.Diff(want, cfg); diff != "" {
 		t.Fatalf("Config mismatch (-want +got):\n%s", diff)
