@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/aries1980/lodo/internal/jsonx"
 	"github.com/aries1980/lodo/internal/keep"
