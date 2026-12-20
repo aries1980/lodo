@@ -570,6 +570,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pageField, cmd = m.pageField.Update(msg)
 			return m, cmd
 		}
+		if m.inPicker() {
+			m.picker.appendQuery(string(msg.Content))
+			return m, nil
+		}
 		return m, nil
 	}
 	if m.state == stateNewPageName {
@@ -758,12 +762,24 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) inPicker() bool {
+	return m.state == stateFixMap || m.state == statePickSource || m.state == statePickPage
+}
+
 func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	page := m.pickerWindowSize()
+	if page < 1 {
+		page = 1
+	}
 	switch key {
-	case "ctrl+c", "q":
+	case "ctrl+c":
 		return m.quit()
 	case "esc":
+		if m.picker.query != "" {
+			m.picker.clearQuery()
+			return m, nil
+		}
 		switch m.state {
 		case stateFixMap:
 			m.state = stateInvalid
@@ -781,11 +797,35 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.status = ""
 		}
 		return m, nil
-	case "up", "k":
+	case "ctrl+u":
+		m.picker.clearQuery()
+		return m, nil
+	case "up":
 		m.picker.moveUp()
 		return m, nil
-	case "down", "j":
+	case "down":
 		m.picker.moveDown()
+		return m, nil
+	case "pgup":
+		m.picker.moveBy(-page)
+		return m, nil
+	case "pgdown":
+		m.picker.moveBy(page)
+		return m, nil
+	case "home":
+		m.picker.gotoTop()
+		return m, nil
+	case "end":
+		m.picker.gotoBottom()
+		return m, nil
+	case "backspace":
+		m.picker.backspaceQuery()
+		return m, nil
+	case "space":
+		if m.picker.query == "" {
+			return m, nil
+		}
+		m.picker.appendQuery(" ")
 		return m, nil
 	case "enter":
 		val, ok := m.picker.selectedValue()
@@ -810,9 +850,29 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.picker.query == "" {
+		switch key {
+		case "q":
+			return m.quit()
+		case "j":
+			m.picker.moveDown()
+			return m, nil
+		case "k":
+			m.picker.moveUp()
+			return m, nil
+		case "g":
+			m.picker.gotoTop()
+			return m, nil
+		case "G":
+			m.picker.gotoBottom()
+			return m, nil
+		}
+	}
+	if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		m.picker.appendQuery(msg.Text)
+	}
 	return m, nil
 }
-
 func (m Model) View() tea.View {
 	v := tea.NewView(m.viewContent())
 	v.AltScreen = true

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type pickerState struct {
@@ -11,6 +12,12 @@ type pickerState struct {
 	values  []string
 	cursor  int
 	footer  string
+	query   string
+}
+
+type pickerEntry struct {
+	label string
+	value string
 }
 
 func (p *pickerState) reset() {
@@ -19,6 +26,7 @@ func (p *pickerState) reset() {
 	p.values = nil
 	p.cursor = 0
 	p.footer = ""
+	p.query = ""
 }
 
 func (p *pickerState) set(title string, options, values []string, cursor int, footer string) {
@@ -27,11 +35,27 @@ func (p *pickerState) set(title string, options, values []string, cursor int, fo
 	p.values = values
 	p.cursor = cursor
 	p.footer = footer
+	p.query = ""
 	p.clampCursor()
 }
 
+func (p *pickerState) filtered() []pickerEntry {
+	q := strings.ToLower(strings.TrimSpace(p.query))
+	out := make([]pickerEntry, 0, len(p.options))
+	for i, label := range p.options {
+		value := ""
+		if i < len(p.values) {
+			value = p.values[i]
+		}
+		if q == "" || strings.Contains(strings.ToLower(label), q) {
+			out = append(out, pickerEntry{label: label, value: value})
+		}
+	}
+	return out
+}
+
 func (p *pickerState) clampCursor() {
-	n := len(p.options)
+	n := len(p.filtered())
 	switch {
 	case n == 0:
 		p.cursor = 0
@@ -46,27 +70,108 @@ func (p *pickerState) moveUp() {
 	if p.cursor > 0 {
 		p.cursor--
 	}
+	p.clampCursor()
 }
 
 func (p *pickerState) moveDown() {
-	if p.cursor < len(p.options)-1 {
+	p.clampCursor()
+	if p.cursor < len(p.filtered())-1 {
 		p.cursor++
 	}
 }
 
-func (p pickerState) selectedValue() (string, bool) {
-	if len(p.values) == 0 {
-		return "", false
-	}
+func (p *pickerState) moveBy(delta int) {
 	p.clampCursor()
-	if p.cursor < 0 || p.cursor >= len(p.values) {
+	n := len(p.filtered())
+	if n == 0 {
+		return
+	}
+	p.cursor += delta
+	if p.cursor < 0 {
+		p.cursor = 0
+	}
+	if p.cursor >= n {
+		p.cursor = n - 1
+	}
+}
+
+func (p *pickerState) gotoTop() {
+	p.cursor = 0
+}
+
+func (p *pickerState) gotoBottom() {
+	n := len(p.filtered())
+	if n == 0 {
+		p.cursor = 0
+		return
+	}
+	p.cursor = n - 1
+}
+
+func (p *pickerState) appendQuery(text string) {
+	if text == "" {
+		return
+	}
+	p.query += text
+	p.cursor = 0
+	p.clampCursor()
+}
+
+func (p *pickerState) backspaceQuery() {
+	if p.query == "" {
+		return
+	}
+	_, size := utf8.DecodeLastRuneInString(p.query)
+	if size > 0 {
+		p.query = p.query[:len(p.query)-size]
+	}
+	p.cursor = 0
+	p.clampCursor()
+}
+
+func (p *pickerState) clearQuery() {
+	p.query = ""
+	p.cursor = 0
+	p.clampCursor()
+}
+
+func (p pickerState) selectedValue() (string, bool) {
+	entries := p.filtered()
+	if len(entries) == 0 {
 		return "", false
 	}
-	return p.values[p.cursor], true
+	cursor := p.cursor
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor >= len(entries) {
+		cursor = len(entries) - 1
+	}
+	return entries[cursor].value, true
+}
+
+func (m Model) pickerBaseLines() int {
+	lines := 2 // title and footer
+	if m.picker.query != "" {
+		lines++
+	}
+	return lines
+}
+
+func (m Model) pickerWindowSize() int {
+	height := m.height
+	if height <= 0 {
+		height = 24
+	}
+	avail := height - m.pickerBaseLines()
+	if avail < 1 {
+		avail = 1
+	}
+	return avail
 }
 
 func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
-	n := len(m.picker.options)
+	n := len(m.picker.filtered())
 	if n == 0 {
 		return 0, 0, false, false
 	}
@@ -77,14 +182,7 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 	if cursor >= n {
 		cursor = n - 1
 	}
-	height := m.height
-	if height <= 0 {
-		height = 24
-	}
-	avail := height - 2
-	if avail < 1 {
-		avail = 1
-	}
+	avail := m.pickerWindowSize()
 	if n <= avail {
 		return 0, n, false, false
 	}
@@ -111,14 +209,21 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 }
 
 func (m Model) pickerView() string {
+	entries := m.picker.filtered()
 	start, end, moreAbove, moreBelow := m.pickWindow()
 	var sb strings.Builder
 	sb.WriteString(m.st.title.Render(m.picker.title) + "\n")
+	if m.picker.query != "" {
+		sb.WriteString(m.st.dim.Render(fmt.Sprintf("Filter: %s  (%d of %d)", m.picker.query, len(entries), len(m.picker.options))) + "\n")
+	}
 	if moreAbove {
 		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
 	}
+	if len(entries) == 0 && m.picker.query != "" {
+		sb.WriteString(m.st.dim.Render("  no matches") + "\n")
+	}
 	for i := start; i < end; i++ {
-		opt := m.picker.options[i]
+		opt := entries[i].label
 		if i == m.picker.cursor {
 			sb.WriteString(m.st.select_.Render("> ") + m.st.select_.Render(opt) + "\n")
 			continue
@@ -126,7 +231,7 @@ func (m Model) pickerView() string {
 		sb.WriteString("  " + opt + "\n")
 	}
 	if moreBelow {
-		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↓ %d more", len(m.picker.options)-end)) + "\n")
+		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↓ %d more", len(entries)-end)) + "\n")
 	}
 	footer := m.picker.footer
 	if footer == "" {
