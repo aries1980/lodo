@@ -1,0 +1,118 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+type editorRequest struct {
+	id      string
+	content string
+	create  bool
+}
+
+type editorFunc func(editorRequest) (string, tea.Cmd)
+
+type ioOps struct {
+	editor     editorFunc
+	saveEdited func(context.Context, Data, string, string) tea.Cmd
+	saveNew    func(context.Context, Data, string, string, bool, string) tea.Cmd
+}
+
+func defaultIOOps() ioOps {
+	return ioOps{
+		editor: func(req editorRequest) (string, tea.Cmd) {
+			return editorCmdWith(req.id, req.content, req.create)
+		},
+		saveEdited: saveCmd,
+		saveNew:    newItemSaveCmd,
+	}
+}
+
+func editorCmdWith(id, content string, create bool) (string, tea.Cmd) {
+	tmp, err := os.CreateTemp("", "lodo-*.md")
+	if err != nil {
+		return "", func() tea.Msg {
+			return editorFinishedMsg{id: id, err: err, create: create}
+		}
+	}
+	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
+	if create {
+		hint = "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
+	}
+	if _, err := tmp.WriteString(content + "\n\n" + hint); err != nil {
+		_ = tmp.Close()
+		return tmp.Name(), func() tea.Msg {
+			return editorFinishedMsg{id: id, path: tmp.Name(), err: err, create: create}
+		}
+	}
+	_ = tmp.Close()
+	path := tmp.Name()
+	editor := os.Getenv("VISUAL")
+	if editor == "" {
+		editor = os.Getenv("EDITOR")
+	}
+	if editor == "" {
+		editor = "vi"
+	}
+	cmd := exec.Command("sh", "-c", editor+" \"$1\"", "lodo-tui-sh", path)
+	return path, tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return editorFinishedMsg{id: id, path: path, err: err, create: create}
+	})
+}
+
+func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
+	return func() tea.Msg {
+		graph := data.GraphOf[id]
+		var found bool
+		for _, s := range data.Sources {
+			if s.Name == graph {
+				if err := s.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
+					return saveFinishedMsg{id: id, content: content, err: err}
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graph)}
+		}
+		return saveFinishedMsg{id: id, content: content}
+	}
+}
+
+func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, createPage bool, content string) tea.Cmd {
+	return func() tea.Msg {
+		source, found := findSource(data, sourceName)
+		if !found || source.Client == nil {
+			return saveFinishedMsg{content: content, err: fmt.Errorf("no task source for graph %q", sourceName)}
+		}
+		if createPage {
+			if _, err := source.Client.CreatePage(ctx, page); err != nil {
+				if p, pageErr := source.Client.Page(ctx, "", page); pageErr != nil || p == nil {
+					return saveFinishedMsg{content: content, err: err}
+				}
+			}
+		}
+		block, err := source.Client.AppendBlock(ctx, page, content)
+		if err != nil {
+			return saveFinishedMsg{content: content, err: err}
+		}
+		id := ""
+		if block != nil {
+			id = block.UUID
+		}
+		return saveFinishedMsg{id: id, content: content}
+	}
+}
+
+func reloadCmd(ctx context.Context, reload func(context.Context) (Data, error)) tea.Cmd {
+	return func() tea.Msg {
+		d, err := reload(ctx)
+		return reloadedMsg{data: d, err: err}
+	}
+}

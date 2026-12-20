@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -65,6 +64,7 @@ type Model struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	reload        func(context.Context) (Data, error)
+	ops           ioOps
 	table         table.Model
 	viewport      viewport.Model
 	state         state
@@ -75,14 +75,7 @@ type Model struct {
 	editedContent string
 	issues        []resolve.Issue
 	status        string
-	fixOptions    []string
-	fixValues     []string
-	fixCursor     int
-	fixForID      string
-	pickOptions   []string
-	pickValues    []string
-	pickCursor    int
-	pickTitle     string
+	picker        pickerState
 	creating      bool
 	newSource     string
 	newPage       string
@@ -196,7 +189,7 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	tb := buildTable(data.Tasks, th)
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	return Model{
-		data: data, ctx: ctx, reload: reload, table: tb, viewport: vp,
+		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb, viewport: vp,
 		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
 		pageField: newPageInput(80),
 	}
@@ -325,10 +318,7 @@ func (m *Model) resetNewItem() {
 	m.newPage = ""
 	m.newPageNew = false
 	m.resetPageInput()
-	m.pickOptions = nil
-	m.pickValues = nil
-	m.pickCursor = 0
-	m.pickTitle = ""
+	m.picker.reset()
 }
 
 func (m *Model) startNewItem() {
@@ -353,10 +343,7 @@ func (m *Model) startNewItem() {
 		labels = append(labels, sourceLabel(s))
 		values = append(values, s.Name)
 	}
-	m.pickOptions = labels
-	m.pickValues = values
-	m.pickCursor = 0
-	m.pickTitle = "Select task backend"
+	m.picker.set("Select task backend", labels, values, 0, "enter: select  esc: back  q: quit")
 	m.state = statePickSource
 }
 
@@ -396,10 +383,7 @@ func (m *Model) chooseSource(name string) {
 		m.status = fmt.Sprintf("no task lists in %s", label)
 		return
 	}
-	m.pickOptions = labels
-	m.pickValues = values
-	m.pickCursor = 0
-	m.pickTitle = "Select task list"
+	m.picker.set("Select task list", labels, values, 0, "enter: select  esc: back  q: quit")
 	m.state = statePickPage
 }
 
@@ -416,101 +400,9 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	m.state = stateList
 	m.status = ""
 	m.editedContent = newItemTemplate
-	path, cmd := newItemEditorCmd(newItemTemplate)
+	path, cmd := m.ops.editor(editorRequest{content: newItemTemplate, create: true})
 	m.pendingTmp = path
 	return cmd
-}
-
-func editorCmd(id, content string) (string, tea.Cmd) {
-	return editorCmdWith(id, content, false)
-}
-
-func newItemEditorCmd(content string) (string, tea.Cmd) {
-	return editorCmdWith("", content, true)
-}
-
-func editorCmdWith(id, content string, create bool) (string, tea.Cmd) {
-	tmp, err := os.CreateTemp("", "lodo-*.md")
-	if err != nil {
-		return "", func() tea.Msg {
-			return editorFinishedMsg{id: id, err: err, create: create}
-		}
-	}
-	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
-	if create {
-		hint = "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
-	}
-	if _, err := tmp.WriteString(content + "\n\n" + hint); err != nil {
-		_ = tmp.Close()
-		return tmp.Name(), func() tea.Msg {
-			return editorFinishedMsg{id: id, path: tmp.Name(), err: err, create: create}
-		}
-	}
-	_ = tmp.Close()
-	path := tmp.Name()
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
-	}
-	if editor == "" {
-		editor = "vi"
-	}
-	cmd := exec.Command("sh", "-c", editor+" \"$1\"", "lodo-tui-sh", path)
-	return path, tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return editorFinishedMsg{id: id, path: path, err: err, create: create}
-	})
-}
-
-func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
-	return func() tea.Msg {
-		graph := data.GraphOf[id]
-		var found bool
-		for _, s := range data.Sources {
-			if s.Name == graph {
-				if err := s.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
-					return saveFinishedMsg{id: id, content: content, err: err}
-				}
-				found = true
-				break
-			}
-		}
-		if !found {
-			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graph)}
-		}
-		return saveFinishedMsg{id: id, content: content}
-	}
-}
-
-func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, createPage bool, content string) tea.Cmd {
-	return func() tea.Msg {
-		source, found := findSource(data, sourceName)
-		if !found || source.Client == nil {
-			return saveFinishedMsg{content: content, err: fmt.Errorf("no task source for graph %q", sourceName)}
-		}
-		if createPage {
-			if _, err := source.Client.CreatePage(ctx, page); err != nil {
-				if p, pageErr := source.Client.Page(ctx, "", page); pageErr != nil || p == nil {
-					return saveFinishedMsg{content: content, err: err}
-				}
-			}
-		}
-		block, err := source.Client.AppendBlock(ctx, page, content)
-		if err != nil {
-			return saveFinishedMsg{content: content, err: err}
-		}
-		id := ""
-		if block != nil {
-			id = block.UUID
-		}
-		return saveFinishedMsg{id: id, content: content}
-	}
-}
-
-func reloadCmd(ctx context.Context, reload func(context.Context) (Data, error)) tea.Cmd {
-	return func() tea.Msg {
-		d, err := reload(ctx)
-		return reloadedMsg{data: d, err: err}
-	}
 }
 
 func (m *Model) cleanupEditorFile(path string) {
@@ -530,6 +422,45 @@ func (m Model) quit() (tea.Model, tea.Cmd) {
 		_ = os.Remove(m.pendingTmp)
 	}
 	return m, tea.Quit
+}
+
+func (m *Model) prepareSave(content string) (tea.Cmd, []resolve.Issue) {
+	if m.creating {
+		_, issues, ok := ValidateNew(&m.data, m.newSource, m.newPage, content)
+		if !ok {
+			return nil, ensureIssues(issues, "new block", "the new block failed validation")
+		}
+		return m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, content), nil
+	}
+	_, issues, ok := ValidateEdited(&m.data, m.selectedID, content)
+	if !ok {
+		return nil, ensureIssues(issues, fmt.Sprintf("block %s", m.selectedID), "the edit failed validation")
+	}
+	return m.ops.saveEdited(m.ctx, m.data, m.selectedID, content), nil
+}
+
+func ensureIssues(issues []resolve.Issue, context, detail string) []resolve.Issue {
+	if len(issues) > 0 {
+		return issues
+	}
+	return []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: context, Detail: detail}}
+}
+
+func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
+	m.editedContent = content
+	cmd, issues := m.prepareSave(content)
+	if len(issues) > 0 {
+		m.state = stateInvalid
+		m.issues = issues
+		m.status = "validation failed; save blocked"
+		m.viewport.SetContent(Highlight(content, m.th) + "\n\n" + issuesText(issues, m.st))
+		m.viewport.GotoTop()
+		return *m, nil
+	}
+	m.state = stateSaving
+	m.status = "saving…"
+	m.issues = nil
+	return *m, cmd
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -574,37 +505,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.create {
-			clean := cleanNewContent(string(raw))
-			m.editedContent = clean
-			_, issues, ok := ValidateNew(&m.data, m.newSource, m.newPage, clean)
-			if ok {
-				m.state = stateSaving
-				m.status = "saving…"
-				return m, newItemSaveCmd(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, clean)
-			}
-			m.state = stateInvalid
-			m.issues = issues
-			m.status = "validation failed; save blocked"
-			m.viewport.SetContent(Highlight(clean, m.th) + "\n\n" + issuesText(issues, m.st))
-			m.viewport.GotoTop()
-			return m, nil
+			return m.submitDraft(cleanNewContent(string(raw)))
 		}
-		edited := string(raw)
-		m.editedContent = stripHintLines(edited)
-		_, issues, ok := ValidateEdited(&m.data, msg.id, edited)
-		if ok {
-			m.state = stateSaving
-			m.selectedID = msg.id
-			m.status = "saving…"
-			return m, saveCmd(m.ctx, m.data, msg.id, m.editedContent)
-		}
-		m.state = stateInvalid
 		m.selectedID = msg.id
-		m.issues = issues
-		m.status = "validation failed; save blocked"
-		m.viewport.SetContent(Highlight(m.editedContent, m.th) + "\n\n" + issuesText(issues, m.st))
-		m.viewport.GotoTop()
-		return m, nil
+		m.editedContent = stripHintLines(string(raw))
+		return m.submitDraft(m.editedContent)
 	case saveFinishedMsg:
 		if msg.err != nil {
 			m.state = stateInvalid
@@ -732,7 +637,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.selectedID = id
-			path, cmd := editorCmd(id, m.rawContent(id))
+			path, cmd := m.ops.editor(editorRequest{id: id, content: m.rawContent(id)})
 			m.pendingTmp = path
 			return m, cmd
 		case "n":
@@ -749,7 +654,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.state = stateList
 			return m, nil
 		case "e":
-			path, cmd := editorCmd(m.selectedID, m.rawContent(m.selectedID))
+			path, cmd := m.ops.editor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)})
 			m.pendingTmp = path
 			return m, cmd
 		case "ctrl+c":
@@ -775,18 +680,17 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			var path string
 			var cmd tea.Cmd
 			if m.creating {
-				path, cmd = newItemEditorCmd(m.editedContent)
+				path, cmd = m.ops.editor(editorRequest{content: m.editedContent, create: true})
 			} else {
-				path, cmd = editorCmd(m.selectedID, m.editedContent)
+				path, cmd = m.ops.editor(editorRequest{id: m.selectedID, content: m.editedContent})
 			}
 			m.pendingTmp = path
 			return m, cmd
 		case "t":
 			slugs := TimeMapSlugs(&m.data)
-			m.fixOptions = append([]string{"(default — clear time-map::)"}, slugs...)
-			m.fixValues = append([]string{""}, slugs...)
-			m.fixCursor = 0
-			m.fixForID = m.selectedID
+			options := append([]string{"(default — clear time-map::)"}, slugs...)
+			values := append([]string{""}, slugs...)
+			m.picker.set("Select time-map", options, values, 0, "enter: apply  esc: back")
 			m.state = stateFixMap
 			return m, nil
 		case "ctrl+c", "q":
@@ -797,96 +701,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	case stateFixMap:
-		switch key {
-		case "esc":
-			m.state = stateInvalid
-			return m, nil
-		case "up", "k":
-			if m.fixCursor > 0 {
-				m.fixCursor--
-			}
-			return m, nil
-		case "down", "j":
-			if m.fixCursor < len(m.fixOptions)-1 {
-				m.fixCursor++
-			}
-			return m, nil
-		case "enter":
-			val := m.fixValues[m.fixCursor]
-			patched := PatchTimeMap(m.editedContent, val, val == "")
-			m.editedContent = patched
-			if m.creating {
-				_, issues, ok := ValidateNew(&m.data, m.newSource, m.newPage, patched)
-				if ok {
-					m.state = stateSaving
-					m.status = "saving…"
-					return m, newItemSaveCmd(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, patched)
-				}
-				m.state = stateInvalid
-				m.issues = issues
-				m.status = "validation failed; save blocked"
-				m.viewport.SetContent(Highlight(patched, m.th) + "\n\n" + issuesText(issues, m.st))
-				m.viewport.GotoTop()
-				return m, nil
-			}
-			_, issues, ok := ValidateEdited(&m.data, m.fixForID, patched)
-			if ok {
-				m.state = stateSaving
-				m.selectedID = m.fixForID
-				m.status = "saving…"
-				return m, saveCmd(m.ctx, m.data, m.fixForID, patched)
-			}
-			m.state = stateInvalid
-			m.selectedID = m.fixForID
-			m.issues = issues
-			m.status = "validation failed; save blocked"
-			m.viewport.SetContent(Highlight(patched, m.th) + "\n\n" + issuesText(issues, m.st))
-			m.viewport.GotoTop()
-			return m, nil
-		case "ctrl+c", "q":
-			return m.quit()
-		}
+		return m.updatePickerKey(msg)
 	case statePickSource, statePickPage:
-		switch key {
-		case "esc":
-			if m.state == statePickPage && len(writableTaskSources(m.data)) > 1 {
-				m.startNewItem()
-				return m, nil
-			}
-			m.resetNewItem()
-			m.state = stateList
-			m.status = ""
-			return m, nil
-		case "ctrl+c", "q":
-			return m.quit()
-		case "up", "k":
-			if m.pickCursor > 0 {
-				m.pickCursor--
-			}
-			return m, nil
-		case "down", "j":
-			if m.pickCursor < len(m.pickOptions)-1 {
-				m.pickCursor++
-			}
-			return m, nil
-		case "enter":
-			if len(m.pickValues) == 0 {
-				return m, nil
-			}
-			val := m.pickValues[m.pickCursor]
-			if m.state == statePickSource {
-				m.chooseSource(val)
-				return m, nil
-			}
-			if val == newPageMarker {
-				m.state = stateNewPageName
-				m.pageField.Reset()
-				m.status = ""
-				return m, m.pageField.Focus()
-			}
-			return m, m.startNewEditor(val, false)
-		}
-		return m, nil
+		return m.updatePickerKey(msg)
 	case stateNewPageName:
 		switch {
 		case key == "ctrl+c":
@@ -941,71 +758,59 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
-	n := len(m.pickOptions)
-	if n == 0 {
-		return 0, 0, false, false
-	}
-	cursor := m.pickCursor
-	if cursor < 0 {
-		cursor = 0
-	}
-	if cursor >= n {
-		cursor = n - 1
-	}
-	height := m.height
-	if height <= 0 {
-		height = 24
-	}
-	avail := height - 2
-	if avail < 1 {
-		avail = 1
-	}
-	if n <= avail {
-		return 0, n, false, false
-	}
-	indicatorLines := 0
-	if avail >= 3 {
-		indicatorLines = 2
-	}
-	win := avail - indicatorLines
-	if win < 1 {
-		win = 1
-	}
-	start = cursor - (win-1)/2
-	if start < 0 {
-		start = 0
-	}
-	if start+win > n {
-		start = n - win
-	}
-	end = start + win
-	if end > n {
-		end = n
-	}
-	return start, end, start > 0, end < n
-}
-
-func (m Model) pickView() string {
-	start, end, moreAbove, moreBelow := m.pickWindow()
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(m.pickTitle) + "\n")
-	if moreAbove {
-		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
-	}
-	for i := start; i < end; i++ {
-		opt := m.pickOptions[i]
-		if i == m.pickCursor {
-			sb.WriteString(m.st.select_.Render("> ") + m.st.select_.Render(opt) + "\n")
-			continue
+func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	switch key {
+	case "ctrl+c", "q":
+		return m.quit()
+	case "esc":
+		switch m.state {
+		case stateFixMap:
+			m.state = stateInvalid
+		case statePickPage:
+			if len(writableTaskSources(m.data)) > 1 {
+				m.startNewItem()
+				return m, nil
+			}
+			m.resetNewItem()
+			m.state = stateList
+			m.status = ""
+		default:
+			m.resetNewItem()
+			m.state = stateList
+			m.status = ""
 		}
-		sb.WriteString("  " + opt + "\n")
+		return m, nil
+	case "up", "k":
+		m.picker.moveUp()
+		return m, nil
+	case "down", "j":
+		m.picker.moveDown()
+		return m, nil
+	case "enter":
+		val, ok := m.picker.selectedValue()
+		if !ok {
+			return m, nil
+		}
+		switch m.state {
+		case statePickSource:
+			m.chooseSource(val)
+			return m, nil
+		case statePickPage:
+			if val == newPageMarker {
+				m.state = stateNewPageName
+				m.pageField.Reset()
+				m.status = ""
+				return m, m.pageField.Focus()
+			}
+			return m, m.startNewEditor(val, false)
+		case stateFixMap:
+			patched := PatchTimeMap(m.editedContent, val, val == "")
+			return m.submitDraft(patched)
+		}
+		return m, nil
 	}
-	if moreBelow {
-		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↓ %d more", len(m.pickOptions)-end)) + "\n")
-	}
-	sb.WriteString(m.st.dim.Render("enter: select  esc: back  q: quit"))
-	return sb.String()
+	return m, nil
 }
 
 func (m Model) View() tea.View {
@@ -1017,56 +822,19 @@ func (m Model) View() tea.View {
 func (m Model) viewContent() string {
 	switch m.state {
 	case stateList:
-		help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  q: quit   tasks: " + fmt.Sprint(len(m.data.Tasks)))
-		s := m.st.title.Render("Tasks") + "\n" + m.table.View() + "\n" + help
-		if m.status != "" {
-			s += "\n" + m.st.dim.Render(m.status)
-		}
-		if len(m.data.Issues) > 0 {
-			s += "\n" + m.st.dim.Render(fmt.Sprintf("graph issues: %d (see lodo check)", len(m.data.Issues)))
-		}
-		return s
+		return m.viewList()
 	case stateView:
-		help := m.st.dim.Render("esc: back  e: edit  q: quit")
-		return m.st.title.Render("Task") + "\n" + m.viewport.View() + "\n" + help
+		return m.viewTask()
 	case stateInvalid:
-		help := m.st.dim.Render("e: re-edit  t: fix time-map  esc: discard  q: quit")
-		title := m.status
-		if title == "" {
-			title = "Validation blocked save"
-		}
-		return m.st.err.Render(title) + "\n" + m.viewport.View() + "\n" + help
-	case stateFixMap:
-		var sb strings.Builder
-		sb.WriteString(m.st.title.Render("Select time-map") + "\n")
-		for i, opt := range m.fixOptions {
-			cursor := "  "
-			if i == m.fixCursor {
-				cursor = m.st.select_.Render("> ")
-				sb.WriteString(cursor + m.st.select_.Render(opt) + "\n")
-				continue
-			}
-			sb.WriteString(cursor + opt + "\n")
-		}
-		sb.WriteString(m.st.dim.Render("enter: apply  esc: back"))
-		return sb.String()
-	case statePickSource, statePickPage:
-		return m.pickView()
+		return m.viewInvalid()
+	case stateFixMap, statePickSource, statePickPage:
+		return m.pickerView()
 	case stateNewPageName:
-		var sb strings.Builder
-		sb.WriteString(m.st.title.Render("New task list") + "\n")
-		sb.WriteString(m.pageField.View() + "\n")
-		if m.status != "" {
-			sb.WriteString(m.st.err.Render(m.status) + "\n")
-		}
-		sb.WriteString(m.st.dim.Render("enter: create  esc: back"))
-		return sb.String()
+		return m.viewNewPageName()
 	case stateSaving:
-		return m.st.dim.Render(m.status)
+		return m.viewSaving()
 	case stateReloadFailed:
-		return m.st.err.Render("Save completed, but reload failed") + "\n" +
-			m.st.dim.Render(m.status) + "\n" +
-			m.st.dim.Render("r: retry reload  q: quit")
+		return m.viewReloadFailed()
 	default:
 		return ""
 	}

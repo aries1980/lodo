@@ -65,9 +65,9 @@ func newPageNameTestModel(t *testing.T, client *modelTestClient, pages ...string
 	if m.state != statePickPage {
 		t.Fatalf("state after n = %v, want pick-page", m.state)
 	}
-	for m.pickValues[m.pickCursor] != newPageMarker {
-		if m.pickCursor >= len(m.pickValues)-1 {
-			t.Fatalf("new page option not found in %#v", m.pickValues)
+	for m.picker.values[m.picker.cursor] != newPageMarker {
+		if m.picker.cursor >= len(m.picker.values)-1 {
+			t.Fatalf("new page option not found in %#v", m.picker.values)
 		}
 		next, _ = m.Update(runeKey('j'))
 		m = next.(Model)
@@ -97,8 +97,8 @@ func TestNewItemExistingPaddedPageAppendsCanonicalName(t *testing.T) {
 	m := modelForTest(context.Background(), data, nil)
 	next, _ := m.Update(runeKey('n'))
 	m = next.(Model)
-	if m.state != statePickPage || len(m.pickValues) < 1 || m.pickValues[0] != "  Work  " {
-		t.Fatalf("state after n = %v values=%#v", m.state, m.pickValues)
+	if m.state != statePickPage || len(m.picker.values) < 1 || m.picker.values[0] != "  Work  " {
+		t.Fatalf("state after n = %v values=%#v", m.state, m.picker.values)
 	}
 	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
@@ -291,8 +291,8 @@ func TestNewItemFlowSelectsBackendAndSaves(t *testing.T) {
 	if m.state != statePickPage || m.newSource != "work" {
 		t.Fatalf("state/source after source pick = (%v, %q), want pick-page work", m.state, m.newSource)
 	}
-	if len(m.pickValues) != 2 || m.pickValues[0] != "Work" || m.pickValues[1] != newPageMarker {
-		t.Fatalf("page picker values = %#v", m.pickValues)
+	if len(m.picker.values) != 2 || m.picker.values[0] != "Work" || m.picker.values[1] != newPageMarker {
+		t.Fatalf("page picker values = %#v", m.picker.values)
 	}
 
 	next, editorTeaCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -367,8 +367,8 @@ func TestNewItemFlowCreatesNewPage(t *testing.T) {
 
 	next, _ := m.Update(runeKey('n'))
 	m = next.(Model)
-	if m.state != statePickPage || len(m.pickValues) != 1 || m.pickValues[0] != newPageMarker {
-		t.Fatalf("state after n = %v values=%#v", m.state, m.pickValues)
+	if m.state != statePickPage || len(m.picker.values) != 1 || m.picker.values[0] != newPageMarker {
+		t.Fatalf("state after n = %v values=%#v", m.state, m.picker.values)
 	}
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
@@ -553,8 +553,8 @@ func TestNewItemKeepHasNoNewPageOption(t *testing.T) {
 	m := modelForTest(context.Background(), data, nil)
 	next, _ := m.Update(runeKey('n'))
 	m = next.(Model)
-	if m.state != statePickPage || len(m.pickValues) != 1 || m.pickValues[0] != "Work" {
-		t.Fatalf("keep picker state=%v values=%#v, want only existing Work", m.state, m.pickValues)
+	if m.state != statePickPage || len(m.picker.values) != 1 || m.picker.values[0] != "Work" {
+		t.Fatalf("keep picker state=%v values=%#v, want only existing Work", m.state, m.picker.values)
 	}
 
 	empty := Data{
@@ -597,12 +597,12 @@ func TestPickViewClipsLongListToTerminalHeightAndFollowsCursor(t *testing.T) {
 		if got := len(strings.Split(view, "\n")); got > m.height {
 			t.Fatalf("pick view has %d lines, terminal height %d:\n%s", got, m.height, view)
 		}
-		if m.pickCursor < 0 || m.pickCursor >= len(m.pickOptions) {
-			t.Fatalf("pick cursor %d out of range for %d options", m.pickCursor, len(m.pickOptions))
+		if m.picker.cursor < 0 || m.picker.cursor >= len(m.picker.options) {
+			t.Fatalf("pick cursor %d out of range for %d options", m.picker.cursor, len(m.picker.options))
 		}
-		selected := m.pickOptions[m.pickCursor]
+		selected := m.picker.options[m.picker.cursor]
 		if !strings.Contains(view, "> "+selected) {
-			t.Fatalf("selected option %q not visible at cursor %d:\n%s", selected, m.pickCursor, view)
+			t.Fatalf("selected option %q not visible at cursor %d:\n%s", selected, m.picker.cursor, view)
 		}
 		return view
 	}
@@ -620,24 +620,24 @@ func TestPickViewClipsLongListToTerminalHeightAndFollowsCursor(t *testing.T) {
 		m = next.(Model)
 	}
 	view = checkView(t, m)
-	if m.pickCursor != 10 {
-		t.Fatalf("pick cursor = %d, want 10", m.pickCursor)
+	if m.picker.cursor != 10 {
+		t.Fatalf("pick cursor = %d, want 10", m.picker.cursor)
 	}
 	if !strings.Contains(view, "↑") || !strings.Contains(view, "↓") {
 		t.Fatalf("scroll indicators missing in middle of list:\n%s", view)
 	}
 
-	for m.pickCursor < len(m.pickOptions)-1 {
+	for m.picker.cursor < len(m.picker.options)-1 {
 		next, _ = m.Update(runeKey('j'))
 		m = next.(Model)
 		_ = checkView(t, m)
 	}
 	view = checkView(t, m)
-	if m.pickValues[m.pickCursor] != newPageMarker || !strings.Contains(view, "> + new page…") {
+	if m.picker.values[m.picker.cursor] != newPageMarker || !strings.Contains(view, "> + new page…") {
 		t.Fatalf("last option not selected/rendered:\n%s", view)
 	}
 
-	for m.pickCursor > 0 {
+	for m.picker.cursor > 0 {
 		next, _ = m.Update(runeKey('k'))
 		m = next.(Model)
 		_ = checkView(t, m)
@@ -793,8 +793,8 @@ func TestNewItemRejectsKeepWorkspaceOnlySource(t *testing.T) {
 	if !strings.Contains(m.status, "no writable task source") {
 		t.Fatalf("status = %q, want no writable task source message", m.status)
 	}
-	if len(m.pickOptions) != 0 || len(m.pickValues) != 0 {
-		t.Fatalf("picker options = %#v values = %#v, want none", m.pickOptions, m.pickValues)
+	if len(m.picker.options) != 0 || len(m.picker.values) != 0 {
+		t.Fatalf("picker options = %#v values = %#v, want none", m.picker.options, m.picker.values)
 	}
 	if strings.Contains(m.View().Content, "Select task backend") {
 		t.Fatalf("source picker rendered for non-writable source:\n%s", m.View().Content)
@@ -819,8 +819,8 @@ func TestNewItemUnknownBackendFailsClosed(t *testing.T) {
 	if !strings.Contains(m.status, "no writable task source") {
 		t.Fatalf("status = %q, want no writable task source message", m.status)
 	}
-	if len(m.pickOptions) != 0 || len(m.pickValues) != 0 {
-		t.Fatalf("picker options = %#v values = %#v, want none", m.pickOptions, m.pickValues)
+	if len(m.picker.options) != 0 || len(m.picker.values) != 0 {
+		t.Fatalf("picker options = %#v values = %#v, want none", m.picker.options, m.picker.values)
 	}
 }
 
@@ -847,8 +847,8 @@ func TestNewItemSourcePickerOmitsNonWritableBackends(t *testing.T) {
 	if m.state != statePickSource {
 		t.Fatalf("state after n = %v, want pick-source", m.state)
 	}
-	if len(m.pickValues) != 2 || m.pickValues[0] != "local" || m.pickValues[1] != "keep" {
-		t.Fatalf("source picker values = %#v, want [local keep]", m.pickValues)
+	if len(m.picker.values) != 2 || m.picker.values[0] != "local" || m.picker.values[1] != "keep" {
+		t.Fatalf("source picker values = %#v, want [local keep]", m.picker.values)
 	}
 	view := m.View().Content
 	for _, omitted := range []string{"workspace", "mystery"} {
@@ -867,8 +867,8 @@ func TestNewItemSourcePickerOmitsNonWritableBackends(t *testing.T) {
 	if m.state != statePickSource {
 		t.Fatalf("state after esc from page picker = %v, want pick-source", m.state)
 	}
-	if len(m.pickValues) != 2 || m.pickValues[0] != "local" || m.pickValues[1] != "keep" {
-		t.Fatalf("source picker values after esc = %#v, want [local keep]", m.pickValues)
+	if len(m.picker.values) != 2 || m.picker.values[0] != "local" || m.picker.values[1] != "keep" {
+		t.Fatalf("source picker values after esc = %#v, want [local keep]", m.picker.values)
 	}
 }
 
@@ -917,8 +917,8 @@ func TestNewItemKeepPersonalRemainsWritable(t *testing.T) {
 	if m.state != statePickSource {
 		t.Fatalf("state after n = %v, want pick-source", m.state)
 	}
-	if len(m.pickValues) != 2 || m.pickValues[0] != "local" || m.pickValues[1] != "keep" {
-		t.Fatalf("source picker values = %#v, want [local keep]", m.pickValues)
+	if len(m.picker.values) != 2 || m.picker.values[0] != "local" || m.picker.values[1] != "keep" {
+		t.Fatalf("source picker values = %#v, want [local keep]", m.picker.values)
 	}
 	next, _ = m.Update(runeKey('j'))
 	m = next.(Model)
@@ -927,7 +927,7 @@ func TestNewItemKeepPersonalRemainsWritable(t *testing.T) {
 	if m.state != statePickPage || m.newSource != "keep" {
 		t.Fatalf("state/source after pick = (%v, %q), want pick-page keep", m.state, m.newSource)
 	}
-	if len(m.pickValues) != 1 || m.pickValues[0] != "Work" {
-		t.Fatalf("keep page picker values = %#v, want [Work]", m.pickValues)
+	if len(m.picker.values) != 1 || m.picker.values[0] != "Work" {
+		t.Fatalf("keep page picker values = %#v, want [Work]", m.picker.values)
 	}
 }
