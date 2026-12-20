@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -372,6 +373,115 @@ func TestNewItemKeepHasNoNewPageOption(t *testing.T) {
 	got := next.(Model)
 	if got.state != stateList || !strings.Contains(got.status, "no task lists in keep") {
 		t.Fatalf("state=%v status=%q, want list with no-task-lists status", got.state, got.status)
+	}
+}
+
+func TestPickViewClipsLongListToTerminalHeightAndFollowsCursor(t *testing.T) {
+	pages := make([]string, 0, 50)
+	for i := 0; i < 50; i++ {
+		pages = append(pages, fmt.Sprintf("Page %02d", i))
+	}
+	input := newItemTestInput("local", append(pages, "Time Maps")...)
+	data := Data{
+		Sources:      []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: &modelTestClient{}}},
+		Inputs:       map[string]resolve.Input{"local": input},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 8})
+	m = next.(Model)
+	next, _ = m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage {
+		t.Fatalf("state after n = %v, want pick-page", m.state)
+	}
+
+	checkView := func(t *testing.T, m Model) string {
+		t.Helper()
+		view := m.View().Content
+		if got := len(strings.Split(view, "\n")); got > m.height {
+			t.Fatalf("pick view has %d lines, terminal height %d:\n%s", got, m.height, view)
+		}
+		if m.pickCursor < 0 || m.pickCursor >= len(m.pickOptions) {
+			t.Fatalf("pick cursor %d out of range for %d options", m.pickCursor, len(m.pickOptions))
+		}
+		selected := m.pickOptions[m.pickCursor]
+		if !strings.Contains(view, "> "+selected) {
+			t.Fatalf("selected option %q not visible at cursor %d:\n%s", selected, m.pickCursor, view)
+		}
+		return view
+	}
+
+	view := checkView(t, m)
+	if !strings.Contains(view, "> Page 00") {
+		t.Fatalf("first option not selected at start:\n%s", view)
+	}
+	if strings.Contains(view, "Page 49") {
+		t.Fatalf("off-window option rendered at start:\n%s", view)
+	}
+
+	for i := 0; i < 10; i++ {
+		next, _ = m.Update(runeKey('j'))
+		m = next.(Model)
+	}
+	view = checkView(t, m)
+	if m.pickCursor != 10 {
+		t.Fatalf("pick cursor = %d, want 10", m.pickCursor)
+	}
+	if !strings.Contains(view, "↑") || !strings.Contains(view, "↓") {
+		t.Fatalf("scroll indicators missing in middle of list:\n%s", view)
+	}
+
+	for m.pickCursor < len(m.pickOptions)-1 {
+		next, _ = m.Update(runeKey('j'))
+		m = next.(Model)
+		_ = checkView(t, m)
+	}
+	view = checkView(t, m)
+	if m.pickValues[m.pickCursor] != newPageMarker || !strings.Contains(view, "> + new page…") {
+		t.Fatalf("last option not selected/rendered:\n%s", view)
+	}
+
+	for m.pickCursor > 0 {
+		next, _ = m.Update(runeKey('k'))
+		m = next.(Model)
+		_ = checkView(t, m)
+	}
+	view = checkView(t, m)
+	if !strings.Contains(view, "> Page 00") {
+		t.Fatalf("first option not selected after scrolling back up:\n%s", view)
+	}
+}
+
+func TestPickViewRendersShortListUnchanged(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{{Name: "keep", Backend: keep.BackendPersonal, Client: &modelTestClient{}}},
+		Inputs: map[string]resolve.Input{
+			"keep": newItemTestInput("keep", "Work", "Home", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 8})
+	m = next.(Model)
+	next, _ = m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage {
+		t.Fatalf("state after n = %v, want pick-page", m.state)
+	}
+	view := m.View().Content
+	if strings.Contains(view, "more") || strings.Contains(view, "↑") || strings.Contains(view, "↓") {
+		t.Fatalf("short list should not show scroll indicators:\n%s", view)
+	}
+	for _, want := range []string{"Select task list", "> Work", "  Home", "enter: select"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("short list view missing %q:\n%s", want, view)
+		}
+	}
+	if got := len(strings.Split(view, "\n")); got != 4 {
+		t.Fatalf("short list pick view has %d lines, want 4:\n%s", got, view)
 	}
 }
 

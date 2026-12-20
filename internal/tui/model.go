@@ -868,16 +868,68 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
+	n := len(m.pickOptions)
+	if n == 0 {
+		return 0, 0, false, false
+	}
+	cursor := m.pickCursor
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor >= n {
+		cursor = n - 1
+	}
+	height := m.height
+	if height <= 0 {
+		height = 24
+	}
+	avail := height - 2
+	if avail < 1 {
+		avail = 1
+	}
+	if n <= avail {
+		return 0, n, false, false
+	}
+	indicatorLines := 0
+	if avail >= 3 {
+		indicatorLines = 2
+	}
+	win := avail - indicatorLines
+	if win < 1 {
+		win = 1
+	}
+	start = cursor - (win-1)/2
+	if start < 0 {
+		start = 0
+	}
+	if start+win > n {
+		start = n - win
+	}
+	end = start + win
+	if end > n {
+		end = n
+	}
+	return start, end, start > 0, end < n
+}
+
 func (m Model) pickView() string {
+	start, end, moreAbove, moreBelow := m.pickWindow()
 	var sb strings.Builder
 	sb.WriteString(m.st.title.Render(m.pickTitle) + "\n")
-	for i, opt := range m.pickOptions {
-		cursor := "  "
+	if moreAbove {
+		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
+	}
+	for i := start; i < end; i++ {
+		opt := m.pickOptions[i]
 		if i == m.pickCursor {
 			sb.WriteString(m.st.select_.Render("> ") + m.st.select_.Render(opt) + "\n")
 			continue
 		}
-		sb.WriteString(cursor + opt + "\n")
+		sb.WriteString("  " + opt + "\n")
+	}
+	if moreBelow {
+		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↓ %d more", len(m.pickOptions)-end)) + "\n")
 	}
 	sb.WriteString(m.st.dim.Render("enter: select  esc: back  q: quit"))
 	return sb.String()
