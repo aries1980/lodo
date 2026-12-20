@@ -48,6 +48,199 @@ func writeTempTask(t *testing.T, content string) string {
 	return path
 }
 
+func newPageNameTestModel(t *testing.T, client *modelTestClient, pages ...string) Model {
+	t.Helper()
+	allPages := append(append([]string(nil), pages...), "Time Maps")
+	data := Data{
+		Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}},
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", allPages...),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage {
+		t.Fatalf("state after n = %v, want pick-page", m.state)
+	}
+	for m.pickValues[m.pickCursor] != newPageMarker {
+		if m.pickCursor >= len(m.pickValues)-1 {
+			t.Fatalf("new page option not found in %#v", m.pickValues)
+		}
+		next, _ = m.Update(runeKey('j'))
+		m = next.(Model)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != stateNewPageName {
+		t.Fatalf("state after new page pick = %v, want new-page-name", m.state)
+	}
+	return m
+}
+
+func TestNewItemExistingPaddedPageAppendsCanonicalName(t *testing.T) {
+	var appendedPage string
+	client := &modelTestClient{appendBlock: func(_ context.Context, page, content string) (*graph.Block, error) {
+		appendedPage = page
+		return &graph.Block{UUID: "new-padded"}, nil
+	}}
+	data := Data{
+		Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}},
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", "  Work  ", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage || len(m.pickValues) < 1 || m.pickValues[0] != "  Work  " {
+		t.Fatalf("state after n = %v values=%#v", m.state, m.pickValues)
+	}
+	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if editorCmd == nil || m.newPage != "  Work  " || m.newPageNew {
+		t.Fatalf("after padded page pick: cmd=%v page=%q new=%v", editorCmd != nil, m.newPage, m.newPageNew)
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	path := writeTempTask(t, "TODO Padded task\nduration:: 20m")
+	next, saveCmd := m.Update(editorFinishedMsg{path: path, create: true})
+	m = next.(Model)
+	if saveCmd == nil {
+		t.Fatalf("padded existing page blocked:\n%s", m.View().Content)
+	}
+	saveMsg := saveCmd().(saveFinishedMsg)
+	if saveMsg.err != nil || saveMsg.id != "new-padded" {
+		t.Fatalf("save message = %+v", saveMsg)
+	}
+	if appendedPage != "  Work  " {
+		t.Fatalf("appended page = %q, want canonical %q", appendedPage, "  Work  ")
+	}
+}
+
+func TestNewPageNamePasteSubmitsTrimmedPage(t *testing.T) {
+	var createdPage, appendedPage string
+	client := &modelTestClient{
+		createPage: func(_ context.Context, name string) (*graph.Page, error) {
+			createdPage = name
+			return &graph.Page{Name: name}, nil
+		},
+		appendBlock: func(_ context.Context, page, content string) (*graph.Block, error) {
+			appendedPage = page
+			return &graph.Block{UUID: "new-paste"}, nil
+		},
+	}
+	m := newPageNameTestModel(t, client)
+	if !m.pageField.Focused() {
+		t.Fatal("page name input not focused on entry")
+	}
+	next, _ := m.Update(tea.PasteMsg{Content: "  Pasted List  "})
+	m = next.(Model)
+	if got := m.pageField.Value(); got != "  Pasted List  " {
+		t.Fatalf("page input after paste = %q", got)
+	}
+	if view := m.View().Content; !strings.Contains(view, "Pasted") {
+		t.Fatalf("pasted page name not visible:\n%s", view)
+	}
+	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if editorCmd == nil || m.state != stateList || !m.creating || m.newPage != "Pasted List" || !m.newPageNew {
+		t.Fatalf("after pasted page submit: state=%v creating=%v page=%q new=%v cmd=%v", m.state, m.creating, m.newPage, m.newPageNew, editorCmd != nil)
+	}
+	if m.pageField.Value() != "" || m.pageField.Focused() {
+		t.Fatalf("page input not cleared after submit: value=%q focused=%v", m.pageField.Value(), m.pageField.Focused())
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	path := writeTempTask(t, "TODO Pasted task\nduration:: 10m")
+	next, saveCmd := m.Update(editorFinishedMsg{path: path, create: true})
+	m = next.(Model)
+	if saveCmd == nil {
+		t.Fatalf("pasted new page blocked:\n%s", m.View().Content)
+	}
+	saveMsg := saveCmd().(saveFinishedMsg)
+	if saveMsg.err != nil || saveMsg.id != "new-paste" {
+		t.Fatalf("save message = %+v", saveMsg)
+	}
+	if createdPage != "Pasted List" || appendedPage != "Pasted List" {
+		t.Fatalf("created=%q appended=%q", createdPage, appendedPage)
+	}
+}
+
+func TestNewPageNameEditingKeysAndEscape(t *testing.T) {
+	m := newPageNameTestModel(t, &modelTestClient{})
+	for _, r := range "Inbox" {
+		next, _ := m.Update(runeKey(r))
+		m = next.(Model)
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m = next.(Model)
+	if got := m.pageField.Value(); got != "Inbo" {
+		t.Fatalf("after backspace = %q, want Inbo", got)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	m = next.(Model)
+	if got := m.pageField.Value(); got != "Inb" {
+		t.Fatalf("after left/delete = %q, want Inb", got)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
+	m = next.(Model)
+	next, _ = m.Update(runeKey('X'))
+	m = next.(Model)
+	if got := m.pageField.Value(); got != "XInb" {
+		t.Fatalf("after home/insert = %q, want XInb", got)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m = next.(Model)
+	if got := m.pageField.Value(); got != "" {
+		t.Fatalf("after ctrl+u = %q, want empty", got)
+	}
+	next, _ = m.Update(tea.PasteMsg{Content: "Scratch"})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = next.(Model)
+	if m.state != statePickPage || m.pageField.Value() != "" || m.pageField.Focused() {
+		t.Fatalf("after esc: state=%v value=%q focused=%v", m.state, m.pageField.Value(), m.pageField.Focused())
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != stateNewPageName || !m.pageField.Focused() || m.pageField.Value() != "" {
+		t.Fatalf("re-entry: state=%v value=%q focused=%v", m.state, m.pageField.Value(), m.pageField.Focused())
+	}
+}
+
+func TestNewPageNameRejectsCaseInsensitiveDuplicateAndTrims(t *testing.T) {
+	m := newPageNameTestModel(t, &modelTestClient{}, "Inbox")
+	next, _ := m.Update(tea.PasteMsg{Content: "  inbox  "})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != stateNewPageName || !strings.Contains(m.View().Content, "already exists") {
+		t.Fatalf("duplicate page not rejected:\n%s", m.View().Content)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m = next.(Model)
+	next, _ = m.Update(tea.PasteMsg{Content: "  Projects  "})
+	m = next.(Model)
+	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if editorCmd == nil || m.state != stateList || m.newPage != "Projects" || !m.newPageNew {
+		t.Fatalf("trimmed new page: state=%v page=%q new=%v cmd=%v", m.state, m.newPage, m.newPageNew, editorCmd != nil)
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+}
+
 func TestNewItemFlowSelectsBackendAndSaves(t *testing.T) {
 	var localCalls, workCalls []string
 	local := &modelTestClient{appendBlock: func(_ context.Context, page, content string) (*graph.Block, error) {

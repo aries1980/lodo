@@ -274,6 +274,49 @@ func TestValidateNewRejectsUnknownBackend(t *testing.T) {
 	}
 }
 
+func TestValidateNewMatchesCanonicalPageWithWhitespace(t *testing.T) {
+	tests := []struct {
+		name string
+		page string
+	}{
+		{name: "exact canonical", page: " Work "},
+		{name: "trimmed", page: "Work"},
+		{name: "case-insensitive trimmed", page: " work "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testData()
+			input := d.Inputs[""]
+			input.Pages = append(input.Pages, &logseq.Page{Name: " Work "})
+			input.Trees[" Work "] = []*logseq.Block{{
+				UUID:      "existing-work",
+				Content:   "TODO Existing\nduration:: 30m",
+				Marker:    "TODO",
+				PropsText: map[string]any{"duration": "30m"},
+			}}
+			d.Inputs[""] = input
+			task, issues, ok := ValidateNew(&d, "", tt.page, "TODO New task\nduration:: 15m")
+			if !ok {
+				t.Fatalf("ValidateNew(%q) blocked: %+v", tt.page, issues)
+			}
+			if task.Text != "New task" || task.Duration != 15*time.Minute {
+				t.Fatalf("resolved task = %+v", task)
+			}
+		})
+	}
+}
+
+func TestValidateNewRejectsCaseInsensitiveDuplicateAfterTrim(t *testing.T) {
+	d := testData()
+	input := d.Inputs[""]
+	input.Pages = append(input.Pages, &logseq.Page{Name: "Other"})
+	d.Inputs[""] = input
+	_, issues, ok := ValidateNew(&d, "", " other ", "TODO New task\nduration:: 30m")
+	if ok || len(issues) == 0 {
+		t.Fatalf("ValidateNew duplicate = (%v, %v), want rejection", ok, issues)
+	}
+}
+
 func multiSourceValidationData(secondaryTimeMaps bool) Data {
 	loc := time.UTC
 	secondaryPages := []*logseq.Page{{Name: "Work"}}

@@ -261,35 +261,56 @@ func cleanNewContent(edited string) string {
 	return strings.TrimSpace(stripHintLines(edited))
 }
 
+func canonicalPageName(input resolve.Input, page string) (string, bool) {
+	for _, p := range input.Pages {
+		if p != nil && p.Name == page {
+			return p.Name, true
+		}
+	}
+	trimmed := strings.TrimSpace(page)
+	if trimmed != page {
+		for _, p := range input.Pages {
+			if p != nil && p.Name == trimmed {
+				return p.Name, true
+			}
+		}
+	}
+	for _, p := range input.Pages {
+		if p == nil {
+			continue
+		}
+		canonicalTrimmed := strings.TrimSpace(p.Name)
+		if canonicalTrimmed != p.Name && strings.EqualFold(canonicalTrimmed, trimmed) {
+			return p.Name, true
+		}
+	}
+	return trimmed, false
+}
+
 // ValidateNew overlays a new top-level block onto a copy of the selected
 // source's graph and re-resolves it before any backend write. The page may be
 // an existing task list or a new page on backends that support creating one.
 func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []resolve.Issue, bool) {
-	page = strings.TrimSpace(page)
-	if page == "" {
-		return invalidNew(page, "the page name is required")
+	if strings.TrimSpace(page) == "" {
+		return invalidNew("", "the page name is required")
 	}
 	input, ok := data.Inputs[sourceName]
 	if !ok {
-		return invalidNew(page, "the selected task backend is no longer loaded")
+		return invalidNew(strings.TrimSpace(page), "the selected task backend is no longer loaded")
 	}
+	canonical, exists := canonicalPageName(input, page)
+	page = canonical
 	if isTimeMapsPageName(page, timeMapsPageFor(data, input)) {
 		return invalidNew(page, "tasks cannot be added to the Time Maps page")
 	}
-	pages := append([]*graph.Page(nil), input.Pages...)
-	exists := false
-	for _, p := range pages {
-		if p == nil {
-			continue
-		}
-		if p.Name == page {
-			exists = true
-			break
-		}
-		if strings.EqualFold(strings.TrimSpace(p.Name), page) {
-			return invalidNew(page, fmt.Sprintf("page %q already exists", p.Name))
+	if !exists {
+		for _, p := range input.Pages {
+			if p != nil && strings.EqualFold(strings.TrimSpace(p.Name), page) {
+				return invalidNew(page, fmt.Sprintf("page %q already exists", p.Name))
+			}
 		}
 	}
+	pages := append([]*graph.Page(nil), input.Pages...)
 	input.Pages = pages
 	input.Trees = deepCopyTrees(input.Trees)
 	if _, ok := input.Trees[page]; !ok {

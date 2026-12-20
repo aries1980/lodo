@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -86,7 +87,7 @@ type Model struct {
 	newSource     string
 	newPage       string
 	newPageNew    bool
-	pageInput     string
+	pageField     textinput.Model
 	pendingTmp    string
 	th            theme.Theme
 	st            styles
@@ -171,13 +172,34 @@ func buildTable(tasks []model.Task, th theme.Theme) table.Model {
 	return tb
 }
 
+const pageInputPrompt = "Name: "
+
+func pageInputWidth(total int) int {
+	w := total - len(pageInputPrompt)
+	if w < 1 {
+		w = 1
+	}
+	return w
+}
+
+func newPageInput(width int) textinput.Model {
+	ti := textinput.New()
+	ti.Prompt = pageInputPrompt
+	ti.SetWidth(pageInputWidth(width))
+	return ti
+}
+
 func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data, error), th theme.Theme) Model {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	tb := buildTable(data.Tasks, th)
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
-	return Model{data: data, ctx: ctx, reload: reload, table: tb, viewport: vp, state: stateList, width: 80, height: 24, th: th, st: stylesFor(th)}
+	return Model{
+		data: data, ctx: ctx, reload: reload, table: tb, viewport: vp,
+		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
+		pageField: newPageInput(80),
+	}
 }
 
 func (m Model) Init() tea.Cmd {
@@ -292,12 +314,17 @@ func pageExists(input resolve.Input, name string) bool {
 	return false
 }
 
+func (m *Model) resetPageInput() {
+	m.pageField.Reset()
+	m.pageField.Blur()
+}
+
 func (m *Model) resetNewItem() {
 	m.creating = false
 	m.newSource = ""
 	m.newPage = ""
 	m.newPageNew = false
-	m.pageInput = ""
+	m.resetPageInput()
 	m.pickOptions = nil
 	m.pickValues = nil
 	m.pickCursor = 0
@@ -377,6 +404,11 @@ func (m *Model) chooseSource(name string) {
 }
 
 func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
+	if newPage {
+		page = strings.TrimSpace(page)
+	} else if input, ok := m.data.Inputs[m.newSource]; ok {
+		page, _ = canonicalPageName(input, page)
+	}
 	m.newPage = page
 	m.newPageNew = newPage
 	m.creating = true
@@ -511,6 +543,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h = 5
 		}
 		m.table.SetHeight(h)
+		m.pageField.SetWidth(pageInputWidth(msg.Width))
 		m.viewport.SetWidth(msg.Width)
 		m.viewport.SetHeight(h)
 		return m, nil
@@ -626,6 +659,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
+	case tea.PasteMsg:
+		if m.state == stateNewPageName {
+			var cmd tea.Cmd
+			m.pageField, cmd = m.pageField.Update(msg)
+			return m, cmd
+		}
+		return m, nil
+	}
+	if m.state == stateNewPageName {
+		var cmd tea.Cmd
+		m.pageField, cmd = m.pageField.Update(msg)
+		return m, cmd
 	}
 	if m.state == stateList {
 		var cmd tea.Cmd
@@ -835,9 +880,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			if val == newPageMarker {
 				m.state = stateNewPageName
-				m.pageInput = ""
+				m.pageField.Reset()
 				m.status = ""
-				return m, nil
+				return m, m.pageField.Focus()
 			}
 			return m, m.startNewEditor(val, false)
 		}
@@ -847,12 +892,12 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case key == "ctrl+c":
 			return m.quit()
 		case msg.Code == tea.KeyEsc:
+			m.resetPageInput()
 			m.state = statePickPage
-			m.pageInput = ""
 			m.status = ""
 			return m, nil
 		case msg.Code == tea.KeyEnter:
-			name := strings.TrimSpace(m.pageInput)
+			name := strings.TrimSpace(m.pageField.Value())
 			if name == "" {
 				m.status = "page name is required"
 				return m, nil
@@ -870,18 +915,13 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.status = fmt.Sprintf("page %q already exists", name)
 				return m, nil
 			}
+			m.resetPageInput()
 			return m, m.startNewEditor(name, true)
-		case msg.Code == tea.KeyBackspace:
-			runes := []rune(m.pageInput)
-			if len(runes) > 0 {
-				m.pageInput = string(runes[:len(runes)-1])
-			}
-			return m, nil
-		case msg.Text != "":
-			m.pageInput += msg.Text
-			return m, nil
+		default:
+			var cmd tea.Cmd
+			m.pageField, cmd = m.pageField.Update(msg)
+			return m, cmd
 		}
-		return m, nil
 	case stateSaving:
 		if key == "ctrl+c" {
 			return m.quit()
@@ -1015,7 +1055,7 @@ func (m Model) viewContent() string {
 	case stateNewPageName:
 		var sb strings.Builder
 		sb.WriteString(m.st.title.Render("New task list") + "\n")
-		sb.WriteString("Name: " + m.pageInput + "\n")
+		sb.WriteString(m.pageField.View() + "\n")
 		if m.status != "" {
 			sb.WriteString(m.st.err.Render(m.status) + "\n")
 		}
