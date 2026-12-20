@@ -7,17 +7,20 @@ import (
 )
 
 type pickerState struct {
-	title   string
-	options []string
-	values  []string
-	cursor  int
-	footer  string
-	query   string
+	title        string
+	options      []string
+	values       []string
+	cursor       int
+	footer       string
+	query        string
+	creatable    bool
+	timeMapsPage string
 }
 
 type pickerEntry struct {
-	label string
-	value string
+	label  string
+	value  string
+	create bool
 }
 
 func (p *pickerState) reset() {
@@ -27,6 +30,8 @@ func (p *pickerState) reset() {
 	p.cursor = 0
 	p.footer = ""
 	p.query = ""
+	p.creatable = false
+	p.timeMapsPage = ""
 }
 
 func (p *pickerState) set(title string, options, values []string, cursor int, footer string) {
@@ -36,6 +41,8 @@ func (p *pickerState) set(title string, options, values []string, cursor int, fo
 	p.cursor = cursor
 	p.footer = footer
 	p.query = ""
+	p.creatable = false
+	p.timeMapsPage = ""
 	p.clampCursor()
 }
 
@@ -51,7 +58,30 @@ func (p *pickerState) filtered() []pickerEntry {
 			out = append(out, pickerEntry{label: label, value: value})
 		}
 	}
+	if p.creatable && q != "" && len(out) == 0 && !isTimeMapsPageName(q, p.timeMapsPage) {
+		out = append(out, pickerEntry{
+			label:  fmt.Sprintf("+ create page %q", strings.TrimSpace(p.query)),
+			value:  newPageMarker,
+			create: true,
+		})
+	}
 	return out
+}
+
+func (p pickerState) feedback() (string, bool) {
+	q := strings.TrimSpace(p.query)
+	if q == "" {
+		return "", false
+	}
+	if p.timeMapsPage != "" && isTimeMapsPageName(q, p.timeMapsPage) {
+		return "cannot add tasks to the Time Maps page", true
+	}
+	for _, opt := range p.options {
+		if strings.EqualFold(strings.TrimSpace(opt), q) {
+			return fmt.Sprintf("%s exists — Enter to use it", opt), false
+		}
+	}
+	return "", false
 }
 
 func (p *pickerState) clampCursor() {
@@ -155,6 +185,9 @@ func (m Model) pickerBaseLines() int {
 	if m.picker.query != "" {
 		lines++
 	}
+	if feedback, _ := m.picker.feedback(); feedback != "" {
+		lines++
+	}
 	return lines
 }
 
@@ -215,6 +248,13 @@ func (m Model) pickerView() string {
 	sb.WriteString(m.st.title.Render(m.picker.title) + "\n")
 	if m.picker.query != "" {
 		sb.WriteString(m.st.dim.Render(fmt.Sprintf("Filter: %s  (%d of %d)", m.picker.query, len(entries), len(m.picker.options))) + "\n")
+	}
+	if feedback, isErr := m.picker.feedback(); feedback != "" {
+		style := m.st.dim
+		if isErr {
+			style = m.st.err
+		}
+		sb.WriteString(style.Render(feedback) + "\n")
 	}
 	if moreAbove {
 		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")

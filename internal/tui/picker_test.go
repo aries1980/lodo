@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/run"
@@ -46,7 +47,7 @@ func TestPickerFilterTypingPasteBackspaceAndEscape(t *testing.T) {
 		t.Fatalf("filtered entries after typing = %#v", got)
 	}
 	view := m.View().Content
-	if !strings.Contains(view, "Filter: pro") || !strings.Contains(view, "(1 of 4)") || !strings.Contains(view, "> Projects") {
+	if !strings.Contains(view, "Filter: pro") || !strings.Contains(view, "(1 of 3)") || !strings.Contains(view, "> Projects") {
 		t.Fatalf("filtered picker view:\n%s", view)
 	}
 	if strings.Contains(view, "> Inbox") || strings.Contains(view, "> Work") {
@@ -148,7 +149,15 @@ func TestPickerNavigationKeysAndHeightClipping(t *testing.T) {
 }
 
 func TestPickerEmptyFilteredListIsGraceful(t *testing.T) {
-	m := pickerTestModel(t, "Inbox", "Work")
+	data := Data{
+		Sources: []run.Source{{Name: "keep", Backend: keep.BackendPersonal, Client: &modelTestClient{}}},
+		Inputs: map[string]resolve.Input{
+			"keep": newItemTestInput("keep", "Inbox", "Work", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
 	next, _ := m.Update(runeKey('n'))
 	m = next.(Model)
 	for _, r := range "zzzz" {

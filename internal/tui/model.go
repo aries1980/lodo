@@ -9,7 +9,6 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/table"
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
@@ -36,7 +35,6 @@ const (
 	stateReloadFailed
 	statePickSource
 	statePickPage
-	stateNewPageName
 )
 
 type failureKind int
@@ -105,7 +103,6 @@ type Model struct {
 	newSource       string
 	newPage         string
 	newPageNew      bool
-	pageField       textinput.Model
 	pendingTmp      string
 	editorBaseline  string
 	editorReturn    state
@@ -134,23 +131,6 @@ func formatDuration(d time.Duration) string {
 	return s
 }
 
-const pageInputPrompt = "Name: "
-
-func pageInputWidth(total int) int {
-	w := total - len(pageInputPrompt)
-	if w < 1 {
-		w = 1
-	}
-	return w
-}
-
-func newPageInput(width int) textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = pageInputPrompt
-	ti.SetWidth(pageInputWidth(width))
-	return ti
-}
-
 func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data, error), th theme.Theme) Model {
 	if ctx == nil {
 		ctx = context.Background()
@@ -161,7 +141,6 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	m := Model{
 		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb, viewport: vp, spinner: sp,
 		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
-		pageField: newPageInput(80),
 	}
 	m.applyTableLayout()
 	return m
@@ -271,15 +250,6 @@ func isTimeMapsPageName(name, timeMapsPage string) bool {
 	return timeMapsPage != "" && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(timeMapsPage))
 }
 
-func pageExists(input resolve.Input, name string) bool {
-	for _, p := range input.Pages {
-		if p != nil && strings.EqualFold(strings.TrimSpace(p.Name), name) {
-			return true
-		}
-	}
-	return false
-}
-
 func normalizeEditorText(content string) string {
 	return strings.TrimSpace(stripHintLines(content))
 }
@@ -293,17 +263,11 @@ func (m *Model) launchEditor(req editorRequest, returnState state) tea.Cmd {
 	return cmd
 }
 
-func (m *Model) resetPageInput() {
-	m.pageField.Reset()
-	m.pageField.Blur()
-}
-
 func (m *Model) resetNewItem() {
 	m.creating = false
 	m.newSource = ""
 	m.newPage = ""
 	m.newPageNew = false
-	m.resetPageInput()
 	m.picker.reset()
 }
 
@@ -355,11 +319,8 @@ func (m *Model) chooseSource(name string) {
 		values = append(values, p.Name)
 	}
 	source, found := findSource(m.data, name)
-	if found && allowsNewPage(source) {
-		labels = append(labels, "+ new page…")
-		values = append(values, newPageMarker)
-	}
-	if len(values) == 0 {
+	creatable := found && allowsNewPage(source)
+	if len(values) == 0 && !creatable {
 		m.newSource = ""
 		m.state = stateList
 		label := name
@@ -370,6 +331,8 @@ func (m *Model) chooseSource(name string) {
 		return
 	}
 	m.picker.set("Select task list", labels, values, 0, "enter: select  esc: back  q: quit")
+	m.picker.creatable = creatable
+	m.picker.timeMapsPage = timeMapsPage
 	m.state = statePickPage
 }
 
@@ -590,7 +553,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h = 5
 		}
 		m.applyTableLayout()
-		m.pageField.SetWidth(pageInputWidth(msg.Width))
 		m.viewport.SetWidth(msg.Width)
 		m.viewport.SetHeight(h)
 		return m, nil
@@ -674,11 +636,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
 	case tea.PasteMsg:
-		if m.state == stateNewPageName {
-			var cmd tea.Cmd
-			m.pageField, cmd = m.pageField.Update(msg)
-			return m, cmd
-		}
 		if m.inPicker() {
 			m.picker.appendQuery(string(msg.Content))
 			return m, nil
@@ -688,11 +645,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, nil
-	}
-	if m.state == stateNewPageName {
-		var cmd tea.Cmd
-		m.pageField, cmd = m.pageField.Update(msg)
-		return m, cmd
 	}
 	if m.state == stateList {
 		var cmd tea.Cmd
@@ -943,41 +895,6 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.updatePickerKey(msg)
 	case statePickSource, statePickPage:
 		return m.updatePickerKey(msg)
-	case stateNewPageName:
-		switch {
-		case key == "ctrl+c":
-			return m.quit()
-		case msg.Code == tea.KeyEsc:
-			m.resetPageInput()
-			m.state = statePickPage
-			m.status = ""
-			return m, nil
-		case msg.Code == tea.KeyEnter:
-			name := strings.TrimSpace(m.pageField.Value())
-			if name == "" {
-				m.status = "page name is required"
-				return m, nil
-			}
-			input := m.data.Inputs[m.newSource]
-			timeMapsPage := m.data.TimeMapsPage
-			if timeMapsPage == "" {
-				timeMapsPage = input.TimeMapsPage
-			}
-			if isTimeMapsPageName(name, timeMapsPage) {
-				m.status = "cannot add tasks to the Time Maps page"
-				return m, nil
-			}
-			if pageExists(input, name) {
-				m.status = fmt.Sprintf("page %q already exists", name)
-				return m, nil
-			}
-			m.resetPageInput()
-			return m, m.startNewEditor(name, true)
-		default:
-			var cmd tea.Cmd
-			m.pageField, cmd = m.pageField.Update(msg)
-			return m, cmd
-		}
 	case stateSaving:
 		if key == "ctrl+c" {
 			return m.quit()
@@ -1102,10 +1019,7 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case statePickPage:
 			if val == newPageMarker {
-				m.state = stateNewPageName
-				m.pageField.Reset()
-				m.status = ""
-				return m, m.pageField.Focus()
+				return m, m.startNewEditor(strings.TrimSpace(m.picker.query), true)
 			}
 			return m, m.startNewEditor(val, false)
 		case stateFixMap:
@@ -1159,8 +1073,6 @@ func (m Model) viewContent() string {
 		return m.viewConflict()
 	case stateFixMap, statePickSource, statePickPage:
 		return m.pickerView()
-	case stateNewPageName:
-		return m.viewNewPageName()
 	case stateSaving:
 		return m.viewSaving()
 	case stateReloadFailed:

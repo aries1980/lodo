@@ -48,7 +48,7 @@ func writeTempTask(t *testing.T, content string) string {
 	return path
 }
 
-func newPageNameTestModel(t *testing.T, client *modelTestClient, pages ...string) Model {
+func pagePickerTestModel(t *testing.T, client *modelTestClient, pages ...string) Model {
 	t.Helper()
 	allPages := append(append([]string(nil), pages...), "Time Maps")
 	data := Data{
@@ -64,18 +64,6 @@ func newPageNameTestModel(t *testing.T, client *modelTestClient, pages ...string
 	m = next.(Model)
 	if m.state != statePickPage {
 		t.Fatalf("state after n = %v, want pick-page", m.state)
-	}
-	for m.picker.values[m.picker.cursor] != newPageMarker {
-		if m.picker.cursor >= len(m.picker.values)-1 {
-			t.Fatalf("new page option not found in %#v", m.picker.values)
-		}
-		next, _ = m.Update(runeKey('j'))
-		m = next.(Model)
-	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	if m.state != stateNewPageName {
-		t.Fatalf("state after new page pick = %v, want new-page-name", m.state)
 	}
 	return m
 }
@@ -123,7 +111,7 @@ func TestNewItemExistingPaddedPageAppendsCanonicalName(t *testing.T) {
 	}
 }
 
-func TestNewPageNamePasteSubmitsTrimmedPage(t *testing.T) {
+func TestNewPagePasteSubmitsTrimmedPage(t *testing.T) {
 	var createdPage, appendedPage string
 	client := &modelTestClient{
 		createPage: func(_ context.Context, name string) (*graph.Page, error) {
@@ -135,25 +123,19 @@ func TestNewPageNamePasteSubmitsTrimmedPage(t *testing.T) {
 			return &graph.Block{UUID: "new-paste"}, nil
 		},
 	}
-	m := newPageNameTestModel(t, client)
-	if !m.pageField.Focused() {
-		t.Fatal("page name input not focused on entry")
-	}
+	m := pagePickerTestModel(t, client)
 	next, _ := m.Update(tea.PasteMsg{Content: "  Pasted List  "})
 	m = next.(Model)
-	if got := m.pageField.Value(); got != "  Pasted List  " {
-		t.Fatalf("page input after paste = %q", got)
+	if got := m.picker.query; got != "  Pasted List  " {
+		t.Fatalf("picker query after paste = %q", got)
 	}
-	if view := m.View().Content; !strings.Contains(view, "Pasted") {
-		t.Fatalf("pasted page name not visible:\n%s", view)
+	if view := m.View().Content; !strings.Contains(view, "Pasted") || !strings.Contains(view, `+ create page "Pasted List"`) {
+		t.Fatalf("pasted page name / create row not visible:\n%s", view)
 	}
 	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
 	if editorCmd == nil || m.state != stateList || !m.creating || m.newPage != "Pasted List" || !m.newPageNew {
 		t.Fatalf("after pasted page submit: state=%v creating=%v page=%q new=%v cmd=%v", m.state, m.creating, m.newPage, m.newPageNew, editorCmd != nil)
-	}
-	if m.pageField.Value() != "" || m.pageField.Focused() {
-		t.Fatalf("page input not cleared after submit: value=%q focused=%v", m.pageField.Value(), m.pageField.Focused())
 	}
 	_ = os.Remove(m.pendingTmp)
 	m.pendingTmp = ""
@@ -173,66 +155,62 @@ func TestNewPageNamePasteSubmitsTrimmedPage(t *testing.T) {
 	}
 }
 
-func TestNewPageNameEditingKeysAndEscape(t *testing.T) {
-	m := newPageNameTestModel(t, &modelTestClient{})
-	for _, r := range "Inbox" {
+func TestNewPagePickerQueryEditingAndEscape(t *testing.T) {
+	m := pagePickerTestModel(t, &modelTestClient{}, "Inbox")
+	for _, r := range "Inbo" {
 		next, _ := m.Update(runeKey(r))
 		m = next.(Model)
 	}
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m = next.(Model)
-	if got := m.pageField.Value(); got != "Inbo" {
-		t.Fatalf("after backspace = %q, want Inbo", got)
+	if got := m.picker.query; got != "Inb" {
+		t.Fatalf("after backspace query = %q, want Inb", got)
 	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
-	m = next.(Model)
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
-	m = next.(Model)
-	if got := m.pageField.Value(); got != "Inb" {
-		t.Fatalf("after left/delete = %q, want Inb", got)
-	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
-	m = next.(Model)
-	next, _ = m.Update(runeKey('X'))
-	m = next.(Model)
-	if got := m.pageField.Value(); got != "XInb" {
-		t.Fatalf("after home/insert = %q, want XInb", got)
-	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
-	m = next.(Model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
 	m = next.(Model)
-	if got := m.pageField.Value(); got != "" {
-		t.Fatalf("after ctrl+u = %q, want empty", got)
+	if m.picker.query != "" {
+		t.Fatalf("after ctrl+u query = %q, want empty", m.picker.query)
 	}
 	next, _ = m.Update(tea.PasteMsg{Content: "Scratch"})
 	m = next.(Model)
+	if !strings.Contains(m.View().Content, `+ create page "Scratch"`) {
+		t.Fatalf("create row missing after paste:\n%s", m.View().Content)
+	}
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(Model)
-	if m.state != statePickPage || m.pageField.Value() != "" || m.pageField.Focused() {
-		t.Fatalf("after esc: state=%v value=%q focused=%v", m.state, m.pageField.Value(), m.pageField.Focused())
+	if m.state != statePickPage || m.picker.query != "" {
+		t.Fatalf("first esc: state=%v query=%q, want cleared query in picker", m.state, m.picker.query)
 	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(Model)
-	if m.state != stateNewPageName || !m.pageField.Focused() || m.pageField.Value() != "" {
-		t.Fatalf("re-entry: state=%v value=%q focused=%v", m.state, m.pageField.Value(), m.pageField.Focused())
+	if m.state != stateList {
+		t.Fatalf("second esc: state=%v, want list", m.state)
 	}
 }
 
-func TestNewPageNameRejectsCaseInsensitiveDuplicateAndTrims(t *testing.T) {
-	m := newPageNameTestModel(t, &modelTestClient{}, "Inbox")
+func TestNewPagePickerExistingMatchAndTrimmedCreate(t *testing.T) {
+	m := pagePickerTestModel(t, &modelTestClient{}, "Inbox")
 	next, _ := m.Update(tea.PasteMsg{Content: "  inbox  "})
 	m = next.(Model)
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	if m.state != stateNewPageName || !strings.Contains(m.View().Content, "already exists") {
-		t.Fatalf("duplicate page not rejected:\n%s", m.View().Content)
+	view := m.View().Content
+	if !strings.Contains(view, "Inbox exists — Enter to use it") {
+		t.Fatalf("existing page feedback missing:\n%s", view)
 	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	if strings.Contains(view, "+ create page") {
+		t.Fatalf("create row shown for existing page:\n%s", view)
+	}
+	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
+	if editorCmd == nil || !m.creating || m.newPage != "Inbox" || m.newPageNew {
+		t.Fatalf("existing match selection: cmd=%v creating=%v page=%q new=%v", editorCmd != nil, m.creating, m.newPage, m.newPageNew)
+	}
+	_ = os.Remove(m.pendingTmp)
+	m.pendingTmp = ""
+
+	m = pagePickerTestModel(t, &modelTestClient{}, "Inbox")
 	next, _ = m.Update(tea.PasteMsg{Content: "  Projects  "})
 	m = next.(Model)
-	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	next, editorCmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
 	if editorCmd == nil || m.state != stateList || m.newPage != "Projects" || !m.newPageNew {
 		t.Fatalf("trimmed new page: state=%v page=%q new=%v cmd=%v", m.state, m.newPage, m.newPageNew, editorCmd != nil)
@@ -291,7 +269,7 @@ func TestNewItemFlowSelectsBackendAndSaves(t *testing.T) {
 	if m.state != statePickPage || m.newSource != "work" {
 		t.Fatalf("state/source after source pick = (%v, %q), want pick-page work", m.state, m.newSource)
 	}
-	if len(m.picker.values) != 2 || m.picker.values[0] != "Work" || m.picker.values[1] != newPageMarker {
+	if len(m.picker.values) != 1 || m.picker.values[0] != "Work" {
 		t.Fatalf("page picker values = %#v", m.picker.values)
 	}
 
@@ -367,22 +345,23 @@ func TestNewItemFlowCreatesNewPage(t *testing.T) {
 
 	next, _ := m.Update(runeKey('n'))
 	m = next.(Model)
-	if m.state != statePickPage || len(m.picker.values) != 1 || m.picker.values[0] != newPageMarker {
-		t.Fatalf("state after n = %v values=%#v", m.state, m.picker.values)
+	if m.state != statePickPage || len(m.picker.values) != 0 || !m.picker.creatable {
+		t.Fatalf("state after n = %v values=%#v creatable=%v", m.state, m.picker.values, m.picker.creatable)
 	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	if m.state != stateNewPageName {
-		t.Fatalf("state after new page pick = %v", m.state)
+	if strings.Contains(m.View().Content, "+ create page") {
+		t.Fatalf("empty query offered create row:\n%s", m.View().Content)
 	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
-	if m.state != stateNewPageName || !strings.Contains(m.View().Content, "page name is required") {
-		t.Fatalf("empty page name not rejected:\n%s", m.View().Content)
+	if cmd != nil || m.state != statePickPage {
+		t.Fatalf("enter on empty query: state=%v cmd=%v", m.state, cmd != nil)
 	}
 	for _, r := range "Inbox" {
 		next, _ = m.Update(runeKey(r))
 		m = next.(Model)
+	}
+	if !strings.Contains(m.View().Content, `+ create page "Inbox"`) {
+		t.Fatalf("create row missing after typing:\n%s", m.View().Content)
 	}
 	next, editorTeaCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
@@ -633,7 +612,7 @@ func TestPickViewClipsLongListToTerminalHeightAndFollowsCursor(t *testing.T) {
 		_ = checkView(t, m)
 	}
 	view = checkView(t, m)
-	if m.picker.values[m.picker.cursor] != newPageMarker || !strings.Contains(view, "> + new page…") {
+	if m.picker.values[m.picker.cursor] != "Page 49" || !strings.Contains(view, "> Page 49") {
 		t.Fatalf("last option not selected/rendered:\n%s", view)
 	}
 

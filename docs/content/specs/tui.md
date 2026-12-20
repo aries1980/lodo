@@ -61,10 +61,17 @@ excluded; if none are writable the list stays open with a status message.
 
 1. If more than one writable task source is configured, a picker lists them in
    source order; a single writable source is selected automatically.
-2. A picker lists that source's task lists/pages, excluding the `Time Maps`
-   page. On backends that support page creation (`logseq`, `logseq-db`,
-   `sqlite`) it also offers `+ new page…`; `keep-personal` only offers existing
-   list notes because `CreatePage` there creates a text note.
+2. A searchable picker lists that source's task lists/pages, excluding the
+   `Time Maps` page. Typing filters existing pages case-insensitively (paste
+   works). When the query matches no existing page and the backend supports
+   page creation (`logseq`, `logseq-db`, `sqlite`), it offers
+   `+ create page "<query>"` as the first row; choosing an existing match
+   selects that page, and an existing name typed in another case/whitespace is
+   shown as `exists — Enter to use it` rather than an error. An empty query
+   cannot create a page, and the Time Maps page is rejected with live feedback.
+   `keep-personal` only offers existing list notes because `CreatePage` there
+   creates a text note; backends without page creation never show the create
+   row.
 3. The full block opens in the same `$VISUAL`/`$EDITOR` flow with a `TODO` +
    `duration::` template. Indented `# lodo-tui:` hint lines are stripped on
    return.
@@ -74,7 +81,8 @@ excluded; if none are writable the list stays open with a status message.
    `todo-missing-duration`, `unknown-time-map`, `unknown-dependency`,
    `dependency-cycle`, …) block the save. `unknown-property` stays advisory.
    The new-page name must be non-empty, not the Time Maps page, and unique
-   case-insensitively within the source.
+   case-insensitively within the source; the picker is the first line of
+   defense and `ValidateNew` stays the second.
 5. Saving calls `CreatePage` when the list is new, then `AppendBlock` on the
    selected source, reloads, and selects the new Task. New-page creation is
    retried idempotently if the page already exists. Nothing is written until

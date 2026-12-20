@@ -89,14 +89,3 @@ func (m Model) viewReloadFailed() string {
 		m.st.dim.Render(m.status) + "\n" +
 		m.st.dim.Render("r: retry reload  q: quit")
 }
-
-func (m Model) viewNewPageName() string {
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render("New task list") + "\n")
-	sb.WriteString(m.pageField.View() + "\n")
-	if m.status != "" {
-		sb.WriteString(m.st.err.Render(m.status) + "\n")
-	}
-	sb.WriteString(m.st.dim.Render("enter: create  esc: back"))
-	return sb.String()
-}
