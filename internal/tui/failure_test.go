@@ -225,6 +225,31 @@ func TestRetryNewTaskSavePreservesDestinationAndPageIdempotence(t *testing.T) {
 	}
 }
 
+func TestSpinnerTicksAnimateDuringSaving(t *testing.T) {
+	m := modelForTest(context.Background(), taskDataForFailure(nil), nil)
+	m.selectedID = "task-1"
+	m.state = stateSaving
+	m.setTransientStatus("saving…")
+
+	initCmd := m.Init()
+	if initCmd == nil {
+		t.Fatal("Init returned no spinner tick command")
+	}
+	before := m.spinner.View()
+	next, tickCmd := m.Update(initCmd())
+	saving := next.(Model)
+	if tickCmd == nil {
+		t.Fatal("spinner tick returned no follow-up command")
+	}
+	if saving.spinner.View() == before {
+		t.Fatalf("spinner did not advance on tick: %q", saving.spinner.View())
+	}
+	view := saving.View().Content
+	if !strings.Contains(view, "saving") || !strings.Contains(view, saving.spinner.View()) {
+		t.Fatalf("animated spinner not shown while saving:\n%s", view)
+	}
+}
+
 func TestProgressIndicatorDuringSaveAndReload(t *testing.T) {
 	m := modelForTest(context.Background(), taskDataForFailure(nil), func(context.Context) (Data, error) {
 		return taskDataForFailure(nil), nil

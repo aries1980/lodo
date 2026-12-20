@@ -3,6 +3,8 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"github.com/aries1980/lodo/internal/theme"
 )
 
 func TestBareLodoShowsHelpWhenNonTTY(t *testing.T) {
@@ -30,6 +32,36 @@ func TestBareLodoJSONShowsHelpNotTUI(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "Tasks") && strings.Contains(stdout.String(), "Duration") {
 		t.Fatalf("TUI table must not render for --json:\n%s", stdout.String())
+	}
+}
+
+func TestTUIThemeHonorsColorDisablePolicy(t *testing.T) {
+	old := ttyCheck
+	ttyCheck = func() bool { return true }
+	t.Cleanup(func() { ttyCheck = old })
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+
+	th := theme.For(theme.Monokai)
+	if got := tuiTheme(false, th); got.Concrete || got.Name != th.Name {
+		t.Fatalf("TTY theme = %+v, want %q", got, th.Name)
+	}
+	if got := tuiTheme(true, th); !got.Concrete {
+		t.Fatalf("--disable-colors theme = %+v, want concrete", got)
+	}
+	t.Setenv("NO_COLOR", "1")
+	if got := tuiTheme(false, th); !got.Concrete {
+		t.Fatalf("NO_COLOR theme = %+v, want concrete", got)
+	}
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "dumb")
+	if got := tuiTheme(false, th); !got.Concrete {
+		t.Fatalf("TERM=dumb theme = %+v, want concrete", got)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	ttyCheck = func() bool { return false }
+	if got := tuiTheme(false, th); !got.Concrete {
+		t.Fatalf("non-TTY theme = %+v, want concrete", got)
 	}
 }
 

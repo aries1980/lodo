@@ -442,3 +442,18 @@ func TestHighlightPreservesRaw(t *testing.T) {
 		t.Fatalf("prop key lost:\n%s", out)
 	}
 }
+
+func TestHighlightStylesLowercaseMarkersVerbatim(t *testing.T) {
+	th := theme.For(theme.Monokai)
+	st := stylesFor(th)
+	out := Highlight("todo Write the note\ndoing Do it", th)
+	if !strings.Contains(out, st.todo.Render("todo")) {
+		t.Fatalf("lowercase todo marker not highlighted:\n%s", out)
+	}
+	if !strings.Contains(out, st.doing.Render("doing")) {
+		t.Fatalf("lowercase doing marker not highlighted:\n%s", out)
+	}
+	if strings.Contains(out, "TODO") || strings.Contains(out, "DOING") {
+		t.Fatalf("marker case was rewritten:\n%s", out)
+	}
+}

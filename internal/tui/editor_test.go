@@ -22,6 +22,49 @@ func editorStubModel(t *testing.T, data Data) Model {
 	return modelForTest(context.Background(), data, nil)
 }
 
+func TestSaveCmdNilClientReturnsFailure(t *testing.T) {
+	data := testData()
+	data.GraphOf["task-1"] = "work"
+	data.Sources = []run.Source{{Name: "work", Backend: tasksqlite.Backend, Client: nil}}
+
+	msg, ok := saveCmd(context.Background(), data, "task-1", "TODO Write the note\nduration:: 45m")().(saveFinishedMsg)
+	if !ok {
+		t.Fatal("saveCmd did not return saveFinishedMsg")
+	}
+	if msg.err == nil || !strings.Contains(msg.err.Error(), `no task source for graph "work"`) {
+		t.Fatalf("save error = %v, want missing source error", msg.err)
+	}
+}
+
+func TestNewItemSaveFailsWhenAppendBlockReturnsNil(t *testing.T) {
+	t.Run("existing page", func(t *testing.T) {
+		client := &modelTestClient{appendBlock: func(context.Context, string, string) (*graph.Block, error) {
+			return nil, nil
+		}}
+		data := Data{Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}}}
+		msg := newItemSaveCmd(context.Background(), data, "local", "Inbox", false, "TODO New task\nduration:: 30m")().(saveFinishedMsg)
+		if msg.err == nil || msg.id != "" {
+			t.Fatalf("nil append result = %+v, want failed save", msg)
+		}
+	})
+
+	t.Run("new page", func(t *testing.T) {
+		client := &modelTestClient{
+			createPage: func(_ context.Context, name string) (*graph.Page, error) {
+				return &graph.Page{Name: name}, nil
+			},
+			appendBlock: func(context.Context, string, string) (*graph.Block, error) {
+				return nil, nil
+			},
+		}
+		data := Data{Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: client}}}
+		msg := newItemSaveCmd(context.Background(), data, "local", "Projects", true, "TODO New task\nduration:: 30m")().(saveFinishedMsg)
+		if msg.err == nil || !msg.pageCreated || !strings.Contains(msg.err.Error(), `page "Projects" was created`) {
+			t.Fatalf("nil append on new page = %+v, want page-created failure", msg)
+		}
+	})
+}
+
 func TestUnchangedNewTaskEditorIsCleanCancel(t *testing.T) {
 	appendCalls := 0
 	client := &modelTestClient{appendBlock: func(context.Context, string, string) (*graph.Block, error) {

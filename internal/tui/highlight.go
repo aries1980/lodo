@@ -63,19 +63,13 @@ func Highlight(content string, th theme.Theme) string {
 		upper := strings.ToUpper(strings.TrimSpace(line))
 		switch {
 		case strings.HasPrefix(upper, "TODO "):
-			i := strings.Index(line, "TODO")
-			if i >= 0 {
-				b.WriteString(line[:i] + st.todo.Render("TODO") + highlightInline(line[i+4:], st))
-				b.WriteByte('\n')
-				continue
-			}
+			b.WriteString(lead + st.todo.Render(trimmed[:4]) + highlightInline(trimmed[4:], st))
+			b.WriteByte('\n')
+			continue
 		case strings.HasPrefix(upper, "DOING "):
-			i := strings.Index(strings.ToUpper(line), "DOING")
-			if i >= 0 {
-				b.WriteString(line[:i] + st.doing.Render("DOING") + highlightInline(line[i+5:], st))
-				b.WriteByte('\n')
-				continue
-			}
+			b.WriteString(lead + st.doing.Render(trimmed[:5]) + highlightInline(trimmed[5:], st))
+			b.WriteByte('\n')
+			continue
 		case strings.HasPrefix(upper, "DONE ") || strings.HasPrefix(upper, "CANCELLED "):
 			b.WriteString(st.done.Render(highlightInline(line, st)))
 			b.WriteByte('\n')

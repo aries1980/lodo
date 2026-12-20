@@ -162,10 +162,26 @@ func (m Model) viewTask() string {
 	sb.WriteString(m.st.title.Render(fitWidth(header, width)) + "\n")
 	sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("page: %s  graph: %s", page, graph), width)) + "\n")
 	sb.WriteString(m.viewport.View() + "\n")
+	sb.WriteString(m.resolvedFooter())
 	if line := m.statusLine(); line != "" {
 		sb.WriteString(line + "\n")
 	}
-	sb.WriteString(m.footerLine([]string{"esc: back", "e: edit", "c: complete", "d: delete", "r: reload", "q: quit", "n: new", "?: help"}))
+	sb.WriteString(m.footerLine([]string{"esc/q: back to list", "e: edit", "c: complete", "d: delete", "r: reload", "n: new", "?: help"}))
+	return sb.String()
+}
+
+func (m Model) resolvedFooter() string {
+	footer := footerFor(m.selectedID, &m.data)
+	if footer == "" {
+		return ""
+	}
+	var sb strings.Builder
+	for line := range strings.SplitSeq(strings.TrimSpace(footer), "\n") {
+		if line == "" {
+			continue
+		}
+		sb.WriteString(fitWidth(line, m.lineWidth()) + "\n")
+	}
 	return sb.String()
 }
 
@@ -323,7 +339,6 @@ func (m Model) viewHelp() string {
 			"up/down/j/k: scroll",
 			"pgup/pgdn: page",
 			"?: help",
-			"q: quit",
 		)
 	case statePickSource, statePickPage, stateFixMap:
 		title = "Help — Picker"

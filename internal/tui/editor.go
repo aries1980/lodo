@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -133,19 +134,13 @@ func editorCmdFor(req editorRequest) (string, tea.Cmd) {
 
 func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
 	return func() tea.Msg {
-		graph := data.GraphOf[id]
-		var found bool
-		for _, s := range data.Sources {
-			if s.Name == graph {
-				if err := s.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
-					return saveFinishedMsg{id: id, content: content, err: err}
-				}
-				found = true
-				break
-			}
+		graphName := data.GraphOf[id]
+		source, found := findSource(data, graphName)
+		if !found || source.Client == nil {
+			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graphName)}
 		}
-		if !found {
-			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graph)}
+		if err := source.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
+			return saveFinishedMsg{id: id, content: content, err: err}
 		}
 		return saveFinishedMsg{id: id, content: content}
 	}
@@ -168,17 +163,16 @@ func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, cre
 			}
 		}
 		block, err := source.Client.AppendBlock(ctx, page, content)
+		if err == nil && block == nil {
+			err = errors.New("backend returned no block")
+		}
 		if err != nil {
 			if pageCreated {
 				err = fmt.Errorf("page %q was created, but appending the task failed: %w", page, err)
 			}
 			return saveFinishedMsg{content: content, err: err, pageCreated: pageCreated}
 		}
-		id := ""
-		if block != nil {
-			id = block.UUID
-		}
-		return saveFinishedMsg{id: id, content: content, pageCreated: pageCreated}
+		return saveFinishedMsg{id: block.UUID, content: content, pageCreated: pageCreated}
 	}
 }
 

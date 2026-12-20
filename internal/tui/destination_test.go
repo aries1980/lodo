@@ -39,6 +39,44 @@ func destinationModel(t *testing.T, tasks []model.Task, pageOf map[string]string
 	return m
 }
 
+func viewOriginNewTaskModel(t *testing.T, editor func(editorRequest) (string, tea.Cmd)) Model {
+	t.Helper()
+	data := Data{
+		Sources: []run.Source{{Name: "local", Backend: tasksqlite.Backend, Client: &modelTestClient{}}},
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", "Inbox", "Projects", "Time Maps"),
+		},
+		Tasks:        []model.Task{{ID: "task-1", Text: "View task", Graph: "local", Duration: 30 * time.Minute}},
+		PageOf:       map[string]string{"task-1": "Projects"},
+		Blocks:       map[string]*graph.Block{"task-1": {UUID: "task-1", Content: "TODO View task\nduration:: 30m"}},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	m.state = stateView
+	m.selectedID = "task-1"
+	m.selectedTask = data.Tasks[0]
+	m.refreshTaskView()
+	m.ops.editor = editor
+	return m
+}
+
+func launchNewTaskFromView(t *testing.T, m Model) Model {
+	t.Helper()
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage {
+		t.Fatalf("state after n = %v, want pick-page", m.state)
+	}
+	next, editorCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if editorCmd == nil {
+		t.Fatal("new task editor not launched")
+	}
+	next, _ = m.Update(editorCmd())
+	return next.(Model)
+}
+
 func TestNewTaskPreselectsSelectedTaskSourceAndPage(t *testing.T) {
 	m := destinationModel(t,
 		[]model.Task{{ID: "task-1", Text: "Selected task", Graph: "work", Duration: 30 * time.Minute}},
@@ -123,6 +161,64 @@ func TestNewTaskFromViewIsAllowedAndPreselects(t *testing.T) {
 	m = next.(Model)
 	if m.state != stateView || m.selectedID != "task-1" {
 		t.Fatalf("cancel new from view: state=%v selected=%q", m.state, m.selectedID)
+	}
+}
+
+func TestNewTaskFromViewUnchangedEditorReturnsToView(t *testing.T) {
+	path := writeTempTask(t, newItemTemplate+"\n# lodo-tui: new task hint\n")
+	m := viewOriginNewTaskModel(t, func(req editorRequest) (string, tea.Cmd) {
+		return path, func() tea.Msg {
+			return editorFinishedMsg{id: req.id, path: path, create: req.create}
+		}
+	})
+	got := launchNewTaskFromView(t, m)
+	if got.state != stateView || got.selectedID != "task-1" || got.creating {
+		t.Fatalf("unchanged new from view: state=%v selected=%q creating=%v", got.state, got.selectedID, got.creating)
+	}
+	if !strings.Contains(got.View().Content, "View task") {
+		t.Fatalf("restored view lost task content:\n%s", got.View().Content)
+	}
+}
+
+func TestNewTaskFromViewDiscardReturnsToView(t *testing.T) {
+	path := writeTempTask(t, "TODO Broken task\nduration:: banana")
+	m := viewOriginNewTaskModel(t, func(req editorRequest) (string, tea.Cmd) {
+		return path, func() tea.Msg {
+			return editorFinishedMsg{id: req.id, path: path, create: req.create}
+		}
+	})
+	invalid := launchNewTaskFromView(t, m)
+	if invalid.state != stateInvalid || !invalid.creating || invalid.selectedID != "task-1" {
+		t.Fatalf("invalid new from view: state=%v creating=%v selected=%q", invalid.state, invalid.creating, invalid.selectedID)
+	}
+	next, _ := invalid.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	got := next.(Model)
+	if got.state != stateView || got.selectedID != "task-1" || got.creating {
+		t.Fatalf("discard new from view: state=%v selected=%q creating=%v", got.state, got.selectedID, got.creating)
+	}
+	if !strings.Contains(got.View().Content, "View task") {
+		t.Fatalf("restored view lost task content:\n%s", got.View().Content)
+	}
+}
+
+func TestNewTaskFromViewEditorFailureDiscardReturnsToView(t *testing.T) {
+	path := writeTempTask(t, "TODO Changed task\nduration:: 30m")
+	m := viewOriginNewTaskModel(t, func(req editorRequest) (string, tea.Cmd) {
+		return path, func() tea.Msg {
+			return editorFinishedMsg{id: req.id, path: path, err: errors.New("crashed"), create: req.create}
+		}
+	})
+	failed := launchNewTaskFromView(t, m)
+	if failed.state != stateEditorFailed || !failed.creating || failed.selectedID != "task-1" {
+		t.Fatalf("editor failure new from view: state=%v creating=%v selected=%q", failed.state, failed.creating, failed.selectedID)
+	}
+	next, _ := failed.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	got := next.(Model)
+	if got.state != stateView || got.selectedID != "task-1" || got.creating {
+		t.Fatalf("discard failure from view: state=%v selected=%q creating=%v", got.state, got.selectedID, got.creating)
+	}
+	if !strings.Contains(got.View().Content, "View task") {
+		t.Fatalf("restored view lost task content:\n%s", got.View().Content)
 	}
 }
 

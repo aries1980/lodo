@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aries1980/lodo/internal/model"
+	"github.com/aries1980/lodo/internal/resolve"
 )
 
 func TestHelpOverlayTogglesAndListsKeysForCurrentState(t *testing.T) {
@@ -57,10 +58,13 @@ func TestHelpOverlayTogglesAndListsKeysForCurrentState(t *testing.T) {
 	next, _ = m.Update(runeKey('?'))
 	m = next.(Model)
 	view = m.View().Content
-	for _, want := range []string{"Help — Task view", "e: edit", "n: new task", "r: reload", "esc/q: back"} {
+	for _, want := range []string{"Help — Task view", "e: edit", "n: new task", "r: reload", "esc/q: back to list"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view help missing %q:\n%s", want, view)
 		}
+	}
+	if strings.Contains(view, "q: quit") {
+		t.Fatalf("view help labels q as quit:\n%s", view)
 	}
 	next, _ = m.Update(runeKey('?'))
 	m = next.(Model)
@@ -86,6 +90,73 @@ func TestHelpOverlayTogglesAndListsKeysForCurrentState(t *testing.T) {
 	failed = next.(Model)
 	if view := failed.View().Content; !strings.Contains(view, "Help — Save failed") || !strings.Contains(view, "s/ctrl+s: retry save") {
 		t.Fatalf("save failure help:\n%s", view)
+	}
+}
+
+func TestViewFooterLabelsQAsBackToList(t *testing.T) {
+	data := testData()
+	data.Tasks = []model.Task{{ID: "task-1", Text: "Write the note", Duration: 30 * time.Minute}}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	lines := strings.Split(m.View().Content, "\n")
+	footer := lines[len(lines)-1]
+	if !strings.Contains(footer, "esc/q: back to list") {
+		t.Fatalf("view footer missing back hint: %q", footer)
+	}
+	if strings.Contains(footer, "q: quit") {
+		t.Fatalf("view footer labels q as quit: %q", footer)
+	}
+}
+
+func TestResolvedPropertiesStayInStickyViewFooter(t *testing.T) {
+	deadline := model.CivilDate{Year: 2026, Month: 12, Day: 31}
+	data := testData()
+	data.Tasks = []model.Task{{
+		ID: "task-1", Text: "Long task", Graph: "work",
+		Duration: 45 * time.Minute, TimeMaps: []string{"deep-work"},
+		Priority: model.PriorityA, Deadline: &deadline,
+	}}
+	data.PageOf = map[string]string{"task-1": "2026-01-01"}
+	data.GraphOf = map[string]string{"task-1": "work"}
+	data.Provenance = map[string]resolve.TaskProvenance{
+		"task-1": {TaskID: "task-1", Properties: []resolve.PropertyProvenance{{
+			Property: "time-map", Value: "deep-work", Source: "page", SourceID: "2026-01-01", Inherited: true,
+		}}},
+	}
+	data.Blocks["task-1"].Content = "TODO Long task\n" + strings.Repeat("task line content\n", 40) + "duration:: 45m"
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+
+	view := m.View().Content
+	for _, want := range []string{
+		"-- resolved --",
+		"duration: 45m",
+		"time-map: deep-work",
+		"priority: A",
+		"deadline: 2026-12-31",
+		"time-map: deep-work (inherited page 2026-01-01)",
+	} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("sticky resolved footer missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(m.viewport.View(), "-- resolved --") {
+		t.Fatalf("resolved properties are inside scrollable viewport:\n%s", m.viewport.View())
+	}
+
+	m.viewport.GotoBottom()
+	view = m.View().Content
+	if !strings.Contains(view, "-- resolved --") || !strings.Contains(view, "deadline: 2026-12-31") {
+		t.Fatalf("resolved footer scrolled away:\n%s", view)
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > 80 {
+			t.Fatalf("view line width %d > 80: %q", w, line)
+		}
 	}
 }
 

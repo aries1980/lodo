@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/aries1980/lodo/internal/theme"
 	"github.com/aries1980/lodo/internal/tui"
 )
 
@@ -17,6 +18,16 @@ func isTTY(f *os.File) bool {
 		return false
 	}
 	return st.Mode()&os.ModeCharDevice != 0
+}
+
+func tuiTheme(disableColors bool, th theme.Theme) theme.Theme {
+	if th.Concrete {
+		return th
+	}
+	if disableColors || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" || !ttyCheck() {
+		return theme.For(theme.Concrete)
+	}
+	return th
 }
 
 func runTUI(ctx context.Context, opts *options, ov configOverrides) error {
@@ -33,7 +44,7 @@ func runTUI(ctx context.Context, opts *options, ov configOverrides) error {
 	reload := func(ctx context.Context) (tui.Data, error) {
 		return tui.Load(ctx, cmd.cfg, cmd.sources)
 	}
-	if err := tui.RunProgram(ctx, data, reload, cmd.theme); err != nil {
+	if err := tui.RunProgram(ctx, data, reload, tuiTheme(opts.disableColors, cmd.theme)); err != nil {
 		return fail(err)
 	}
 	cmd.finish(nil)

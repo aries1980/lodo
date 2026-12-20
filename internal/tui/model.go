@@ -173,7 +173,7 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 }
 
 func (m Model) Init() tea.Cmd {
-	return nil
+	return m.spinner.Tick
 }
 
 func (m Model) taskAtCursor() (model.Task, string, bool) {
@@ -534,7 +534,6 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	m.newPage = page
 	m.newPageNew = newPage
 	m.creating = true
-	m.selectedID = ""
 	m.state = stateList
 	m.clearStatus()
 	m.lastSource = m.newSource
@@ -680,10 +679,10 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 		}
 		m.state = stateEditorFailed
 		m.failure = failureEditor
-		m.selectedID = msg.id
 		if msg.create {
 			m.creating = true
-			m.selectedID = ""
+		} else {
+			m.selectedID = msg.id
 		}
 		if changed {
 			if msg.create {
@@ -719,8 +718,14 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 		m.issues = nil
 		m.clearStatus()
 		if msg.create {
+			origin := m.newItemOrigin
 			m.resetNewItem()
 			m.editedContent = ""
+			if origin == stateView && m.selectedID != "" {
+				m.state = stateView
+				m.refreshTaskView()
+				return m, nil
+			}
 			m.state = stateList
 			return m, nil
 		}
@@ -756,8 +761,7 @@ func (m Model) taskExists(id string) bool {
 }
 
 func (m *Model) refreshTaskView() {
-	content := Highlight(m.rawContent(m.selectedID), m.th) + footerFor(m.selectedID, &m.data)
-	m.viewport.SetContent(content)
+	m.viewport.SetContent(Highlight(m.rawContent(m.selectedID), m.th))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -913,6 +917,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, nil
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
 	}
 	if m.state == stateList {
 		var cmd tea.Cmd
@@ -1026,9 +1034,9 @@ func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
 	if m.creating {
 		origin := m.newItemOrigin
 		m.resetNewItem()
-		m.selectedID = ""
-		if origin == stateView {
+		if origin == stateView && m.selectedID != "" {
 			m.state = stateView
+			m.refreshTaskView()
 			return *m, nil
 		}
 		m.state = stateList
@@ -1110,8 +1118,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.selectedID = id
 			m.selectedTask = t
 			m.state = stateView
-			content := Highlight(m.rawContent(id), m.th) + footerFor(id, &m.data)
-			m.viewport.SetContent(content)
+			m.refreshTaskView()
 			m.viewport.GotoTop()
 			return m, nil
 		case "e":
