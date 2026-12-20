@@ -648,13 +648,13 @@ func TestPickViewRendersShortListUnchanged(t *testing.T) {
 	if strings.Contains(view, "more") || strings.Contains(view, "↑") || strings.Contains(view, "↓") {
 		t.Fatalf("short list should not show scroll indicators:\n%s", view)
 	}
-	for _, want := range []string{"Select task list", "> Work", "  Home", "enter: select"} {
+	for _, want := range []string{"Select task list", "New task -> keep / Work", "> Work", "  Home", "enter: select"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("short list view missing %q:\n%s", want, view)
 		}
 	}
-	if got := len(strings.Split(view, "\n")); got != 4 {
-		t.Fatalf("short list pick view has %d lines, want 4:\n%s", got, view)
+	if got := len(strings.Split(view, "\n")); got != 5 {
+		t.Fatalf("short list pick view has %d lines, want 5:\n%s", got, view)
 	}
 }
 

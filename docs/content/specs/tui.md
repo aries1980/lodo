@@ -54,10 +54,18 @@ cannot proceed against stale data.
 
 ## New (`n`)
 
-`n` creates one top-level Task in a chosen backend that supports appending
-task blocks (`logseq`, `logseq-db`, `sqlite`, `keep-personal`). Sources with
-other backends (`keep-workspace` or unknown ids) are not writable and are
-excluded; if none are writable the list stays open with a status message.
+`n` (available from the list and view states) creates one top-level Task in a
+chosen backend that supports appending task blocks (`logseq`, `logseq-db`,
+`sqlite`, `keep-personal`). Sources with other backends (`keep-workspace` or
+unknown ids) are not writable and are excluded; if none are writable the current
+screen stays open with a status message.
+
+The flow remembers the last source/page used in the session and preselects it,
+but prefers the source and page of the selected Task when that source is
+writable; pickers still appear with the cursor on the preselected row. A
+breadcrumb (`New task -> <source> / <page>`) is shown on new-task picker,
+validation, time-map fix, and save-failure screens whenever the destination is
+known.
 
 1. If more than one writable task source is configured, a picker lists them in
    source order; a single writable source is selected automatically.
@@ -73,8 +81,8 @@ excluded; if none are writable the list stays open with a status message.
    creates a text note; backends without page creation never show the create
    row.
 3. The full block opens in the same `$VISUAL`/`$EDITOR` flow with a `TODO` +
-   `duration::` template. Indented `# lodo-tui:` hint lines are stripped on
-   return.
+   `duration::` template and a `# lodo-tui: new task in <source> / <page>` hint
+   line. Indented `# lodo-tui:` hint lines are stripped on return.
 4. The new block is validated before any write with the same in-graph overlay
    and `resolve` rerun as an edit: it must remain a `TODO`/`DOING` Task with
    a positive `duration::`, and issues naming it (`bad-property-value`,
@@ -84,9 +92,10 @@ excluded; if none are writable the list stays open with a status message.
    case-insensitively within the source; the picker is the first line of
    defense and `ValidateNew` stays the second.
 5. Saving calls `CreatePage` when the list is new, then `AppendBlock` on the
-   selected source, reloads, and selects the new Task. New-page creation is
-   retried idempotently if the page already exists. Nothing is written until
-   the editor save passes validation; `esc` discards.
+   selected source, reloads, and selects the new Task, showing feedback naming
+   the Task and destination (e.g. `Added "Write report" to Work / Inbox`).
+   New-page creation is retried idempotently if the page already exists.
+   Nothing is written until the editor save passes validation; `esc` discards.
 
 ## View (`enter`)
 
@@ -95,8 +104,9 @@ viewport with syntax highlighting layered on, never transformed: `**bold**`,
 `` `code` ``, `[[links]]`, `((uuid))` block refs and `key:: value` property
 lines stay verbatim, only colorized. A footer shows the resolved effective
 properties (duration, Time Maps, priority, deadline) and marks inherited
-values with their source. Viewing is read-only: no calendar, store, or backend
-I/O.
+values with their source. Keys: `e` edits, `n` starts a new Task, `r` reloads,
+`q`/`esc` returns to the list. Viewing is read-only: no calendar, store, or
+backend I/O.
 
 ## Edit (`e`)
 

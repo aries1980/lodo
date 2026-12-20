@@ -182,6 +182,9 @@ func (p pickerState) selectedValue() (string, bool) {
 
 func (m Model) pickerBaseLines() int {
 	lines := 2 // title and footer
+	if m.pickerBreadcrumb() != "" {
+		lines++
+	}
 	if m.picker.query != "" {
 		lines++
 	}
@@ -219,8 +222,9 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 	if n <= avail {
 		return 0, n, false, false
 	}
+	canIndicate := avail >= 3
 	indicatorLines := 0
-	if avail >= 3 {
+	if canIndicate {
 		indicatorLines = 2
 	}
 	win := avail - indicatorLines
@@ -238,6 +242,9 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 	if end > n {
 		end = n
 	}
+	if !canIndicate {
+		return start, end, false, false
+	}
 	return start, end, start > 0, end < n
 }
 
@@ -246,6 +253,9 @@ func (m Model) pickerView() string {
 	start, end, moreAbove, moreBelow := m.pickWindow()
 	var sb strings.Builder
 	sb.WriteString(m.st.title.Render(m.picker.title) + "\n")
+	if crumb := m.pickerBreadcrumb(); crumb != "" {
+		sb.WriteString(m.st.dim.Render(crumb) + "\n")
+	}
 	if m.picker.query != "" {
 		sb.WriteString(m.st.dim.Render(fmt.Sprintf("Filter: %s  (%d of %d)", m.picker.query, len(entries), len(m.picker.options))) + "\n")
 	}

@@ -16,6 +16,7 @@ type editorRequest struct {
 	id      string
 	content string
 	create  bool
+	target  string
 }
 
 type editorFunc func(editorRequest) (string, tea.Cmd)
@@ -30,7 +31,7 @@ type ioOps struct {
 func defaultIOOps() ioOps {
 	return ioOps{
 		editor: func(req editorRequest) (string, tea.Cmd) {
-			return editorCmdWith(req.id, req.content, req.create)
+			return editorCmdFor(req)
 		},
 		fetchBlock: fetchBlockContent,
 		saveEdited: saveCmd,
@@ -78,21 +79,24 @@ func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool,
 	return content, foundBlock, nil
 }
 
-func editorCmdWith(id, content string, create bool) (string, tea.Cmd) {
+func editorCmdFor(req editorRequest) (string, tea.Cmd) {
 	tmp, err := os.CreateTemp("", "lodo-*.md")
 	if err != nil {
 		return "", func() tea.Msg {
-			return editorFinishedMsg{id: id, err: err, create: create}
+			return editorFinishedMsg{id: req.id, err: err, create: req.create}
 		}
 	}
 	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
-	if create {
+	if req.create {
 		hint = "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
+		if req.target != "" {
+			hint = "# lodo-tui: new task in " + req.target + "\n" + hint
+		}
 	}
-	if _, err := tmp.WriteString(content + "\n\n" + hint); err != nil {
+	if _, err := tmp.WriteString(req.content + "\n\n" + hint); err != nil {
 		_ = tmp.Close()
 		return tmp.Name(), func() tea.Msg {
-			return editorFinishedMsg{id: id, path: tmp.Name(), err: err, create: create}
+			return editorFinishedMsg{id: req.id, path: tmp.Name(), err: err, create: req.create}
 		}
 	}
 	_ = tmp.Close()
@@ -106,7 +110,7 @@ func editorCmdWith(id, content string, create bool) (string, tea.Cmd) {
 	}
 	cmd := exec.Command("sh", "-c", editor+" \"$1\"", "lodo-tui-sh", path)
 	return path, tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return editorFinishedMsg{id: id, path: path, err: err, create: create}
+		return editorFinishedMsg{id: req.id, path: path, err: err, create: req.create}
 	})
 }
 

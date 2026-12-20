@@ -76,6 +76,11 @@ type staleWriteMsg struct {
 	found   bool
 }
 
+type addedFeedback struct {
+	destination  string
+	fallbackText string
+}
+
 type Model struct {
 	data            Data
 	ctx             context.Context
@@ -113,6 +118,12 @@ type Model struct {
 	conflictMissing bool
 	reloadOrigin    state
 	reloadAfterSave bool
+	lastSource      string
+	lastPage        string
+	newPrefSource   string
+	newPrefPage     string
+	newItemOrigin   state
+	added           *addedFeedback
 	th              theme.Theme
 	st              styles
 }
@@ -268,12 +279,130 @@ func (m *Model) resetNewItem() {
 	m.newSource = ""
 	m.newPage = ""
 	m.newPageNew = false
+	m.newPrefSource = ""
+	m.newPrefPage = ""
 	m.picker.reset()
 }
 
+func (m Model) selectedTaskForDestination() (model.Task, bool) {
+	if m.state == stateView || m.state == stateList {
+		if m.selectedID != "" {
+			for _, t := range m.data.Tasks {
+				if t.ID == m.selectedID {
+					return t, true
+				}
+			}
+		}
+	}
+	if t, _, ok := m.taskAtCursor(); ok {
+		return t, true
+	}
+	return model.Task{}, false
+}
+
+func (m Model) sourceIsWritable(name string) bool {
+	for _, s := range writableTaskSources(m.data) {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (m Model) pageForDestination(source, page string) (string, bool) {
+	if page == "" {
+		return "", false
+	}
+	input, ok := m.data.Inputs[source]
+	if !ok {
+		return "", false
+	}
+	timeMapsPage := m.data.TimeMapsPage
+	if timeMapsPage == "" {
+		timeMapsPage = input.TimeMapsPage
+	}
+	canonical, exists := canonicalPageName(input, page)
+	if !exists || isTimeMapsPageName(canonical, timeMapsPage) {
+		return "", false
+	}
+	return canonical, true
+}
+
+func (m Model) preferredDestination() (source, page string) {
+	if t, ok := m.selectedTaskForDestination(); ok && m.sourceIsWritable(t.Graph) {
+		if p, ok := m.pageForDestination(t.Graph, m.data.PageOf[t.ID]); ok {
+			return t.Graph, p
+		}
+		return t.Graph, ""
+	}
+	if m.lastSource != "" && m.sourceIsWritable(m.lastSource) {
+		if p, ok := m.pageForDestination(m.lastSource, m.lastPage); ok {
+			return m.lastSource, p
+		}
+		return m.lastSource, ""
+	}
+	return "", ""
+}
+
+func (m Model) destinationSourceLabel(source string) string {
+	if s, ok := findSource(m.data, source); ok {
+		return sourceLabel(s)
+	}
+	if strings.TrimSpace(source) != "" {
+		return source
+	}
+	return "default"
+}
+
+func (m Model) destinationLabel() string {
+	if m.newSource == "" && m.newPage == "" {
+		return ""
+	}
+	source := m.destinationSourceLabel(m.newSource)
+	if m.newPage == "" {
+		return source
+	}
+	return source + " / " + m.newPage
+}
+
+func (m Model) newTaskBreadcrumb() string {
+	if m.newSource == "" && m.newPage == "" {
+		return ""
+	}
+	dest := m.destinationLabel()
+	if m.newPage == "" {
+		dest += " / …"
+	}
+	return "New task -> " + dest
+}
+
+func taskTitleFromContent(content string) string {
+	clean := cleanNewContent(content)
+	marker := inferMarker(clean)
+	for line := range strings.SplitSeq(clean, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || isPropLine(trimmed) || strings.HasPrefix(trimmed, "# lodo-tui:") {
+			continue
+		}
+		if marker != "" && len(trimmed) >= len(marker) && strings.EqualFold(trimmed[:len(marker)], marker) {
+			trimmed = strings.TrimSpace(trimmed[len(marker):])
+		}
+		return trimmed
+	}
+	return ""
+}
+
 func (m *Model) startNewItem() {
+	origin := m.newItemOrigin
+	if m.state == stateList || m.state == stateView {
+		origin = m.state
+	}
+	prefSource, prefPage := m.preferredDestination()
 	m.status = ""
 	m.resetNewItem()
+	m.newItemOrigin = origin
+	m.newPrefSource = prefSource
+	m.newPrefPage = prefPage
 	sources := writableTaskSources(m.data)
 	if len(sources) == 0 {
 		if len(m.data.Sources) == 0 {
@@ -289,11 +418,15 @@ func (m *Model) startNewItem() {
 	}
 	labels := make([]string, 0, len(sources))
 	values := make([]string, 0, len(sources))
-	for _, s := range sources {
+	cursor := 0
+	for i, s := range sources {
 		labels = append(labels, sourceLabel(s))
 		values = append(values, s.Name)
+		if prefSource != "" && s.Name == prefSource {
+			cursor = i
+		}
 	}
-	m.picker.set("Select task backend", labels, values, 0, "enter: select  esc: back  q: quit")
+	m.picker.set("Select task backend", labels, values, cursor, "enter: select  esc: back  q: quit")
 	m.state = statePickSource
 }
 
@@ -330,7 +463,16 @@ func (m *Model) chooseSource(name string) {
 		m.status = fmt.Sprintf("no task lists in %s", label)
 		return
 	}
-	m.picker.set("Select task list", labels, values, 0, "enter: select  esc: back  q: quit")
+	cursor := 0
+	if name == m.newPrefSource && m.newPrefPage != "" {
+		for i, v := range values {
+			if strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(m.newPrefPage)) {
+				cursor = i
+				break
+			}
+		}
+	}
+	m.picker.set("Select task list", labels, values, cursor, "enter: select  esc: back  q: quit")
 	m.picker.creatable = creatable
 	m.picker.timeMapsPage = timeMapsPage
 	m.state = statePickPage
@@ -348,8 +490,11 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	m.selectedID = ""
 	m.state = stateList
 	m.status = ""
+	m.lastSource = m.newSource
+	m.lastPage = page
 	m.editedContent = newItemTemplate
-	return m.launchEditor(editorRequest{content: newItemTemplate, create: true}, stateList)
+	target := m.destinationLabel()
+	return m.launchEditor(editorRequest{content: newItemTemplate, create: true, target: target}, stateList)
 }
 
 func (m *Model) cleanupEditorFile(path string) {
@@ -580,6 +725,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.creating {
 			m.selectedID = msg.id
+			m.added = &addedFeedback{
+				destination:  m.destinationLabel(),
+				fallbackText: taskTitleFromContent(msg.content),
+			}
 		}
 		m.state = stateSaving
 		m.status = "reloading…"
@@ -604,9 +753,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyTableLayout()
 		m.refreshList(m.selectedID)
 		if m.reloadAfterSave {
+			added := m.added
+			m.added = nil
 			m.resetNewItem()
 			m.state = stateList
 			m.status = "saved."
+			if added != nil {
+				text := added.fallbackText
+				for _, t := range msg.data.Tasks {
+					if t.ID == m.selectedID {
+						text = t.Text
+						break
+					}
+				}
+				m.status = fmt.Sprintf("Added %q to %s", text, added.destination)
+			}
 			m.editedContent = ""
 			m.issues = nil
 			m.clearConflict()
@@ -705,22 +866,42 @@ func saveHints() string {
 	return "s/ctrl+s: retry save  e: re-edit  esc: discard"
 }
 
-func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
+func (m *Model) cancelNewItemFlow() (tea.Model, tea.Cmd) {
+	origin := m.newItemOrigin
+	m.resetNewItem()
+	if origin == stateView && m.selectedID != "" {
+		m.state = stateView
+		m.refreshTaskView()
+		return *m, nil
+	}
 	m.state = stateList
+	m.status = ""
+	return *m, nil
+}
+
+func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
 	m.editedContent = ""
 	m.issues = nil
 	m.status = ""
 	m.clearConflict()
 	if m.creating {
+		origin := m.newItemOrigin
 		m.resetNewItem()
 		m.selectedID = ""
+		if origin == stateView {
+			m.state = stateView
+			return *m, nil
+		}
+		m.state = stateList
+		return *m, nil
 	}
+	m.state = stateList
 	return *m, nil
 }
 
 func (m Model) editorRequestForDraft() editorRequest {
 	if m.creating {
-		return editorRequest{content: m.editedContent, create: true}
+		return editorRequest{content: m.editedContent, create: true, target: m.destinationLabel()}
 	}
 	return editorRequest{id: m.selectedID, content: m.editedContent}
 }
@@ -808,6 +989,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.state = stateSaving
 			m.status = "reloading…"
 			return m, reloadCmd(m.ctx, m.reload)
+		case "n":
+			m.startNewItem()
+			return m, nil
 		case "ctrl+c":
 			return m.quit()
 		default:
@@ -969,13 +1153,9 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.startNewItem()
 				return m, nil
 			}
-			m.resetNewItem()
-			m.state = stateList
-			m.status = ""
+			return m.cancelNewItemFlow()
 		default:
-			m.resetNewItem()
-			m.state = stateList
-			m.status = ""
+			return m.cancelNewItemFlow()
 		}
 		return m, nil
 	case "ctrl+u":

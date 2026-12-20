@@ -38,9 +38,43 @@ func (m Model) viewTask() string {
 	return m.st.title.Render("Task") + "\n" + m.viewport.View() + "\n" + help
 }
 
+func (m Model) breadcrumbLine() string {
+	crumb := m.newTaskBreadcrumb()
+	if crumb == "" {
+		return ""
+	}
+	return m.st.dim.Render(crumb) + "\n"
+}
+
+func (m Model) pickerBreadcrumb() string {
+	switch m.state {
+	case statePickSource:
+		source := "…"
+		if m.picker.cursor >= 0 && m.picker.cursor < len(m.picker.options) {
+			source = m.picker.options[m.picker.cursor]
+		}
+		return "New task -> " + source + " / …"
+	case statePickPage:
+		source := m.destinationSourceLabel(m.newSource)
+		page := "…"
+		if val, ok := m.picker.selectedValue(); ok {
+			if val == newPageMarker {
+				if q := strings.TrimSpace(m.picker.query); q != "" {
+					page = q
+				}
+			} else {
+				page = val
+			}
+		}
+		return "New task -> " + source + " / " + page
+	default:
+		return m.newTaskBreadcrumb()
+	}
+}
+
 func (m Model) viewInvalid() string {
 	help := m.st.dim.Render(validationHints(m.issues) + "  q: quit")
-	return m.st.err.Render("Validation failed — save blocked") + "\n" + m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render("Validation failed — save blocked") + "\n" + m.viewport.View() + "\n" + help
 }
 
 func (m Model) viewEditorFailed() string {
@@ -49,7 +83,7 @@ func (m Model) viewEditorFailed() string {
 		detail = m.status + "\n"
 	}
 	help := m.st.dim.Render(editorHints() + "  q: quit")
-	return m.st.err.Render("Editor failed") + "\n" + detail + m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render("Editor failed") + "\n" + detail + m.viewport.View() + "\n" + help
 }
 
 func (m Model) viewSaveFailed() string {
@@ -58,7 +92,7 @@ func (m Model) viewSaveFailed() string {
 		detail = m.status + "\n"
 	}
 	help := m.st.dim.Render(saveHints() + "  q: quit")
-	return m.st.err.Render("Save failed") + "\n" + detail + m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render("Save failed") + "\n" + detail + m.viewport.View() + "\n" + help
 }
 
 func (m Model) viewConflict() string {
