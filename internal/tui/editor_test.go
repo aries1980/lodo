@@ -129,7 +129,7 @@ func TestEditorNonZeroExitPreservesChangedDraftAndReopens(t *testing.T) {
 	if saveCmd != nil || updateCalls != 0 {
 		t.Fatalf("failed editor wrote: saveCmd=%v updates=%d", saveCmd != nil, updateCalls)
 	}
-	if got.state != stateInvalid || got.failure != failureEditor {
+	if got.state != stateEditorFailed || got.failure != failureEditor {
 		t.Fatalf("state=%v failure=%v, want editor failure", got.state, got.failure)
 	}
 	if !strings.Contains(got.editedContent, "Write revised") || !strings.Contains(got.editedContent, "duration:: 45m") {
@@ -181,7 +181,7 @@ func TestNewTaskEditorFailurePreservesChangedDraftAndReopens(t *testing.T) {
 	}
 	next, _ = m.Update(cmd())
 	got := next.(Model)
-	if got.state != stateInvalid || got.failure != failureEditor || !got.creating {
+	if got.state != stateEditorFailed || got.failure != failureEditor || !got.creating {
 		t.Fatalf("state=%v failure=%v creating=%v", got.state, got.failure, got.creating)
 	}
 	if !strings.Contains(got.editedContent, "Recovered task") {

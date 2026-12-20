@@ -23,16 +23,30 @@ func (m Model) viewTask() string {
 }
 
 func (m Model) viewInvalid() string {
-	help := m.st.dim.Render(issueHints(m.issues) + "  q: quit")
-	title := m.status
-	if title == "" {
-		title = "Validation blocked save"
+	help := m.st.dim.Render(validationHints(m.issues) + "  q: quit")
+	return m.st.err.Render("Validation failed — save blocked") + "\n" + m.viewport.View() + "\n" + help
+}
+
+func (m Model) viewEditorFailed() string {
+	detail := ""
+	if m.status != "" {
+		detail = m.status + "\n"
 	}
-	return m.st.err.Render(title) + "\n" + m.viewport.View() + "\n" + help
+	help := m.st.dim.Render(editorHints() + "  q: quit")
+	return m.st.err.Render("Editor failed") + "\n" + detail + m.viewport.View() + "\n" + help
+}
+
+func (m Model) viewSaveFailed() string {
+	detail := ""
+	if m.status != "" {
+		detail = m.status + "\n"
+	}
+	help := m.st.dim.Render(saveHints() + "  q: quit")
+	return m.st.err.Render("Save failed") + "\n" + detail + m.viewport.View() + "\n" + help
 }
 
 func (m Model) viewSaving() string {
-	return m.st.dim.Render(m.status)
+	return m.st.dim.Render(m.spinner.View() + " " + m.status)
 }
 
 func (m Model) viewReloadFailed() string {

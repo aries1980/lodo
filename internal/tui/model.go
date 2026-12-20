@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/table"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
@@ -28,6 +29,8 @@ const (
 	stateList state = iota
 	stateView
 	stateInvalid
+	stateEditorFailed
+	stateSaveFailed
 	stateFixMap
 	stateSaving
 	stateReloadFailed
@@ -75,6 +78,7 @@ type Model struct {
 	ops            ioOps
 	table          table.Model
 	viewport       viewport.Model
+	spinner        spinner.Model
 	state          state
 	width          int
 	height         int
@@ -200,8 +204,9 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	}
 	tb := buildTable(data.Tasks, th)
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
+	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	return Model{
-		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb, viewport: vp,
+		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb, viewport: vp, spinner: sp,
 		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
 		pageField: newPageInput(80),
 	}
@@ -509,7 +514,7 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 		} else {
 			detail = readErr.Error()
 		}
-		m.state = stateInvalid
+		m.state = stateEditorFailed
 		m.failure = failureEditor
 		m.selectedID = msg.id
 		if msg.create {
@@ -598,7 +603,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleEditorFinished(msg)
 	case saveFinishedMsg:
 		if msg.err != nil {
-			m.state = stateInvalid
+			m.state = stateSaveFailed
 			m.failure = failureSave
 			if !m.creating {
 				m.selectedID = msg.id
@@ -673,7 +678,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.table, cmd = m.table.Update(msg)
 		return m, cmd
 	}
-	if m.state == stateView || m.state == stateInvalid {
+	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed {
 		var cmd tea.Cmd
 		m.viewport, cmd = m.viewport.Update(msg)
 		return m, cmd
@@ -699,7 +704,7 @@ func issuesText(issues []resolve.Issue, st styles) string {
 	for _, is := range issues {
 		fmt.Fprintf(&sb, "  [%s] %s: %s\n", is.Kind, is.Context, is.Detail)
 	}
-	sb.WriteString(st.dim.Render(issueHints(issues)))
+	sb.WriteString(st.dim.Render(validationHints(issues)))
 	return sb.String()
 }
 
@@ -718,13 +723,50 @@ func (m Model) canFixTimeMap() bool {
 	return hasIssueKind(m.issues, resolve.IssueUnknownTimeMap)
 }
 
-func issueHints(issues []resolve.Issue) string {
+func validationHints(issues []resolve.Issue) string {
 	hints := []string{"e: re-edit"}
 	if hasIssueKind(issues, resolve.IssueUnknownTimeMap) {
 		hints = append(hints, "t: fix time-map")
 	}
 	hints = append(hints, "esc: discard")
 	return strings.Join(hints, "  ")
+}
+
+func editorHints() string {
+	return "e: re-edit  esc: discard"
+}
+
+func saveHints() string {
+	return "s/ctrl+s: retry save  e: re-edit  esc: discard"
+}
+
+func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
+	m.state = stateList
+	m.editedContent = ""
+	m.issues = nil
+	m.status = ""
+	if m.creating {
+		m.resetNewItem()
+		m.selectedID = ""
+	}
+	return *m, nil
+}
+
+func (m Model) editorRequestForDraft() editorRequest {
+	if m.creating {
+		return editorRequest{content: m.editedContent, create: true}
+	}
+	return editorRequest{id: m.selectedID, content: m.editedContent}
+}
+
+func (m *Model) retrySave() (tea.Model, tea.Cmd) {
+	m.issues = nil
+	m.state = stateSaving
+	m.status = "saving…"
+	if m.creating {
+		return *m, m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, m.editedContent)
+	}
+	return *m, m.ops.saveEdited(m.ctx, m.data, m.selectedID, m.editedContent)
 }
 
 func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -778,20 +820,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateInvalid:
 		switch key {
 		case "esc":
-			m.state = stateList
-			m.editedContent = ""
-			m.issues = nil
-			m.status = ""
-			if m.creating {
-				m.resetNewItem()
-				m.selectedID = ""
-			}
-			return m, nil
+			return m.discardDraft()
 		case "e":
-			if m.creating {
-				return m, m.launchEditor(editorRequest{content: m.editedContent, create: true}, stateInvalid)
-			}
-			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.editedContent}, stateInvalid)
+			return m, m.launchEditor(m.editorRequestForDraft(), stateInvalid)
 		case "t":
 			if !m.canFixTimeMap() {
 				return m, nil
@@ -802,6 +833,34 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.picker.set("Select time-map", options, values, 0, "enter: apply  esc: back")
 			m.state = stateFixMap
 			return m, nil
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateEditorFailed:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateEditorFailed)
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateSaveFailed:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateSaveFailed)
+		case "s", "ctrl+s":
+			return m.retrySave()
 		case "ctrl+c", "q":
 			return m.quit()
 		default:
@@ -992,6 +1051,10 @@ func (m Model) viewContent() string {
 		return m.viewTask()
 	case stateInvalid:
 		return m.viewInvalid()
+	case stateEditorFailed:
+		return m.viewEditorFailed()
+	case stateSaveFailed:
+		return m.viewSaveFailed()
 	case stateFixMap, statePickSource, statePickPage:
 		return m.pickerView()
 	case stateNewPageName:
