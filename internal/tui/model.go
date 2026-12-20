@@ -14,9 +14,11 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aries1980/lodo/internal/keep"
+	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/sqlite"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -247,8 +249,34 @@ func findSource(data Data, name string) (run.Source, bool) {
 	return run.Source{}, false
 }
 
+type sourceCapabilities struct {
+	createPage  bool
+	appendBlock bool
+}
+
+func capabilitiesFor(s run.Source) sourceCapabilities {
+	switch s.Backend {
+	case logseq.BackendFile, logseq.BackendDB, sqlite.Backend:
+		return sourceCapabilities{createPage: true, appendBlock: true}
+	case keep.BackendPersonal:
+		return sourceCapabilities{appendBlock: true}
+	default:
+		return sourceCapabilities{}
+	}
+}
+
 func allowsNewPage(s run.Source) bool {
-	return s.Backend != keep.BackendPersonal && s.Backend != keep.BackendWorkspace
+	return capabilitiesFor(s).createPage
+}
+
+func writableTaskSources(data Data) []run.Source {
+	writable := make([]run.Source, 0, len(data.Sources))
+	for _, s := range data.Sources {
+		if capabilitiesFor(s).appendBlock {
+			writable = append(writable, s)
+		}
+	}
+	return writable
 }
 
 func isTimeMapsPageName(name, timeMapsPage string) bool {
@@ -279,17 +307,22 @@ func (m *Model) resetNewItem() {
 func (m *Model) startNewItem() {
 	m.status = ""
 	m.resetNewItem()
-	if len(m.data.Sources) == 0 {
-		m.status = "no task source configured"
+	sources := writableTaskSources(m.data)
+	if len(sources) == 0 {
+		if len(m.data.Sources) == 0 {
+			m.status = "no task source configured"
+		} else {
+			m.status = "no writable task source configured"
+		}
 		return
 	}
-	if len(m.data.Sources) == 1 {
-		m.chooseSource(m.data.Sources[0].Name)
+	if len(sources) == 1 {
+		m.chooseSource(sources[0].Name)
 		return
 	}
-	labels := make([]string, 0, len(m.data.Sources))
-	values := make([]string, 0, len(m.data.Sources))
-	for _, s := range m.data.Sources {
+	labels := make([]string, 0, len(sources))
+	values := make([]string, 0, len(sources))
+	for _, s := range sources {
 		labels = append(labels, sourceLabel(s))
 		values = append(values, s.Name)
 	}
@@ -771,7 +804,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case statePickSource, statePickPage:
 		switch key {
 		case "esc":
-			if m.state == statePickPage && len(m.data.Sources) > 1 {
+			if m.state == statePickPage && len(writableTaskSources(m.data)) > 1 {
 				m.startNewItem()
 				return m, nil
 			}

@@ -33,14 +33,17 @@ and `q` quits.
 
 ## New (`n`)
 
-`n` creates one top-level Task in a chosen backend:
+`n` creates one top-level Task in a chosen backend that supports appending
+task blocks (`logseq`, `logseq-db`, `sqlite`, `keep-personal`). Sources with
+other backends (`keep-workspace` or unknown ids) are not writable and are
+excluded; if none are writable the list stays open with a status message.
 
-1. If more than one task source is configured, a picker lists them in source
-   order; a single source is selected automatically.
+1. If more than one writable task source is configured, a picker lists them in
+   source order; a single writable source is selected automatically.
 2. A picker lists that source's task lists/pages, excluding the `Time Maps`
-   page. On Logseq and SQLite sources it also offers `+ new page…`; Keep
-   sources only offer existing list notes because `CreatePage` there creates
-   a text note.
+   page. On backends that support page creation (`logseq`, `logseq-db`,
+   `sqlite`) it also offers `+ new page…`; `keep-personal` only offers existing
+   list notes because `CreatePage` there creates a text note.
 3. The full block opens in the same `$VISUAL`/`$EDITOR` flow with a `TODO` +
    `duration::` template. Indented `# lodo-tui:` hint lines are stripped on
    return.

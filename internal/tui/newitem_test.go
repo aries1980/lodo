@@ -14,6 +14,7 @@ import (
 
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/keep"
+	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/run"
@@ -549,5 +550,191 @@ func TestNewItemSaveToSQLitePersists(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("saved sqlite new-page task %q not found in %+v", pageMsg.id, res.Tasks)
+	}
+}
+
+func TestBackendCapabilitiesAreExplicit(t *testing.T) {
+	tests := []struct {
+		name        string
+		backend     string
+		createPage  bool
+		appendBlock bool
+	}{
+		{name: "logseq file", backend: logseq.BackendFile, createPage: true, appendBlock: true},
+		{name: "logseq db", backend: logseq.BackendDB, createPage: true, appendBlock: true},
+		{name: "sqlite", backend: tasksqlite.Backend, createPage: true, appendBlock: true},
+		{name: "keep personal", backend: keep.BackendPersonal, appendBlock: true},
+		{name: "keep workspace", backend: keep.BackendWorkspace},
+		{name: "unknown", backend: "future-backend"},
+		{name: "empty", backend: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := run.Source{Backend: tt.backend}
+			caps := capabilitiesFor(source)
+			if caps.createPage != tt.createPage || caps.appendBlock != tt.appendBlock {
+				t.Fatalf("capabilitiesFor(%q) = %+v, want createPage=%v appendBlock=%v", tt.backend, caps, tt.createPage, tt.appendBlock)
+			}
+			if allowsNewPage(source) != tt.createPage {
+				t.Fatalf("allowsNewPage(%q) = %v, want %v", tt.backend, allowsNewPage(source), tt.createPage)
+			}
+		})
+	}
+}
+
+func TestNewItemRejectsKeepWorkspaceOnlySource(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{{Name: "workspace", Backend: keep.BackendWorkspace, Client: &modelTestClient{}}},
+		Inputs: map[string]resolve.Input{
+			"workspace": newItemTestInput("workspace", "Work", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != stateList {
+		t.Fatalf("state after n = %v, want list", m.state)
+	}
+	if !strings.Contains(m.status, "no writable task source") {
+		t.Fatalf("status = %q, want no writable task source message", m.status)
+	}
+	if len(m.pickOptions) != 0 || len(m.pickValues) != 0 {
+		t.Fatalf("picker options = %#v values = %#v, want none", m.pickOptions, m.pickValues)
+	}
+	if strings.Contains(m.View().Content, "Select task backend") {
+		t.Fatalf("source picker rendered for non-writable source:\n%s", m.View().Content)
+	}
+}
+
+func TestNewItemUnknownBackendFailsClosed(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{{Name: "future", Backend: "future-backend", Client: &modelTestClient{}}},
+		Inputs: map[string]resolve.Input{
+			"future": newItemTestInput("future", "Inbox", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != stateList {
+		t.Fatalf("state after n = %v, want list", m.state)
+	}
+	if !strings.Contains(m.status, "no writable task source") {
+		t.Fatalf("status = %q, want no writable task source message", m.status)
+	}
+	if len(m.pickOptions) != 0 || len(m.pickValues) != 0 {
+		t.Fatalf("picker options = %#v values = %#v, want none", m.pickOptions, m.pickValues)
+	}
+}
+
+func TestNewItemSourcePickerOmitsNonWritableBackends(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{
+			{Name: "local", Backend: tasksqlite.Backend, Client: &modelTestClient{}},
+			{Name: "workspace", Backend: keep.BackendWorkspace, Client: &modelTestClient{}},
+			{Name: "mystery", Backend: "mystery", Client: &modelTestClient{}},
+			{Name: "keep", Backend: keep.BackendPersonal, Client: &modelTestClient{}},
+		},
+		Inputs: map[string]resolve.Input{
+			"local":     newItemTestInput("local", "Inbox", "Time Maps"),
+			"workspace": newItemTestInput("workspace", "Work", "Time Maps"),
+			"mystery":   newItemTestInput("mystery", "Mystery", "Time Maps"),
+			"keep":      newItemTestInput("keep", "Keep", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickSource {
+		t.Fatalf("state after n = %v, want pick-source", m.state)
+	}
+	if len(m.pickValues) != 2 || m.pickValues[0] != "local" || m.pickValues[1] != "keep" {
+		t.Fatalf("source picker values = %#v, want [local keep]", m.pickValues)
+	}
+	view := m.View().Content
+	for _, omitted := range []string{"workspace", "mystery"} {
+		if strings.Contains(view, omitted) {
+			t.Fatalf("source picker includes non-writable %q:\n%s", omitted, view)
+		}
+	}
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != statePickPage || m.newSource != "local" {
+		t.Fatalf("state/source after pick = (%v, %q), want pick-page local", m.state, m.newSource)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = next.(Model)
+	if m.state != statePickSource {
+		t.Fatalf("state after esc from page picker = %v, want pick-source", m.state)
+	}
+	if len(m.pickValues) != 2 || m.pickValues[0] != "local" || m.pickValues[1] != "keep" {
+		t.Fatalf("source picker values after esc = %#v, want [local keep]", m.pickValues)
+	}
+}
+
+func TestNewItemEscapeFromPagePickerWithSingleWritableSource(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{
+			{Name: "local", Backend: tasksqlite.Backend, Client: &modelTestClient{}},
+			{Name: "workspace", Backend: keep.BackendWorkspace, Client: &modelTestClient{}},
+		},
+		Inputs: map[string]resolve.Input{
+			"local":     newItemTestInput("local", "Inbox", "Time Maps"),
+			"workspace": newItemTestInput("workspace", "Work", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickPage || m.newSource != "local" {
+		t.Fatalf("state/source after n = (%v, %q), want pick-page local", m.state, m.newSource)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = next.(Model)
+	if m.state != stateList || m.newSource != "" {
+		t.Fatalf("state/source after esc = (%v, %q), want list with reset source", m.state, m.newSource)
+	}
+}
+
+func TestNewItemKeepPersonalRemainsWritable(t *testing.T) {
+	data := Data{
+		Sources: []run.Source{
+			{Name: "local", Backend: tasksqlite.Backend, Client: &modelTestClient{}},
+			{Name: "keep", Backend: keep.BackendPersonal, Client: &modelTestClient{}},
+		},
+		Inputs: map[string]resolve.Input{
+			"local": newItemTestInput("local", "Inbox", "Time Maps"),
+			"keep":  newItemTestInput("keep", "Work", "Time Maps"),
+		},
+		TimeMapsPage: "Time Maps",
+		Location:     time.UTC,
+	}
+	m := modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(runeKey('n'))
+	m = next.(Model)
+	if m.state != statePickSource {
+		t.Fatalf("state after n = %v, want pick-source", m.state)
+	}
+	if len(m.pickValues) != 2 || m.pickValues[0] != "local" || m.pickValues[1] != "keep" {
+		t.Fatalf("source picker values = %#v, want [local keep]", m.pickValues)
+	}
+	next, _ = m.Update(runeKey('j'))
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.state != statePickPage || m.newSource != "keep" {
+		t.Fatalf("state/source after pick = (%v, %q), want pick-page keep", m.state, m.newSource)
+	}
+	if len(m.pickValues) != 1 || m.pickValues[0] != "Work" {
+		t.Fatalf("keep page picker values = %#v, want [Work]", m.pickValues)
 	}
 }
