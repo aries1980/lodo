@@ -247,6 +247,9 @@ func TestNoteUpdatesUnsupported(t *testing.T) {
 	if err := c.SetBlockProperty(ctx, "b1", "default", true); err == nil || !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("SetBlockProperty err = %v, want unsupported", err)
 	}
+	if err := c.DeleteBlock(ctx, "b1"); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("DeleteBlock err = %v, want unsupported", err)
+	}
 }
 
 func TestChecklistItemWithoutIDRejected(t *testing.T) {

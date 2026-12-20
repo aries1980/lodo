@@ -68,6 +68,11 @@ func (c *memClient) AppendBlock(_ context.Context, page, content string) (*logse
 	return b, nil
 }
 
+func (c *memClient) DeleteBlock(_ context.Context, uuid string) error {
+	c.writes = append(c.writes, "delete "+uuid)
+	return nil
+}
+
 func (c *memClient) UpdateBlock(_ context.Context, uuid, content string) error {
 	c.writes = append(c.writes, "update "+uuid+" "+content)
 	for _, blocks := range c.trees {

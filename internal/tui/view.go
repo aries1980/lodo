@@ -31,26 +31,12 @@ func fitWidth(s string, width int) string {
 	return b.String() + "…"
 }
 
-func fitHints(segments []string, width int) string {
-	if width <= 0 {
-		width = 80
+func (m Model) renderFooterHint(seg string) string {
+	key, desc, ok := strings.Cut(seg, ": ")
+	if !ok {
+		return m.st.select_.Render(seg)
 	}
-	out := ""
-	for _, seg := range segments {
-		cand := seg
-		if out != "" {
-			cand = out + "  " + seg
-		}
-		if lipgloss.Width(cand) <= width {
-			out = cand
-			continue
-		}
-		break
-	}
-	if out == "" && len(segments) > 0 {
-		out = fitWidth(segments[0], width)
-	}
-	return out
+	return m.st.select_.Render(key) + m.st.dim.Render(": "+desc)
 }
 
 func (m Model) footerLine(segments []string) string {
@@ -58,7 +44,41 @@ func (m Model) footerLine(segments []string) string {
 	if width <= 0 {
 		width = 80
 	}
-	return m.st.dim.Render(fitHints(segments, width))
+	if len(segments) == 0 {
+		return ""
+	}
+	const sepPlain = " · "
+	sep := m.st.dim.Render(sepPlain)
+	sepWidth := lipgloss.Width(sepPlain)
+	tail := segments[len(segments)-1]
+	tailRendered := m.renderFooterHint(tail)
+	tailWidth := lipgloss.Width(tail)
+	if tailWidth > width {
+		return m.st.dim.Render(fitWidth(tail, width))
+	}
+	maxPrefixWidth := width - tailWidth - sepWidth
+	out := ""
+	outWidth := 0
+	for _, seg := range segments[:len(segments)-1] {
+		segWidth := lipgloss.Width(seg)
+		if out == "" {
+			if segWidth > maxPrefixWidth {
+				break
+			}
+			out = m.renderFooterHint(seg)
+			outWidth = segWidth
+			continue
+		}
+		if outWidth+sepWidth+segWidth > maxPrefixWidth {
+			break
+		}
+		out += sep + m.renderFooterHint(seg)
+		outWidth += sepWidth + segWidth
+	}
+	if out == "" {
+		return tailRendered
+	}
+	return out + sep + tailRendered
 }
 
 func (m Model) lineWidth() int {
@@ -93,7 +113,7 @@ func (m Model) viewList() string {
 	}
 	width := m.lineWidth()
 	help := m.footerLine([]string{
-		"enter: view", "e: edit", "n: new", "r: reload", "/: filter", "s: sort", "?: help", "q: quit",
+		"c: complete", "d: delete", "r: reload", "/: filter", "s: sort", "q: quit", "enter", "e: edit", "n: new", "?: help",
 	})
 	tableBody := m.table.View()
 	if len(m.visibleTasks()) == 0 {
@@ -145,7 +165,7 @@ func (m Model) viewTask() string {
 	if line := m.statusLine(); line != "" {
 		sb.WriteString(line + "\n")
 	}
-	sb.WriteString(m.footerLine([]string{"esc: back", "e: edit", "n: new", "r: reload", "?: help", "q: quit"}))
+	sb.WriteString(m.footerLine([]string{"esc: back", "e: edit", "c: complete", "d: delete", "r: reload", "q: quit", "n: new", "?: help"}))
 	return sb.String()
 }
 
@@ -184,7 +204,9 @@ func (m Model) pickerBreadcrumb() string {
 }
 
 func (m Model) failureHelp(hints string) string {
-	return m.st.dim.Render(fitWidth(hints+"  ?: help  q: quit", m.lineWidth()))
+	segments := strings.Split(hints, "  ")
+	segments = append(segments, "q: quit", "?: help")
+	return m.footerLine(segments)
 }
 
 func (m Model) viewInvalid() string {
@@ -244,9 +266,24 @@ func (m Model) viewSaving() string {
 }
 
 func (m Model) viewReloadFailed() string {
-	return m.st.err.Render(fitWidth("Save completed, but reload failed", m.lineWidth())) + "\n" +
+	title := m.reloadAction.reloadFailureTitle()
+	return m.st.err.Render(fitWidth(title, m.lineWidth())) + "\n" +
 		m.st.dim.Render(fitWidth(m.status, m.lineWidth())) + "\n" +
 		m.failureHelp("r: retry reload")
+}
+
+func (m Model) viewDeleteConfirm() string {
+	width := m.lineWidth()
+	var sb strings.Builder
+	sb.WriteString(m.st.err.Render(fitWidth("Delete task — confirmation", width)) + "\n")
+	sb.WriteString(fitWidth(fmt.Sprintf("Delete %q?", m.deleteText), width) + "\n")
+	detail := "This removes the block from its backend."
+	if page := m.data.PageOf[m.deleteID]; page != "" {
+		detail = fmt.Sprintf("Page: %s  %s", page, detail)
+	}
+	sb.WriteString(m.st.dim.Render(fitWidth(detail, width)) + "\n")
+	sb.WriteString(m.failureHelp("y: delete  esc/n: cancel"))
+	return sb.String()
 }
 
 func (m Model) viewHelp() string {
@@ -262,6 +299,8 @@ func (m Model) viewHelp() string {
 		lines = append(lines,
 			"enter: view selected task",
 			"e: edit in $EDITOR",
+			"c: complete task",
+			"d: delete task",
 			"n: new task",
 			"r: reload",
 			"/: filter (esc clears)",
@@ -277,6 +316,8 @@ func (m Model) viewHelp() string {
 		lines = append(lines,
 			"esc/q: back to list",
 			"e: edit in $EDITOR",
+			"c: complete task",
+			"d: delete task",
 			"n: new task",
 			"r: reload",
 			"up/down/j/k: scroll",
@@ -334,6 +375,14 @@ func (m Model) viewHelp() string {
 			"?: help",
 			"q/ctrl+c: quit",
 		)
+	case stateDeleteConfirm:
+		title = "Help — Delete task"
+		lines = append(lines,
+			"y: delete task",
+			"esc/n: cancel",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
 	case stateConflict:
 		title = "Help — Remote content changed"
 		lines = append(lines,
@@ -361,6 +410,6 @@ func (m Model) viewHelp() string {
 	for _, line := range lines {
 		sb.WriteString("\n" + fitWidth("  "+line, width))
 	}
-	sb.WriteString("\n" + m.footerLine([]string{"?: close", "esc: close"}))
+	sb.WriteString("\n" + m.footerLine([]string{"esc: close", "?: close"}))
 	return sb.String()
 }

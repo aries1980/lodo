@@ -230,7 +230,8 @@ Keep:
 
 - Bare `lodo` opens the TUI. `e` edits the full item (title plus property
   lines) in `$EDITOR`; a valid save writes it back to Keep. This is the easy
-  way to change properties without Shift+Enter gymnastics.
+  way to change properties without Shift+Enter gymnastics. Press `c` in the
+  TUI to complete the item (`DONE`, checked), or `d` then `y` to delete it.
 - Tick the checkbox to finish a Task: it becomes `DONE` immediately and stops
   being scheduled. Unticking returns it to `TODO`.
 - Partial completion: lower `duration::` to the remaining estimate. The

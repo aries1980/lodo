@@ -448,6 +448,12 @@ func (c *Client) UpdateBlock(context.Context, string, string) error {
 	return errNoteUpdateUnsupported("update block")
 }
 
+// DeleteBlock reports that note updates are unsupported on the published Keep
+// REST API v1.
+func (c *Client) DeleteBlock(context.Context, string) error {
+	return errNoteUpdateUnsupported("delete block")
+}
+
 // InsertBlock reports that note updates are unsupported on the published Keep
 // REST API v1.
 func (c *Client) InsertBlock(context.Context, string, string) (*graph.Block, error) {

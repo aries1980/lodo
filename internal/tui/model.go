@@ -30,6 +30,7 @@ const (
 	stateEditorFailed
 	stateSaveFailed
 	stateDuplicateConfirm
+	stateDeleteConfirm
 	stateConflict
 	stateFixMap
 	stateSaving
@@ -124,6 +125,13 @@ type Model struct {
 	conflictMissing     bool
 	reloadOrigin        state
 	reloadAfterSave     bool
+	actionOrigin        state
+	actionID            string
+	actionText          string
+	deleteID            string
+	deleteText          string
+	reloadAction        taskAction
+	reloadActionText    string
 	lastSource          string
 	lastPage            string
 	newPrefSource       string
@@ -804,6 +812,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reloadOrigin = stateList
 		m.reloadAfterSave = true
 		return m, reloadCmd(m.ctx, m.reload)
+	case taskActionMsg:
+		if msg.err != nil {
+			m.state = m.actionOrigin
+			if m.state != stateView && m.state != stateList {
+				m.state = stateList
+			}
+			m.setPersistentStatus(msg.action.failureStatus(msg.err))
+			return m, nil
+		}
+		m.reloadOrigin = stateList
+		m.reloadAfterSave = true
+		m.reloadAction = msg.action
+		m.reloadActionText = msg.text
+		m.state = stateSaving
+		m.setTransientStatus("reloading…")
+		return m, reloadCmd(m.ctx, m.reload)
 	case reloadedMsg:
 		if msg.err != nil {
 			if m.reloadAfterSave {
@@ -823,10 +847,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshList(m.selectedID)
 		if m.reloadAfterSave {
 			added := m.added
+			action := m.reloadAction
+			actionText := m.reloadActionText
 			m.added = nil
+			m.reloadAction = actionNone
+			m.reloadActionText = ""
+			m.actionID = ""
+			m.actionText = ""
+			m.deleteID = ""
+			m.deleteText = ""
 			m.resetNewItem()
 			m.state = stateList
 			m.setTransientStatus("saved.")
+			if action != actionNone {
+				m.setTransientStatus(fmt.Sprintf("%s %q.", action.past(), actionText))
+			}
 			if added != nil {
 				text := added.fallbackText
 				for _, t := range msg.data.Tasks {
@@ -1086,6 +1121,11 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			m.selectedID = id
 			return m, m.launchEditor(editorRequest{id: id, content: m.rawContent(id)}, stateList)
+		case "c":
+			return m.beginComplete()
+		case "d":
+			m.startDelete()
+			return m, nil
 		case "n":
 			m.startNewItem()
 			return m, nil
@@ -1102,6 +1142,11 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "e":
 			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)}, stateView)
+		case "c":
+			return m.beginComplete()
+		case "d":
+			m.startDelete()
+			return m, nil
 		case "r":
 			m.reloadOrigin = stateView
 			m.reloadAfterSave = false
@@ -1169,6 +1214,16 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.viewport, cmd = m.viewport.Update(msg)
 			return m, cmd
 		}
+	case stateDeleteConfirm:
+		switch key {
+		case "y", "Y":
+			return m.confirmDelete()
+		case "esc", "n", "N":
+			return m.cancelDelete()
+		case "ctrl+c", "q":
+			return m.quit()
+		}
+		return m, nil
 	case stateConflict:
 		switch key {
 		case "esc":
@@ -1420,6 +1475,8 @@ func (m Model) viewContent() string {
 		return m.viewSaveFailed()
 	case stateDuplicateConfirm:
 		return m.viewDuplicateConfirm()
+	case stateDeleteConfirm:
+		return m.viewDeleteConfirm()
 	case stateConflict:
 		return m.viewConflict()
 	case stateFixMap, statePickSource, statePickPage:

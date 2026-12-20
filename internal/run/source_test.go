@@ -243,6 +243,10 @@ func (c *failingClient) UpdateBlock(context.Context, string, string) error {
 	return errors.New("failingClient: writes unsupported")
 }
 
+func (c *failingClient) DeleteBlock(context.Context, string) error {
+	return errors.New("failingClient: writes unsupported")
+}
+
 func (c *failingClient) InsertBlock(context.Context, string, string) (*logseq.Block, error) {
 	return nil, errors.New("failingClient: writes unsupported")
 }
@@ -301,6 +305,10 @@ func (c *blockingClient) AppendBlock(context.Context, string, string) (*logseq.B
 }
 
 func (c *blockingClient) UpdateBlock(context.Context, string, string) error {
+	return errors.New("blockingClient: writes unsupported")
+}
+
+func (c *blockingClient) DeleteBlock(context.Context, string) error {
 	return errors.New("blockingClient: writes unsupported")
 }
 

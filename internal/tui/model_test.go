@@ -15,6 +15,7 @@ import (
 
 type modelTestClient struct {
 	update      func(context.Context, string, string) error
+	delete      func(context.Context, string) error
 	appendBlock func(context.Context, string, string) (*graph.Block, error)
 	createPage  func(context.Context, string) (*graph.Page, error)
 	page        func(context.Context, string, string) (*graph.Page, error)
@@ -52,6 +53,13 @@ func (c *modelTestClient) AppendBlock(ctx context.Context, page, content string)
 func (c *modelTestClient) UpdateBlock(ctx context.Context, id, content string) error {
 	if c.update != nil {
 		return c.update(ctx, id, content)
+	}
+	return nil
+}
+
+func (c *modelTestClient) DeleteBlock(ctx context.Context, id string) error {
+	if c.delete != nil {
+		return c.delete(ctx, id)
 	}
 	return nil
 }

@@ -215,6 +215,35 @@ func ReplaceTextBlock(blocks []*graph.Block, index int, content string) bool {
 	return true
 }
 
+// RemoveTextBlock removes the block at preorder index and its children.
+func RemoveTextBlock(blocks []*graph.Block, index int) ([]*graph.Block, bool) {
+	if index < 0 {
+		return blocks, false
+	}
+	seen := 0
+	var walk func([]*graph.Block) ([]*graph.Block, bool)
+	walk = func(bs []*graph.Block) ([]*graph.Block, bool) {
+		for i, b := range bs {
+			if b == nil {
+				continue
+			}
+			if seen == index {
+				out := make([]*graph.Block, 0, len(bs)-1)
+				out = append(out, bs[:i]...)
+				out = append(out, bs[i+1:]...)
+				return out, true
+			}
+			seen++
+			if children, ok := walk(b.Children); ok {
+				b.Children = children
+				return bs, true
+			}
+		}
+		return bs, false
+	}
+	return walk(blocks)
+}
+
 // SetTextBlockProperty adds or replaces one property on a block.
 func SetTextBlockProperty(blocks []*graph.Block, index int, key string, value any) bool {
 	b := FindTextBlock(blocks, index)

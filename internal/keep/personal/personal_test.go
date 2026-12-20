@@ -344,6 +344,60 @@ func TestWriteParity(t *testing.T) {
 	}
 }
 
+func TestDeleteChecklistItemAndChildren(t *testing.T) {
+	fk := newFakeKeep()
+	fk.seed(t, "notes/day", "LIST", "root", "Today", "", false, "")
+	fk.seed(t, "notes/day/1", "LIST_ITEM", "notes/day", "", "TODO Parent", false, "")
+	fk.seed(t, "notes/day/2", "LIST_ITEM", "notes/day", "", "TODO Child", false, "notes/day/1")
+	fk.seed(t, "notes/day/3", "LIST_ITEM", "notes/day", "", "TODO Keep", false, "")
+	c := newTestClient(t, fk, "")
+	ctx := context.Background()
+	tree, err := c.Tree(ctx, "notes/day", "Today")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 3 {
+		t.Fatalf("tree before delete = %+v", tree)
+	}
+	if err := c.DeleteBlock(ctx, "notes/day#notes/day/1"); err != nil {
+		t.Fatalf("DeleteBlock: %v", err)
+	}
+	tree, err = c.Tree(ctx, "notes/day", "Today")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 1 || tree[0].UUID != "notes/day#notes/day/3" {
+		t.Fatalf("tree after delete = %+v, want only notes/day/3", tree)
+	}
+	if err := c.DeleteBlock(ctx, "notes/day#notes/day/1"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("DeleteBlock missing err = %v, want not found", err)
+	}
+}
+
+func TestDeleteTextOutlineBlockRemovesSubtree(t *testing.T) {
+	fk := newFakeKeep()
+	fk.seed(t, "notes/tm", "NOTE", "root", "Time Maps", "Deep Work\n  default:: true\n  Mon-Fri 09:00-12:00\nErrands", false, "")
+	c := newTestClient(t, fk, "")
+	ctx := context.Background()
+	tree, err := c.Tree(ctx, "notes/tm", "Time Maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 2 || len(tree[0].Children) != 1 {
+		t.Fatalf("tree before delete = %+v", tree)
+	}
+	if err := c.DeleteBlock(ctx, tree[0].UUID); err != nil {
+		t.Fatalf("DeleteBlock: %v", err)
+	}
+	tree, err = c.Tree(ctx, "notes/tm", "Time Maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 1 || tree[0].Content != "Errands" {
+		t.Fatalf("tree after delete = %+v, want only Errands", tree)
+	}
+}
+
 func TestTwoAccountsStaySeparate(t *testing.T) {
 	a := newFakeKeep()
 	a.seed(t, "notes/a", "LIST", "root", "Today", "", false, "")

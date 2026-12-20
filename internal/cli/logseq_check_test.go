@@ -54,6 +54,10 @@ func (c *pingClient) UpdateBlock(context.Context, string, string) error {
 	return errors.New("unreachable")
 }
 
+func (c *pingClient) DeleteBlock(context.Context, string) error {
+	return errors.New("unreachable")
+}
+
 func (c *pingClient) InsertBlock(context.Context, string, string) (*logseq.Block, error) {
 	return nil, errors.New("unreachable")
 }
@@ -232,6 +236,10 @@ func (c *hungClient) AppendBlock(context.Context, string, string) (*logseq.Block
 }
 
 func (c *hungClient) UpdateBlock(context.Context, string, string) error {
+	return errors.New("unreachable")
+}
+
+func (c *hungClient) DeleteBlock(context.Context, string) error {
 	return errors.New("unreachable")
 }
 

@@ -31,9 +31,9 @@ flowchart LR
    via `internal/keep/workspace`; both share one mapping in `internal/keep`.
    SQLite task lists (`internal/sqlite`, ADR 0028) keep one task list per
    Page and raw markdown blocks with hierarchy in a local `tasks.db`, separate
-   from the Schedule state. Only two writes exist per backend: a missing Time
-   Maps page is created on confirmation (ADR 0015), and the TUI saves one
-   validated block (ADR 0017).
+   from the Schedule state. Backend writes are explicit only: a missing Time
+   Maps page is created on confirmation (ADR 0015), and the TUI writes one
+   block on a validated save, completion, or confirmed delete (ADR 0017).
    `internal/run` walks pages and block trees. One task backend (a Logseq graph,
    a Keep note set, or a SQLite task database) is a `run.Source`; several
    sources are read the same way (ADR 0021, ADR 0026).

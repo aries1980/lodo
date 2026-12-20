@@ -108,6 +108,10 @@ func (c *stubClient) UpdateBlock(context.Context, string, string) error {
 	return errors.New("stubClient: writes unsupported")
 }
 
+func (c *stubClient) DeleteBlock(context.Context, string) error {
+	return errors.New("stubClient: writes unsupported")
+}
+
 func (c *stubClient) InsertBlock(context.Context, string, string) (*logseq.Block, error) {
 	return nil, errors.New("stubClient: writes unsupported")
 }

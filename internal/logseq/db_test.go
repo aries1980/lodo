@@ -85,6 +85,25 @@ func TestDBPagesAcceptTitleRows(t *testing.T) {
 	}
 }
 
+func TestDeleteBlockCallsRemoveBlock(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourFile, func(c stubCall) (string, int) {
+		if c.Method != "logseq.Editor.remove_block" {
+			t.Fatalf("unexpected method %q", c.Method)
+		}
+		return "{}", http.StatusOK
+	})
+	if err := client.DeleteBlock(t.Context(), "b-1"); err != nil {
+		t.Fatalf("DeleteBlock: %v", err)
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.remove_block" {
+		t.Fatalf("calls = %+v, want one remove_block", *calls)
+	}
+	args := (*calls)[0].Args
+	if len(args) != 1 || args[0] != "b-1" {
+		t.Fatalf("remove_block args = %v, want [b-1]", args)
+	}
+}
+
 func TestDBTreeNormalizesTitleStatusAndNamespacedProps(t *testing.T) {
 	client, _ := newStubApp(t, func(_ stubCall) (string, int) {
 		return dbTreeBody, 200
@@ -257,6 +276,9 @@ func TestAutoWritesFailWhenFlavourIsUnknown(t *testing.T) {
 	}
 	if err := client.SetBlockProperty(t.Context(), "u1", "default", true); err == nil {
 		t.Fatal("SetBlockProperty succeeded with unknown flavour")
+	}
+	if err := client.DeleteBlock(t.Context(), "u1"); err == nil {
+		t.Fatal("DeleteBlock succeeded with unknown flavour")
 	}
 	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.get_page" {
 		t.Fatalf("calls = %v, want only the read-only Page request", *calls)

@@ -18,8 +18,8 @@ type pickerState struct {
 }
 
 const (
-	pickerSelectFooter = "type: filter  enter: select  esc: back  ?: help  q: quit"
-	pickerApplyFooter  = "type: filter  enter: apply  esc: back  ?: help  q: quit"
+	pickerSelectFooter = "type: filter  enter: select  esc: back  q: quit  ?: help"
+	pickerApplyFooter  = "type: filter  enter: apply  esc: back  q: quit  ?: help"
 )
 
 type pickerEntry struct {
@@ -300,6 +300,6 @@ func (m Model) pickerView() string {
 	if footer == "" {
 		footer = pickerSelectFooter
 	}
-	sb.WriteString(m.st.dim.Render(fitWidth(footer, width)))
+	sb.WriteString(m.footerLine(strings.Split(footer, "  ")))
 	return sb.String()
 }

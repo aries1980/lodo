@@ -10,22 +10,24 @@ Logseq is the default backend; Google Keep is an alternative
 ([`backends.md`](./backends.md), [`keep-integration.md`](./keep-integration.md)).
 This page describes the Logseq path, which shares its read contract with
 every backend since [ADR 0026](../ADRs/0026-task-backends-behind-a-graph-seam.md):
-fresh reads per run, two explicit writes, and no write-back of the Schedule.
+fresh reads per run, explicit TUI writes, and no write-back of the Schedule.
 
-## Direction: reads, plus two explicit writes
+## Direction: reads, plus explicit writes
 
-In v0.1 Lodo reads the Logseq graph, with two write paths, both explicit:
+In v0.1 Lodo reads the Logseq graph, with explicit write paths only:
 when the configured Time Maps page is missing, `check`/`forecast`/`schedule`
 offer to create it with the recommended defaults, on explicit confirmation
 (interactively, or up front with `-y`/`--yes`). See
 [ADR 0015](../ADRs/0015-bootstrap-missing-time-maps-on-confirmation.md).
 And the TUI saves a full Logseq block through `logseq.Editor.update_block`
 only after the user quits `$EDITOR` and the edit passes the per-Task
-validation gate. See [`tui.md`](./tui.md) and
+validation gate; `c` completes a Task by rewriting its marker to `DONE`
+through `update_block`, and confirmed `d` deletes a block and its descendants
+through `logseq.Editor.remove_block`. See [`tui.md`](./tui.md) and
 [ADR 0017](../ADRs/0017-tui-edits-logseq-blocks-on-explicit-save.md).
 Nothing else writes Tasks, Blocks, or properties. Intent is authored in Logseq
-or in the TUI; the TUI's save is what puts that intent in the graph. The
-Schedule lives in SQLite and is projected onto the Calendar.
+or in the TUI; the TUI's writes put that intent in the graph. The Schedule
+lives in SQLite and is projected onto the Calendar.
 
 This is deliberate. Logseq is a second writer to the same graph: writes made behind a
 running Logseq can be overwritten or ignored, and a written-back schedule would have to
@@ -112,10 +114,12 @@ logseq:
 `auto` accepts either shape on reads and pins the client after an
 unambiguous response. It refuses writes if the graph is empty or its
 response shape is ambiguous; set `flavour: file` or `flavour: db` in that
-case. The TUI save and the Time Maps bootstrap use the same seam: a DB save
-writes the block then syncs `Status` from the marker prefix, so
-`TODO`/`DOING` round-trips. If the Status sync fails after the block write,
-the error explicitly reports that the content update already landed.
+case. The TUI save, completion, deletion, and the Time Maps bootstrap use the
+same seam: a DB save writes the block then syncs `Status` from the marker
+prefix, so `TODO`/`DOING`/`DONE` round-trips. If the Status sync fails after
+the block write, the error explicitly reports that the content update already
+landed. Deletion calls `remove_block`, which removes the block and its
+descendants on both graph flavours.
 
 ## What Lodo reads
 

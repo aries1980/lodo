@@ -240,6 +240,52 @@ func TestPagesPageAndTreeMapping(t *testing.T) {
 	}
 }
 
+func TestDeleteBlockRemovesSubtreeAndMissingFails(t *testing.T) {
+	dir := t.TempDir()
+	client, err := sqlite.Open(filepath.Join(dir, "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	page, err := client.CreatePage(t.Context(), "Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := client.AppendBlock(t.Context(), page.Name, "TODO Parent\nduration:: 30m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := client.InsertBlock(t.Context(), parent.UUID, "Child detail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := client.AppendBlock(t.Context(), page.Name, "TODO Other\nduration:: 30m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeleteBlock(t.Context(), parent.UUID); err != nil {
+		t.Fatalf("DeleteBlock: %v", err)
+	}
+	tree, err := client.Tree(t.Context(), page.UUID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) != 1 || tree[0].UUID != other.UUID {
+		t.Fatalf("tree after delete = %+v, want only %s", tree, other.UUID)
+	}
+	raw := openRaw(t, filepath.Join(dir, "tasks.db"))
+	var count int
+	if err := raw.QueryRow(`SELECT COUNT(*) FROM blocks WHERE id = ?`, child.UUID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("child rows after cascade = %d, want 0", count)
+	}
+	if err := client.DeleteBlock(t.Context(), parent.UUID); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("DeleteBlock missing err = %v, want not found", err)
+	}
+}
+
 func TestWritesAndStableIdentityAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tasks.db")
 	client, err := sqlite.Open(path)

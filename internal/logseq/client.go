@@ -410,6 +410,15 @@ func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error
 	return nil
 }
 
+// DeleteBlock removes a block and its descendants
+// (logseq.Editor.remove_block).
+func (c *apiClient) DeleteBlock(ctx context.Context, uuid string) error {
+	if _, err := c.requireFlavour("logseq.Editor.remove_block"); err != nil {
+		return err
+	}
+	return c.call(ctx, "logseq.Editor.remove_block", []any{uuid}, nil)
+}
+
 // InsertBlock inserts a block as the last child of its parent
 // (logseq.Editor.insert_block) and returns it.
 func (c *apiClient) InsertBlock(ctx context.Context, parentUUID, content string) (*Block, error) {

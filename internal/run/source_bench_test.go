@@ -50,6 +50,10 @@ func (c *latencyClient) UpdateBlock(context.Context, string, string) error {
 	return errors.New("latencyClient: writes unsupported")
 }
 
+func (c *latencyClient) DeleteBlock(context.Context, string) error {
+	return errors.New("latencyClient: writes unsupported")
+}
+
 func (c *latencyClient) InsertBlock(context.Context, string, string) (*logseq.Block, error) {
 	return nil, errors.New("latencyClient: writes unsupported")
 }

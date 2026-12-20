@@ -111,6 +111,58 @@ func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
 	return c.writeLocked(ctx, item)
 }
 
+// DeleteBlock removes one checklist item and its nested children, or one
+// block and its children in the Time Maps outline.
+func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
+	if err := c.ensureSynced(ctx); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
+		note := c.nodes[noteID]
+		if note == nil || !note.isNote() {
+			return fmt.Errorf("keep personal: delete block %s: note not found", uuid)
+		}
+		text := c.textLocked(note)
+		tree := keep.ParseTextNote(note.id, text)
+		tree, removed := keep.RemoveTextBlock(tree, index)
+		if !removed {
+			return fmt.Errorf("keep personal: delete block %s: block not found", uuid)
+		}
+		return c.setTextNoteLocked(ctx, note, keep.RenderTextNote(tree))
+	}
+	note, item, err := c.findItemLocked(uuid)
+	if err != nil {
+		return err
+	}
+	if item == nil {
+		return fmt.Errorf("keep personal: delete block %s: block not found", uuid)
+	}
+	now := c.now()
+	targets := []*node{item}
+	seen := map[string]bool{item.id: true}
+	for i := 0; i < len(targets); i++ {
+		parent := targets[i]
+		for _, n := range c.nodes {
+			if !n.isItem() || n.parentID != note.id || n.deleted() || n.trashed() || seen[n.id] || n.superListItemID != parent.id {
+				continue
+			}
+			seen[n.id] = true
+			targets = append(targets, n)
+		}
+	}
+	dirty := make([]*node, 0, len(targets))
+	for _, n := range targets {
+		c.touch(n)
+		ts := n.timestamps
+		ts.Deleted = timestamp(now)
+		n.setTimestamps(ts)
+		dirty = append(dirty, n)
+	}
+	return c.writeLocked(ctx, dirty...)
+}
+
 // InsertBlock inserts a block as the last child of its parent.
 func (c *Client) InsertBlock(ctx context.Context, parentUUID, content string) (*graph.Block, error) {
 	if err := c.ensureSynced(ctx); err != nil {

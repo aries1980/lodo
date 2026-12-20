@@ -92,6 +92,23 @@ func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
 	return nil
 }
 
+// DeleteBlock removes one block and, through the schema cascade, its
+// descendants.
+func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
+	res, err := c.db.ExecContext(ctx, `DELETE FROM blocks WHERE id = ?`, uuid)
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("sqlite tasks: delete block %s: block not found", uuid)
+	}
+	return nil
+}
+
 // InsertBlock inserts one block as the last child of parentUUID with
 // max(position)+1 among its siblings.
 func (c *Client) InsertBlock(ctx context.Context, parentUUID, content string) (*graph.Block, error) {

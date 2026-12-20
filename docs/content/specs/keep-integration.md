@@ -21,23 +21,26 @@ walkthrough is [Entering Tasks in Keep](../guides/entering-tasks-keep.md).
 - `lodo check` and `lodo forecast` plan from Keep like any other source;
   write-enabled `lodo schedule` is gated until the transport is verified.
 - The Time Maps note is created on confirmation, and TUI saves write the
-  edited checklist item or outline block back to the right account.
+  edited checklist item or outline block back to the right account. TUI
+  completion checks the item (`DONE`) and confirmed deletion marks the
+  checklist item deleted.
 - Multiple accounts are separate sources, merged in config order.
 
 `keep-workspace` is scaffolding only. The published Keep REST v1 API
 exposes no list-item ids, no labels and no update endpoint, so it cannot
 represent Lodo's task mapping yet. Use `keep-personal` for now.
 
-## Direction: reads, plus two explicit writes
+## Direction: reads, plus explicit writes
 
-Same contract as Logseq: Lodo reads Keep notes, with two write paths,
-both explicit. When the configured Time Maps note is missing,
+Same contract as Logseq: Lodo reads Keep notes, with explicit write paths
+only. When the configured Time Maps note is missing,
 `check`/`forecast`/`schedule` offer to create it with the recommended
 defaults, on explicit confirmation (interactively, or up front with
 `-y`/`--yes`). And the TUI saves a full block through the backend only
 after the user quits `$EDITOR` and the edit passes the per-Task
-validation gate. Nothing else writes Tasks or properties. See
-[ADR 0015](../ADRs/0015-bootstrap-missing-time-maps-on-confirmation.md)
+validation gate; `c` marks the item `DONE` (checked) and confirmed `d`
+marks the checklist item deleted. Nothing else writes Tasks or properties.
+See [ADR 0015](../ADRs/0015-bootstrap-missing-time-maps-on-confirmation.md)
 and [ADR 0017](../ADRs/0017-tui-edits-logseq-blocks-on-explicit-save.md).
 
 ## Mapping: checklist-item-per-task

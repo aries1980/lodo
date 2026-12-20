@@ -62,9 +62,9 @@ type Block struct {
 // independent pages at the same time, and the adapter must correlate the
 // responses without shared mutable state.
 //
-// Reads are the whole loop, with one exception: the prompted bootstrap of
-// a missing Time Maps page (internal/cli), which creates the page and its
-// recommended defaults through the same adapter.
+// Reads are the whole loop, with explicit exceptions: the prompted
+// bootstrap of a missing Time Maps page (internal/cli), and TUI edits,
+// completions, and confirmed deletes, which go through the same adapter.
 type Client interface {
 	// Ping probes whether the backend answers at all. It is the
 	// fail-early gate the CLI runs before calendar/store I/O.
@@ -87,6 +87,8 @@ type Client interface {
 	AppendBlock(ctx context.Context, page, content string) (*Block, error)
 	// UpdateBlock replaces a block's content in place.
 	UpdateBlock(ctx context.Context, uuid, content string) error
+	// DeleteBlock removes a block and its descendants.
+	DeleteBlock(ctx context.Context, uuid string) error
 	// InsertBlock inserts a block as the last child of its parent.
 	InsertBlock(ctx context.Context, parentUUID, content string) (*Block, error)
 	// SetBlockProperty sets one block property (e.g. default:: true).

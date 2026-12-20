@@ -109,7 +109,10 @@ The explicit write contract is the same as every backend:
   Lodo offers to create it with the recommended defaults only on explicit
   confirmation (`-y` for non-interactive runs).
 - The TUI saves a validated full block on explicit `$EDITOR` save through
-  `UpdateBlock`; nothing is written on validation failure.
+  `UpdateBlock`; nothing is written on validation failure. `c` completes a
+  Task by updating its marker to `DONE`, and confirmed `d` deletes the block
+  and its descendants through `DeleteBlock` (which cascades through the
+  schema's `parent_id` foreign key).
 
 ## Commands
 

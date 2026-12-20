@@ -24,10 +24,11 @@ type editorRequest struct {
 type editorFunc func(editorRequest) (string, tea.Cmd)
 
 type ioOps struct {
-	editor     editorFunc
-	fetchBlock func(context.Context, Data, string) (string, bool, error)
-	saveEdited func(context.Context, Data, string, string) tea.Cmd
-	saveNew    func(context.Context, Data, string, string, bool, string) tea.Cmd
+	editor      editorFunc
+	fetchBlock  func(context.Context, Data, string) (string, bool, error)
+	saveEdited  func(context.Context, Data, string, string) tea.Cmd
+	saveNew     func(context.Context, Data, string, string, bool, string) tea.Cmd
+	deleteBlock func(context.Context, Data, string) error
 }
 
 func defaultIOOps() ioOps {
@@ -35,9 +36,10 @@ func defaultIOOps() ioOps {
 		editor: func(req editorRequest) (string, tea.Cmd) {
 			return editorCmdFor(req)
 		},
-		fetchBlock: fetchBlockContent,
-		saveEdited: saveCmd,
-		saveNew:    newItemSaveCmd,
+		fetchBlock:  fetchBlockContent,
+		saveEdited:  saveCmd,
+		saveNew:     newItemSaveCmd,
+		deleteBlock: deleteBlockFromSource,
 	}
 }
 

@@ -35,14 +35,15 @@ and the selected row stays visible in concrete themes via reverse video.
 
 The rows are the `forecast`/`check` Task set in outline order by default; graph
 issues are counted, not listed (see `lodo check`). Keys: `enter` opens the view,
-`e` edits the full block, `n` adds a new Task, `r` reloads from the backends,
+`e` edits the full block, `c` completes the selected Task, `d` deletes it after
+confirmation, `n` adds a new Task, `r` reloads from the backends,
 `/` starts an incremental case-insensitive filter over Task text, page, and
 graph (`esc` clears it; the header shows `x of y`), `s` cycles sort modes
 (`outline`, `deadline`, `priority`, `duration`, `page`) with a stable outline
 tie-break and keeps the cursor on the same Task ID, `?` toggles a help overlay
 listing keys for the current state, and `q` quits. Filter and sort compose;
-hidden Tasks are not actionable, so `enter`, `e`, and `n` act on the visible
-selection.
+hidden Tasks are not actionable, so `enter`, `e`, `c`, `d`, and `n` act on the
+visible selection.
 
 Footer hints reflect the active screen's keys and are width-aware: segments
 are shortened or dropped rather than overflowing the terminal. Transient
@@ -126,9 +127,9 @@ lines stay verbatim, only colorized. A header shows the Task title, canonical
 page, and graph; the viewport rewraps and re-renders on terminal resize. A
 footer shows the resolved effective properties (duration, Time Maps, priority,
 deadline) and marks inherited values with their source. Reload/save status is
-shown here too. Keys: `e` edits, `n` starts a new Task, `r` reloads, `?` shows
-help, `q`/`esc` returns to the list. Viewing is read-only: no calendar, store,
-or backend I/O.
+shown here too. Keys: `e` edits, `c` completes the Task, `d` deletes it after
+confirmation, `n` starts a new Task, `r` reloads, `?` shows help, `q`/`esc`
+returns to the list. Viewing is read-only: no calendar, store, or backend I/O.
 
 ## Edit (`e`)
 
@@ -152,13 +153,36 @@ or backend I/O.
    discards. The stale-write guard also runs before time-map fix saves and
    edit retries; new-task creation has no existing block to compare.
 
+## Complete (`c`)
+
+`c` marks the selected Task `DONE` on the backend and reloads; the completed
+Task drops out of the Task list because `DONE` blocks are not scheduled. The
+block's full content is preserved except for the leading marker (or a `DONE `
+prefix is added when the backend carries the marker out of band, as Keep
+checkboxes do). The stale-write guard compares the remote block with the
+loaded content first and blocks completion with a persistent status if it
+changed. Success shows `Completed "<title>".`; a backend failure keeps the
+Task visible and reports it in the status line. It never touches the calendar
+or the store.
+
+## Delete (`d`)
+
+`d` asks for confirmation (`y` deletes, `esc`/`n` cancels), then removes the
+block and its descendants from its backend through `DeleteBlock` and reloads.
+The same stale-write guard runs first. Success shows `Deleted "<title>".`;
+failure keeps the Task visible with the error in the status line. Deleting a
+block can leave other blocks' `depends::` references dangling or orphan its
+calendar binding, exactly as deleting it in the backend application would;
+the next `check` reports those.
+
 ## Validation gate
 
 Validation overlays the edited `Content` onto an in-memory copy of its graph
 and reruns `resolve` — the same logic `check` uses. The save is blocked on
 any issue referencing that Task or block, except `unknown-property` (left
 alone by design). Demoting a Task (removing `duration::`, unmarking
-`TODO`/`DOING`) does not validate: v0.1 edits keep the block a Task.
+`TODO`/`DOING`) does not validate in `$EDITOR`: v0.1 edits keep the block a
+Task; completing it is the explicit `c` action.
 
 `time-map::` slugs must resolve against the graph's Time Maps; `duration::`,
 `priority::`, `order::`, `depends::`, `deadline::`, `plan-start::`,

@@ -52,3 +52,16 @@ save is blocked; the user must explicitly choose to overwrite with the drafted
 content, reload and discard the draft, or re-edit. Unchanged remote content
 saves directly with no extra confirmation, and new-task creation is unaffected
 because it has no existing block to compare.
+
+## Addendum: completing and deleting Tasks
+
+The TUI can also complete and delete a Task directly. `c` marks the block
+`DONE` through `UpdateBlock` (or the backend's equivalent, such as checking a
+Keep item) so it leaves the schedulable set; `d` asks for explicit confirmation
+and removes the block with its descendants through `DeleteBlock`. Both actions
+run the same stale-write guard as an edit before writing, reload after success,
+and keep the Task visible with an error when the write fails. They are explicit
+user actions, like the editor save, and still never touch the calendar or the
+store. Completion supersedes the v0.1 edit rule that `$EDITOR` saves cannot
+demote a Task: `$EDITOR` still refuses to demote, while `c` is the deliberate
+completion path.
