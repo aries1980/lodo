@@ -73,8 +73,19 @@ func (m Model) pickerBreadcrumb() string {
 }
 
 func (m Model) viewInvalid() string {
-	help := m.st.dim.Render(validationHints(m.issues) + "  q: quit")
+	hints := validationHints(m.issues)
+	if m.creating {
+		hints += "  d: change destination"
+	}
+	help := m.st.dim.Render(hints + "  q: quit")
 	return m.breadcrumbLine() + m.st.err.Render("Validation failed — save blocked") + "\n" + m.viewport.View() + "\n" + help
+}
+
+func (m Model) viewDuplicateConfirm() string {
+	help := m.st.dim.Render("y: save anyway  d: change destination  e: re-edit  esc: discard  q: quit")
+	return m.breadcrumbLine() + m.st.err.Render("Duplicate task text — confirm save") + "\n" +
+		m.st.dim.Render("Warning: "+m.duplicateWarning) + "\n" +
+		m.viewport.View() + "\n" + help
 }
 
 func (m Model) viewEditorFailed() string {

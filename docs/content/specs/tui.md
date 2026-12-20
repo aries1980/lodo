@@ -85,16 +85,24 @@ known.
    line. Indented `# lodo-tui:` hint lines are stripped on return.
 4. The new block is validated before any write with the same in-graph overlay
    and `resolve` rerun as an edit: it must remain a `TODO`/`DOING` Task with
-   a positive `duration::`, and issues naming it (`bad-property-value`,
-   `todo-missing-duration`, `unknown-time-map`, `unknown-dependency`,
-   `dependency-cycle`, …) block the save. `unknown-property` stays advisory.
-   The new-page name must be non-empty, not the Time Maps page, and unique
-   case-insensitively within the source; the picker is the first line of
-   defense and `ValidateNew` stays the second.
+   a non-empty Task title (new-task path only; existing graph tasks keep
+   resolver semantics) and a positive `duration::`, and issues naming it
+   (`bad-property-value`, `todo-missing-duration`, `unknown-time-map`,
+   `unknown-dependency`, `dependency-cycle`, …) block the save.
+   `unknown-property` stays advisory. The new-page name must be non-empty, not
+   the Time Maps page, and unique case-insensitively within the source; the
+   picker is the first line of defense and `ValidateNew` stays the second.
+   When the target page already has a Task with the same text (trimmed,
+   case-insensitive), a non-blocking warning requires explicit confirmation
+   (`y: save anyway`) before saving. From a failed new-task validation screen,
+   `d` changes destination source/page while preserving the drafted content and
+   re-validates against the new destination.
 5. Saving calls `CreatePage` when the list is new, then `AppendBlock` on the
    selected source, reloads, and selects the new Task, showing feedback naming
    the Task and destination (e.g. `Added "Write report" to Work / Inbox`).
-   New-page creation is retried idempotently if the page already exists.
+   New-page creation is retried idempotently if the page already exists. If
+   `CreatePage` succeeded but `AppendBlock` failed, the failure names the
+   created page and `s`/`ctrl+s` retries the save against the existing page.
    Nothing is written until the editor save passes validation; `esc` discards.
 
 ## View (`enter`)

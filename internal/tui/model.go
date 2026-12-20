@@ -29,6 +29,7 @@ const (
 	stateInvalid
 	stateEditorFailed
 	stateSaveFailed
+	stateDuplicateConfirm
 	stateConflict
 	stateFixMap
 	stateSaving
@@ -58,9 +59,10 @@ type editorFinishedMsg struct {
 }
 
 type saveFinishedMsg struct {
-	id      string
-	content string
-	err     error
+	id          string
+	content     string
+	err         error
+	pageCreated bool
 }
 
 type reloadedMsg struct {
@@ -82,50 +84,52 @@ type addedFeedback struct {
 }
 
 type Model struct {
-	data            Data
-	ctx             context.Context
-	cancel          context.CancelFunc
-	reload          func(context.Context) (Data, error)
-	ops             ioOps
-	table           table.Model
-	tableCols       []tableColumn
-	tablePad        int
-	viewport        viewport.Model
-	spinner         spinner.Model
-	state           state
-	width           int
-	height          int
-	selectedID      string
-	selectedTask    model.Task
-	editedContent   string
-	issues          []resolve.Issue
-	status          string
-	listFilter      string
-	filtering       bool
-	sortMode        sortMode
-	picker          pickerState
-	creating        bool
-	newSource       string
-	newPage         string
-	newPageNew      bool
-	pendingTmp      string
-	editorBaseline  string
-	editorReturn    state
-	editorActive    bool
-	failure         failureKind
-	conflictRemote  string
-	conflictLoaded  string
-	conflictMissing bool
-	reloadOrigin    state
-	reloadAfterSave bool
-	lastSource      string
-	lastPage        string
-	newPrefSource   string
-	newPrefPage     string
-	newItemOrigin   state
-	added           *addedFeedback
-	th              theme.Theme
-	st              styles
+	data                Data
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	reload              func(context.Context) (Data, error)
+	ops                 ioOps
+	table               table.Model
+	tableCols           []tableColumn
+	tablePad            int
+	viewport            viewport.Model
+	spinner             spinner.Model
+	state               state
+	width               int
+	height              int
+	selectedID          string
+	selectedTask        model.Task
+	editedContent       string
+	issues              []resolve.Issue
+	status              string
+	listFilter          string
+	filtering           bool
+	sortMode            sortMode
+	picker              pickerState
+	creating            bool
+	newSource           string
+	newPage             string
+	newPageNew          bool
+	duplicateWarning    string
+	changingDestination bool
+	pendingTmp          string
+	editorBaseline      string
+	editorReturn        state
+	editorActive        bool
+	failure             failureKind
+	conflictRemote      string
+	conflictLoaded      string
+	conflictMissing     bool
+	reloadOrigin        state
+	reloadAfterSave     bool
+	lastSource          string
+	lastPage            string
+	newPrefSource       string
+	newPrefPage         string
+	newItemOrigin       state
+	added               *addedFeedback
+	th                  theme.Theme
+	st                  styles
 }
 
 func formatDuration(d time.Duration) string {
@@ -281,6 +285,8 @@ func (m *Model) resetNewItem() {
 	m.newPageNew = false
 	m.newPrefSource = ""
 	m.newPrefPage = ""
+	m.duplicateWarning = ""
+	m.changingDestination = false
 	m.picker.reset()
 }
 
@@ -517,18 +523,23 @@ func (m Model) quit() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) prepareSave(content string) (tea.Cmd, []resolve.Issue) {
+	cmd, issues, _ := m.prepareSaveDetailed(content)
+	return cmd, issues
+}
+
+func (m *Model) prepareSaveDetailed(content string) (tea.Cmd, []resolve.Issue, []string) {
 	if m.creating {
-		_, issues, ok := ValidateNew(&m.data, m.newSource, m.newPage, content)
+		_, issues, warnings, ok := ValidateNewWithWarnings(&m.data, m.newSource, m.newPage, content)
 		if !ok {
-			return nil, ensureIssues(issues, "new block", "the new block failed validation")
+			return nil, ensureIssues(issues, "new block", "the new block failed validation"), warnings
 		}
-		return m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, content), nil
+		return m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, content), nil, warnings
 	}
 	_, issues, ok := ValidateEdited(&m.data, m.selectedID, content)
 	if !ok {
-		return nil, ensureIssues(issues, fmt.Sprintf("block %s", m.selectedID), "the edit failed validation")
+		return nil, ensureIssues(issues, fmt.Sprintf("block %s", m.selectedID), "the edit failed validation"), nil
 	}
-	return m.guardedEditSaveCmd(content), nil
+	return m.guardedEditSaveCmd(content), nil, nil
 }
 
 func (m Model) guardedEditSaveCmd(content string) tea.Cmd {
@@ -568,16 +579,28 @@ func ensureIssues(issues []resolve.Issue, context, detail string) []resolve.Issu
 func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 	m.editedContent = content
 	m.clearConflict()
-	cmd, issues := m.prepareSave(content)
+	cmd, issues, warnings := m.prepareSaveDetailed(content)
 	if len(issues) > 0 {
 		m.state = stateInvalid
 		m.failure = failureValidation
 		m.issues = issues
+		m.duplicateWarning = ""
 		m.status = "validation failed; save blocked"
 		m.viewport.SetContent(Highlight(content, m.th) + "\n\n" + issuesText(issues, m.st))
 		m.viewport.GotoTop()
 		return *m, nil
 	}
+	if m.creating && len(warnings) > 0 {
+		m.state = stateDuplicateConfirm
+		m.duplicateWarning = strings.Join(warnings, "; ")
+		m.issues = nil
+		m.status = "duplicate task text; confirm to save"
+		m.viewport.SetContent(Highlight(content, m.th))
+		m.viewport.GotoTop()
+		return *m, nil
+	}
+	m.duplicateWarning = ""
+	m.changingDestination = false
 	m.state = stateSaving
 	m.status = "saving…"
 	m.issues = nil
@@ -640,7 +663,7 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 	}
 
 	if !changed {
-		if m.editorReturn == stateInvalid || m.editorReturn == stateConflict {
+		if m.editorReturn == stateInvalid || m.editorReturn == stateConflict || m.editorReturn == stateDuplicateConfirm {
 			m.state = m.editorReturn
 			return m, nil
 		}
@@ -812,7 +835,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.table, cmd = m.table.Update(msg)
 		return m, cmd
 	}
-	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed {
+	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed || m.state == stateDuplicateConfirm {
 		var cmd tea.Cmd
 		m.viewport, cmd = m.viewport.Update(msg)
 		return m, cmd
@@ -864,6 +887,38 @@ func editorHints() string {
 
 func saveHints() string {
 	return "s/ctrl+s: retry save  e: re-edit  esc: discard"
+}
+
+func (m *Model) startDestinationChange() {
+	if !m.creating {
+		return
+	}
+	sources := writableTaskSources(m.data)
+	if len(sources) == 0 {
+		return
+	}
+	m.changingDestination = true
+	m.duplicateWarning = ""
+	m.issues = nil
+	m.status = ""
+	m.newPrefSource = m.newSource
+	m.newPrefPage = m.newPage
+	if len(sources) == 1 {
+		m.chooseSource(sources[0].Name)
+		return
+	}
+	labels := make([]string, 0, len(sources))
+	values := make([]string, 0, len(sources))
+	cursor := 0
+	for i, s := range sources {
+		labels = append(labels, sourceLabel(s))
+		values = append(values, s.Name)
+		if m.newSource != "" && s.Name == m.newSource {
+			cursor = i
+		}
+	}
+	m.picker.set("Select task backend", labels, values, cursor, "enter: select  esc: back  q: quit")
+	m.state = statePickSource
 }
 
 func (m *Model) cancelNewItemFlow() (tea.Model, tea.Cmd) {
@@ -1015,6 +1070,34 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.picker.set("Select time-map", options, values, 0, "enter: apply  esc: back")
 			m.state = stateFixMap
 			return m, nil
+		case "d":
+			if m.creating {
+				m.startDestinationChange()
+				return m, nil
+			}
+			return m, nil
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateDuplicateConfirm:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateDuplicateConfirm)
+		case "d":
+			m.startDestinationChange()
+			return m, nil
+		case "y", "Y":
+			m.duplicateWarning = ""
+			m.issues = nil
+			m.state = stateSaving
+			m.status = "saving…"
+			return m, m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, m.editedContent)
 		case "ctrl+c", "q":
 			return m.quit()
 		default:
@@ -1145,6 +1228,14 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.picker.clearQuery()
 			return m, nil
 		}
+		if m.changingDestination {
+			if m.state == statePickPage && len(writableTaskSources(m.data)) > 1 {
+				m.startDestinationChange()
+				return m, nil
+			}
+			m.changingDestination = false
+			return m.submitDraft(m.editedContent)
+		}
 		switch m.state {
 		case stateFixMap:
 			m.state = stateInvalid
@@ -1198,10 +1289,21 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.chooseSource(val)
 			return m, nil
 		case statePickPage:
+			page := val
+			isNew := false
 			if val == newPageMarker {
-				return m, m.startNewEditor(strings.TrimSpace(m.picker.query), true)
+				page = strings.TrimSpace(m.picker.query)
+				isNew = true
 			}
-			return m, m.startNewEditor(val, false)
+			if m.changingDestination {
+				m.changingDestination = false
+				m.newPage = page
+				m.newPageNew = isNew
+				m.lastSource = m.newSource
+				m.lastPage = page
+				return m.submitDraft(m.editedContent)
+			}
+			return m, m.startNewEditor(page, isNew)
 		case stateFixMap:
 			patched := PatchTimeMap(m.editedContent, val, val == "")
 			return m.submitDraft(patched)
@@ -1249,6 +1351,8 @@ func (m Model) viewContent() string {
 		return m.viewEditorFailed()
 	case stateSaveFailed:
 		return m.viewSaveFailed()
+	case stateDuplicateConfirm:
+		return m.viewDuplicateConfirm()
 	case stateConflict:
 		return m.viewConflict()
 	case stateFixMap, statePickSource, statePickPage:

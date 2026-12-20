@@ -291,22 +291,27 @@ func canonicalPageName(input resolve.Input, page string) (string, bool) {
 // source's graph and re-resolves it before any backend write. The page may be
 // an existing task list or a new page on backends that support creating one.
 func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []resolve.Issue, bool) {
+	task, issues, _, ok := ValidateNewWithWarnings(data, sourceName, page, edited)
+	return task, issues, ok
+}
+
+func ValidateNewWithWarnings(data *Data, sourceName, page, edited string) (model.Task, []resolve.Issue, []string, bool) {
 	if strings.TrimSpace(page) == "" {
-		return invalidNew("", "the page name is required")
+		return invalidNewResult("", "the page name is required")
 	}
 	input, ok := data.Inputs[sourceName]
 	if !ok {
-		return invalidNew(strings.TrimSpace(page), "the selected task backend is no longer loaded")
+		return invalidNewResult(strings.TrimSpace(page), "the selected task backend is no longer loaded")
 	}
 	canonical, exists := canonicalPageName(input, page)
 	page = canonical
 	if isTimeMapsPageName(page, timeMapsPageFor(data, input)) {
-		return invalidNew(page, "tasks cannot be added to the Time Maps page")
+		return invalidNewResult(page, "tasks cannot be added to the Time Maps page")
 	}
 	if !exists {
 		for _, p := range input.Pages {
 			if p != nil && strings.EqualFold(strings.TrimSpace(p.Name), page) {
-				return invalidNew(page, fmt.Sprintf("page %q already exists", p.Name))
+				return invalidNewResult(page, fmt.Sprintf("page %q already exists", p.Name))
 			}
 		}
 	}
@@ -319,10 +324,18 @@ func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []res
 		}
 		input.Trees[page] = nil
 	}
+	existingIDs := map[string]bool{}
+	_ = graph.Walk(input.Trees[page], func(b *graph.Block) error {
+		existingIDs[b.UUID] = true
+		return nil
+	})
 	clean := cleanNewContent(edited)
 	marker := inferMarker(clean)
 	if marker != string(model.MarkerTODO) && marker != string(model.MarkerDOING) {
-		return invalidNew(page, "keep the new block marked TODO or DOING")
+		return invalidNewResult(page, "keep the new block marked TODO or DOING")
+	}
+	if strings.TrimSpace(taskTitleFromContent(clean)) == "" {
+		return invalidNewResult(page, "the new block needs a non-empty task title")
 	}
 	block := &graph.Block{
 		UUID:    newBlockUUID,
@@ -339,19 +352,38 @@ func ValidateNew(data *Data, sourceName, page, edited string) (model.Task, []res
 	input.Trees[page] = append(input.Trees[page], block)
 	res, err := resolve.Resolve(input)
 	if err != nil {
-		return invalidNew(page, err.Error())
+		return invalidNewResult(page, err.Error())
 	}
 	if relevant := relevantIssues(data, sourceName, input, res, newBlockUUID); len(relevant) > 0 {
-		return model.Task{}, relevant, false
+		return model.Task{}, relevant, nil, false
 	}
+	var resolved model.Task
+	found := false
 	for _, t := range res.Tasks {
 		if t.ID == newBlockUUID {
-			return t, nil, true
+			resolved = t
+			found = true
+			break
 		}
 	}
-	return invalidNew(page, "the new block must be a Task with an explicit positive duration")
+	if !found {
+		return invalidNewResult(page, "the new block must be a Task with an explicit positive duration")
+	}
+	var warnings []string
+	title := strings.TrimSpace(resolved.Text)
+	for _, t := range res.Tasks {
+		if existingIDs[t.ID] && strings.EqualFold(strings.TrimSpace(t.Text), title) {
+			warnings = append(warnings, fmt.Sprintf("a task with the same text already exists on page %q", page))
+			break
+		}
+	}
+	return resolved, nil, warnings, true
 }
 
+func invalidNewResult(page, detail string) (model.Task, []resolve.Issue, []string, bool) {
+	task, issues, ok := invalidNew(page, detail)
+	return task, issues, nil, ok
+}
 func invalidNew(page, detail string) (model.Task, []resolve.Issue, bool) {
 	context := "new block"
 	if page != "" {

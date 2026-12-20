@@ -140,22 +140,28 @@ func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, cre
 		if !found || source.Client == nil {
 			return saveFinishedMsg{content: content, err: fmt.Errorf("no task source for graph %q", sourceName)}
 		}
+		pageCreated := false
 		if createPage {
 			if _, err := source.Client.CreatePage(ctx, page); err != nil {
 				if p, pageErr := source.Client.Page(ctx, "", page); pageErr != nil || p == nil {
 					return saveFinishedMsg{content: content, err: err}
 				}
+			} else {
+				pageCreated = true
 			}
 		}
 		block, err := source.Client.AppendBlock(ctx, page, content)
 		if err != nil {
-			return saveFinishedMsg{content: content, err: err}
+			if pageCreated {
+				err = fmt.Errorf("page %q was created, but appending the task failed: %w", page, err)
+			}
+			return saveFinishedMsg{content: content, err: err, pageCreated: pageCreated}
 		}
 		id := ""
 		if block != nil {
 			id = block.UUID
 		}
-		return saveFinishedMsg{id: id, content: content}
+		return saveFinishedMsg{id: id, content: content, pageCreated: pageCreated}
 	}
 }
 
