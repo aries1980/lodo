@@ -30,6 +30,7 @@ const (
 	stateInvalid
 	stateEditorFailed
 	stateSaveFailed
+	stateConflict
 	stateFixMap
 	stateSaving
 	stateReloadFailed
@@ -69,41 +70,54 @@ type reloadedMsg struct {
 	err  error
 }
 
+type staleWriteMsg struct {
+	id      string
+	content string
+	loaded  string
+	remote  string
+	found   bool
+}
+
 type Model struct {
-	data           Data
-	ctx            context.Context
-	cancel         context.CancelFunc
-	reload         func(context.Context) (Data, error)
-	ops            ioOps
-	table          table.Model
-	tableCols      []tableColumn
-	tablePad       int
-	viewport       viewport.Model
-	spinner        spinner.Model
-	state          state
-	width          int
-	height         int
-	selectedID     string
-	selectedTask   model.Task
-	editedContent  string
-	issues         []resolve.Issue
-	status         string
-	listFilter     string
-	filtering      bool
-	sortMode       sortMode
-	picker         pickerState
-	creating       bool
-	newSource      string
-	newPage        string
-	newPageNew     bool
-	pageField      textinput.Model
-	pendingTmp     string
-	editorBaseline string
-	editorReturn   state
-	editorActive   bool
-	failure        failureKind
-	th             theme.Theme
-	st             styles
+	data            Data
+	ctx             context.Context
+	cancel          context.CancelFunc
+	reload          func(context.Context) (Data, error)
+	ops             ioOps
+	table           table.Model
+	tableCols       []tableColumn
+	tablePad        int
+	viewport        viewport.Model
+	spinner         spinner.Model
+	state           state
+	width           int
+	height          int
+	selectedID      string
+	selectedTask    model.Task
+	editedContent   string
+	issues          []resolve.Issue
+	status          string
+	listFilter      string
+	filtering       bool
+	sortMode        sortMode
+	picker          pickerState
+	creating        bool
+	newSource       string
+	newPage         string
+	newPageNew      bool
+	pageField       textinput.Model
+	pendingTmp      string
+	editorBaseline  string
+	editorReturn    state
+	editorActive    bool
+	failure         failureKind
+	conflictRemote  string
+	conflictLoaded  string
+	conflictMissing bool
+	reloadOrigin    state
+	reloadAfterSave bool
+	th              theme.Theme
+	st              styles
 }
 
 func formatDuration(d time.Duration) string {
@@ -406,7 +420,34 @@ func (m *Model) prepareSave(content string) (tea.Cmd, []resolve.Issue) {
 	if !ok {
 		return nil, ensureIssues(issues, fmt.Sprintf("block %s", m.selectedID), "the edit failed validation")
 	}
-	return m.ops.saveEdited(m.ctx, m.data, m.selectedID, content), nil
+	return m.guardedEditSaveCmd(content), nil
+}
+
+func (m Model) guardedEditSaveCmd(content string) tea.Cmd {
+	id := m.selectedID
+	data := m.data
+	loaded := m.rawContent(id)
+	fetch := m.ops.fetchBlock
+	save := m.ops.saveEdited
+	ctx := m.ctx
+	return func() tea.Msg {
+		if fetch != nil {
+			current, found, err := fetch(ctx, data, id)
+			if err != nil {
+				return saveFinishedMsg{id: id, content: content, err: err}
+			}
+			if !found || current != loaded {
+				return staleWriteMsg{id: id, content: content, loaded: loaded, remote: current, found: found}
+			}
+		}
+		return save(ctx, data, id, content)()
+	}
+}
+
+func (m *Model) clearConflict() {
+	m.conflictRemote = ""
+	m.conflictLoaded = ""
+	m.conflictMissing = false
 }
 
 func ensureIssues(issues []resolve.Issue, context, detail string) []resolve.Issue {
@@ -418,6 +459,7 @@ func ensureIssues(issues []resolve.Issue, context, detail string) []resolve.Issu
 
 func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 	m.editedContent = content
+	m.clearConflict()
 	cmd, issues := m.prepareSave(content)
 	if len(issues) > 0 {
 		m.state = stateInvalid
@@ -490,8 +532,8 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 	}
 
 	if !changed {
-		if m.editorReturn == stateInvalid {
-			m.state = stateInvalid
+		if m.editorReturn == stateInvalid || m.editorReturn == stateConflict {
+			m.state = m.editorReturn
 			return m, nil
 		}
 		m.issues = nil
@@ -519,6 +561,18 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 	m.selectedID = msg.id
 	m.editedContent = stripHintLines(string(raw))
 	return m.submitDraft(m.editedContent)
+}
+
+func (m Model) taskExists(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, t := range m.data.Tasks {
+		if t.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) refreshTaskView() {
@@ -567,21 +621,55 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.state = stateSaving
 		m.status = "reloading…"
+		m.reloadOrigin = stateList
+		m.reloadAfterSave = true
 		return m, reloadCmd(m.ctx, m.reload)
 	case reloadedMsg:
 		if msg.err != nil {
-			m.state = stateReloadFailed
+			if m.reloadAfterSave {
+				m.state = stateReloadFailed
+				m.status = "reload failed: " + msg.err.Error()
+				return m, nil
+			}
+			m.state = m.reloadOrigin
+			if m.state == stateConflict {
+				m.state = stateList
+			}
 			m.status = "reload failed: " + msg.err.Error()
 			return m, nil
 		}
 		m.data = msg.data
 		m.applyTableLayout()
 		m.refreshList(m.selectedID)
-		m.resetNewItem()
-		m.state = stateList
-		m.status = "saved."
+		if m.reloadAfterSave {
+			m.resetNewItem()
+			m.state = stateList
+			m.status = "saved."
+			m.editedContent = ""
+			m.issues = nil
+			m.clearConflict()
+			return m, nil
+		}
 		m.editedContent = ""
 		m.issues = nil
+		m.clearConflict()
+		m.status = "reloaded."
+		if m.reloadOrigin == stateView && m.taskExists(m.selectedID) {
+			m.state = stateView
+			m.refreshTaskView()
+			return m, nil
+		}
+		m.state = stateList
+		return m, nil
+	case staleWriteMsg:
+		m.state = stateConflict
+		m.selectedID = msg.id
+		m.editedContent = msg.content
+		m.conflictLoaded = msg.loaded
+		m.conflictRemote = msg.remote
+		m.conflictMissing = !msg.found
+		m.issues = nil
+		m.status = "remote content changed; save blocked"
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
@@ -670,6 +758,7 @@ func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
 	m.editedContent = ""
 	m.issues = nil
 	m.status = ""
+	m.clearConflict()
 	if m.creating {
 		m.resetNewItem()
 		m.selectedID = ""
@@ -691,7 +780,7 @@ func (m *Model) retrySave() (tea.Model, tea.Cmd) {
 	if m.creating {
 		return *m, m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, m.editedContent)
 	}
-	return *m, m.ops.saveEdited(m.ctx, m.data, m.selectedID, m.editedContent)
+	return *m, m.guardedEditSaveCmd(m.editedContent)
 }
 
 func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -704,6 +793,13 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "ctrl+c", "q":
 			return m.quit()
+		case "r":
+			m.selectedID = m.currentTaskID()
+			m.reloadOrigin = stateList
+			m.reloadAfterSave = false
+			m.state = stateSaving
+			m.status = "reloading…"
+			return m, reloadCmd(m.ctx, m.reload)
 		case "/":
 			m.filtering = true
 			m.status = ""
@@ -754,6 +850,12 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "e":
 			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)}, stateView)
+		case "r":
+			m.reloadOrigin = stateView
+			m.reloadAfterSave = false
+			m.state = stateSaving
+			m.status = "reloading…"
+			return m, reloadCmd(m.ctx, m.reload)
 		case "ctrl+c":
 			return m.quit()
 		default:
@@ -784,6 +886,31 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.viewport, cmd = m.viewport.Update(msg)
 			return m, cmd
 		}
+	case stateConflict:
+		switch key {
+		case "esc":
+			return m.discardDraft()
+		case "e":
+			return m, m.launchEditor(m.editorRequestForDraft(), stateConflict)
+		case "o":
+			m.clearConflict()
+			m.issues = nil
+			m.state = stateSaving
+			m.status = "saving…"
+			return m, m.ops.saveEdited(m.ctx, m.data, m.selectedID, m.editedContent)
+		case "r":
+			m.clearConflict()
+			m.editedContent = ""
+			m.issues = nil
+			m.reloadOrigin = stateList
+			m.reloadAfterSave = false
+			m.state = stateSaving
+			m.status = "reloading…"
+			return m, reloadCmd(m.ctx, m.reload)
+		case "ctrl+c", "q":
+			return m.quit()
+		}
+		return m, nil
 	case stateEditorFailed:
 		switch key {
 		case "esc":
@@ -859,6 +986,8 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateReloadFailed:
 		switch key {
 		case "r":
+			m.reloadOrigin = stateReloadFailed
+			m.reloadAfterSave = true
 			m.state = stateSaving
 			m.status = "reloading…"
 			return m, reloadCmd(m.ctx, m.reload)
@@ -1026,6 +1155,8 @@ func (m Model) viewContent() string {
 		return m.viewEditorFailed()
 	case stateSaveFailed:
 		return m.viewSaveFailed()
+	case stateConflict:
+		return m.viewConflict()
 	case stateFixMap, statePickSource, statePickPage:
 		return m.pickerView()
 	case stateNewPageName:

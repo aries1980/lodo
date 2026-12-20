@@ -14,7 +14,7 @@ func (m Model) viewList() string {
 	if m.filtering {
 		title += "  filter: " + m.listFilter
 	}
-	help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  /: filter  s: sort  q: quit")
+	help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  r: reload  /: filter  s: sort  q: quit")
 	tableBody := m.table.View()
 	if len(m.visibleTasks()) == 0 {
 		empty := "No tasks loaded."
@@ -34,7 +34,7 @@ func (m Model) viewList() string {
 }
 
 func (m Model) viewTask() string {
-	help := m.st.dim.Render("esc: back  e: edit  q: quit")
+	help := m.st.dim.Render("esc: back  e: edit  r: reload  q: quit")
 	return m.st.title.Render("Task") + "\n" + m.viewport.View() + "\n" + help
 }
 
@@ -59,6 +59,25 @@ func (m Model) viewSaveFailed() string {
 	}
 	help := m.st.dim.Render(saveHints() + "  q: quit")
 	return m.st.err.Render("Save failed") + "\n" + detail + m.viewport.View() + "\n" + help
+}
+
+func (m Model) viewConflict() string {
+	title := m.st.err.Render("Remote content changed — save blocked")
+	var sb strings.Builder
+	sb.WriteString(title + "\n")
+	if m.conflictMissing {
+		sb.WriteString("The task block no longer exists in its backend.\n")
+	} else {
+		sb.WriteString("The task block was changed by another writer since the TUI loaded it.\n")
+	}
+	sb.WriteString(m.st.dim.Render("Draft:") + "\n")
+	sb.WriteString(Highlight(m.editedContent, m.th) + "\n")
+	if !m.conflictMissing {
+		sb.WriteString(m.st.dim.Render("Remote:") + "\n")
+		sb.WriteString(Highlight(m.conflictRemote, m.th) + "\n")
+	}
+	sb.WriteString(m.st.dim.Render("o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard  q: quit"))
+	return sb.String()
 }
 
 func (m Model) viewSaving() string {

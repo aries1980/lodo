@@ -106,6 +106,9 @@ func TestRetrySaveFromBackendFailure(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			calls := 0
 			m := modelForTest(context.Background(), taskDataForFailure(nil), nil)
+			m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+				return data.Blocks[id].Content, true, nil
+			}
 			m.ops.saveEdited = func(_ context.Context, _ Data, id, content string) tea.Cmd {
 				calls++
 				if calls == 1 {
@@ -227,6 +230,9 @@ func TestProgressIndicatorDuringSaveAndReload(t *testing.T) {
 		return taskDataForFailure(nil), nil
 	})
 	m.selectedID = "task-1"
+	m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+		return data.Blocks[id].Content, true, nil
+	}
 	m.ops.saveEdited = func(_ context.Context, _ Data, id, content string) tea.Cmd {
 		return func() tea.Msg { return saveFinishedMsg{id: id, content: content} }
 	}

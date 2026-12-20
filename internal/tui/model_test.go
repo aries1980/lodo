@@ -123,6 +123,9 @@ func TestEditorSaveStripsIndentedHint(t *testing.T) {
 	data := testData()
 	data.Sources = []run.Source{{Client: client}}
 	m := modelForTest(context.Background(), data, nil)
+	m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+		return data.Blocks[id].Content, true, nil
+	}
 	path := filepath.Join(t.TempDir(), "editor.md")
 	content := "TODO Write the note updated\nduration:: 45m\n  # lodo-tui: hidden hint"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -161,6 +164,9 @@ func TestQuitCancelsSessionContextUsedBySave(t *testing.T) {
 	data.Sources = []run.Source{{Client: client}}
 	m := modelForTest(ctx, data, nil)
 	m.cancel = cancel
+	m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+		return data.Blocks[id].Content, true, nil
+	}
 	path := filepath.Join(t.TempDir(), "editor.md")
 	if err := os.WriteFile(path, []byte("TODO Write the note updated\nduration:: 45m"), 0o600); err != nil {
 		t.Fatal(err)

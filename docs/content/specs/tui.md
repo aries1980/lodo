@@ -25,11 +25,32 @@ machine-readable output stays pipeable.
 
 ## List
 
-The TUI lists resolved Tasks in a table: Task text, graph, duration,
-Time Maps, priority, deadline. The rows are the `forecast`/`check` Task set
-in outline order; graph issues are counted, not listed (see `lodo check`).
-Keys: `enter` opens the view, `e` edits the full block, `n` adds a new Task,
-and `q` quits.
+The TUI lists resolved Tasks in a table: Task text, page, graph, duration,
+Time Maps, priority, deadline. Page names are the canonical resolved page
+names. Columns adapt to the terminal width: Task takes the slack and cells
+truncate with an ellipsis. Graph appears only when multiple task sources are
+loaded; narrow terminals drop Deadline, Pri, Time Maps, and Graph in that order,
+always keeping Task, Page, and Duration. An empty list shows an empty state,
+and the selected row stays visible in concrete themes via reverse video.
+
+The rows are the `forecast`/`check` Task set in outline order by default; graph
+issues are counted, not listed (see `lodo check`). Keys: `enter` opens the view,
+`e` edits the full block, `n` adds a new Task, `r` reloads from the backends,
+`/` starts an incremental case-insensitive filter over Task text, page, and
+graph (`esc` clears it; the header shows `x of y`), `s` cycles sort modes
+(`outline`, `deadline`, `priority`, `duration`, `page`) with a stable outline
+tie-break and keeps the cursor on the same Task ID, and `q` quits. Filter and
+sort compose; hidden Tasks are not actionable, so `enter`, `e`, and `n` act on
+the visible selection.
+
+## Reload (`r`)
+
+`r` reloads from the list and view states (and retries from a post-save reload
+failure), reusing the backend reload path. Reloading shows progress; a successful
+manual reload keeps the cursor on the same Task ID when present. A manual reload
+failure keeps the current data and selection visible and reports the error in the
+status line. A failed post-save reload keeps the reload-failed screen so edits
+cannot proceed against stale data.
 
 ## New (`n`)
 
@@ -77,12 +98,19 @@ I/O.
    hint lines, which are stripped on return and never saved.
 2. The TUI suspends, the editor runs, and the edited file is read back.
 3. The edit is validated (see below) before any backend write.
-4. A clean edit saves through the backend (Logseq `update_block`, Keep
-   note update, SQLite task block `UpdateBlock`) and the list
-   re-resolves with the cursor kept on the same Task.
+4. Before writing, the TUI fetches the block's current content from its
+   backend and compares it with the content loaded when the TUI last loaded
+   data. If it changed remotely, the save is blocked and a conflict view
+   describes the situation (`o` overwrites with the drafted content, `r`
+   reloads and discards the draft, `e` re-edits, `esc` discards). If the
+   remote content is unchanged, the edit saves through the backend (Logseq
+   `update_block`, Keep note update, SQLite task block `UpdateBlock`) and the
+   list re-resolves with the cursor kept on the same Task.
 5. A blocked edit stays in the TUI with the issues listed: `e` re-edits,
-   `t` fixes `time-map::` from a dropdown of resolved slugs
-   (`(default)` clears the line), `esc` discards.
+   `t` fixes `time-map::` from a dropdown of resolved slugs when a
+   `unknown-time-map` issue is present (`(default)` clears the line), `esc`
+   discards. The stale-write guard also runs before time-map fix saves and
+   edit retries; new-task creation has no existing block to compare.
 
 ## Validation gate
 

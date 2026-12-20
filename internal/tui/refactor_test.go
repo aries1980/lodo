@@ -37,6 +37,9 @@ func TestInjectedSaveCommandIsUsedByPrepareSave(t *testing.T) {
 	sent := false
 	m := modelForTest(context.Background(), data, nil)
 	m.selectedID = "task-1"
+	m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+		return data.Blocks[id].Content, true, nil
+	}
 	m.ops.saveEdited = func(context.Context, Data, string, string) tea.Cmd {
 		return func() tea.Msg {
 			sent = true
@@ -88,6 +91,9 @@ func TestSubmitDraftValidationAndSaveShareOnePath(t *testing.T) {
 	data := testData()
 	m := modelForTest(context.Background(), data, nil)
 	m.selectedID = "task-1"
+	m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+		return data.Blocks[id].Content, true, nil
+	}
 	m.ops.saveEdited = func(context.Context, Data, string, string) tea.Cmd {
 		return func() tea.Msg { return saveFinishedMsg{id: "task-1"} }
 	}

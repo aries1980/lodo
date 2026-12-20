@@ -209,6 +209,9 @@ func TestTimeMapPickerUsesSharedFilter(t *testing.T) {
 	data.Sources = []run.Source{{Name: "", Client: client}}
 	data.TimeMaps = []model.TimeMap{{Slug: "deep-work"}, {Slug: "weekends"}}
 	m := modelForTest(context.Background(), data, nil)
+	m.ops.fetchBlock = func(_ context.Context, data Data, id string) (string, bool, error) {
+		return data.Blocks[id].Content, true, nil
+	}
 	m.state = stateInvalid
 	m.selectedID = "task-1"
 	m.editedContent = "TODO Write the note\nduration:: 30m\ntime-map:: nope"

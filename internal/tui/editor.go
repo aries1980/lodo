@@ -7,6 +7,9 @@ import (
 	"os/exec"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/run"
 )
 
 type editorRequest struct {
@@ -19,6 +22,7 @@ type editorFunc func(editorRequest) (string, tea.Cmd)
 
 type ioOps struct {
 	editor     editorFunc
+	fetchBlock func(context.Context, Data, string) (string, bool, error)
 	saveEdited func(context.Context, Data, string, string) tea.Cmd
 	saveNew    func(context.Context, Data, string, string, bool, string) tea.Cmd
 }
@@ -28,9 +32,50 @@ func defaultIOOps() ioOps {
 		editor: func(req editorRequest) (string, tea.Cmd) {
 			return editorCmdWith(req.id, req.content, req.create)
 		},
+		fetchBlock: fetchBlockContent,
 		saveEdited: saveCmd,
 		saveNew:    newItemSaveCmd,
 	}
+}
+
+func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool, error) {
+	graphName := data.GraphOf[id]
+	var source run.Source
+	found := false
+	for _, s := range data.Sources {
+		if s.Name == graphName {
+			source = s
+			found = true
+			break
+		}
+	}
+	if !found || source.Client == nil {
+		return "", false, fmt.Errorf("no task source for graph %q", graphName)
+	}
+	pageName := data.PageOf[id]
+	pageUUID := ""
+	if input, ok := data.Inputs[graphName]; ok {
+		for _, p := range input.Pages {
+			if p != nil && p.Name == pageName {
+				pageUUID = p.UUID
+				break
+			}
+		}
+	}
+	tree, err := source.Client.Tree(ctx, pageUUID, pageName)
+	if err != nil {
+		return "", false, err
+	}
+	var content string
+	foundBlock := false
+	_ = graph.Walk(tree, func(b *graph.Block) error {
+		if b.UUID == id {
+			content = b.Content
+			foundBlock = true
+		}
+		return nil
+	})
+	return content, foundBlock, nil
 }
 
 func editorCmdWith(id, content string, create bool) (string, tea.Cmd) {

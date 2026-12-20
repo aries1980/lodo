@@ -41,3 +41,14 @@ overlays the new top-level block for validation, and writes it with
 after the explicit editor save. Logseq remains a second writer, so a block
 edited in Logseq while the TUI is open is overwritten by the TUI save. Last
 write wins, as it does between two Logseq windows.
+
+## Addendum: stale-write confirmation
+
+Last-write-wins now requires explicit confirmation for TUI edits and time-map
+fix saves. Before writing an edited block, the TUI fetches the current block
+content from its backend and compares it with the content loaded when the TUI
+last loaded data. If the remote content changed (or the block disappeared), the
+save is blocked; the user must explicitly choose to overwrite with the drafted
+content, reload and discard the draft, or re-edit. Unchanged remote content
+saves directly with no extra confirmation, and new-task creation is unaffected
+because it has no existing block to compare.
