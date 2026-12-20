@@ -6,8 +6,16 @@ import (
 )
 
 func (m Model) viewList() string {
-	help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  q: quit   tasks: " + fmt.Sprint(len(m.data.Tasks)))
-	s := m.st.title.Render("Tasks") + "\n" + m.table.View() + "\n" + help
+	title := "Tasks"
+	if m.listFilter != "" {
+		title += fmt.Sprintf(" (%d of %d)", len(m.visibleTasks()), len(m.data.Tasks))
+	}
+	title += "  sort: " + m.sortMode.String()
+	if m.filtering {
+		title += "  filter: " + m.listFilter
+	}
+	help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  /: filter  s: sort  q: quit")
+	s := m.st.title.Render(title) + "\n" + m.table.View() + "\n" + help
 	if m.status != "" {
 		s += "\n" + m.st.dim.Render(m.status)
 	}

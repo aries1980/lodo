@@ -87,6 +87,9 @@ type Model struct {
 	editedContent  string
 	issues         []resolve.Issue
 	status         string
+	listFilter     string
+	filtering      bool
+	sortMode       sortMode
 	picker         pickerState
 	creating       bool
 	newSource      string
@@ -154,6 +157,7 @@ func buildTable(tasks []model.Task, th theme.Theme) table.Model {
 		table.WithColumns(cols),
 		table.WithRows(rows),
 		table.WithFocused(true),
+		table.WithWidth(80),
 		table.WithHeight(20),
 	)
 	s := table.DefaultStyles()
@@ -217,11 +221,12 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) taskAtCursor() (model.Task, string, bool) {
+	tasks := m.visibleTasks()
 	idx := m.table.Cursor()
-	if idx < 0 || idx >= len(m.data.Tasks) {
+	if idx < 0 || idx >= len(tasks) {
 		return model.Task{}, "", false
 	}
-	t := m.data.Tasks[idx]
+	t := tasks[idx]
 	return t, t.ID, true
 }
 
@@ -634,20 +639,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.data = msg.data
-		m.table.SetRows(rowsFromTasks(msg.data.Tasks))
-		restored := false
-		if m.selectedID != "" {
-			for i, t := range msg.data.Tasks {
-				if t.ID == m.selectedID {
-					m.table.SetCursor(i)
-					restored = true
-					break
-				}
-			}
-		}
-		if !restored && len(msg.data.Tasks) == 0 {
-			m.selectedID = ""
-		}
+		m.refreshList(m.selectedID)
 		m.resetNewItem()
 		m.state = stateList
 		m.status = "saved."
@@ -664,6 +656,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.inPicker() {
 			m.picker.appendQuery(string(msg.Content))
+			return m, nil
+		}
+		if m.state == stateList && m.filtering {
+			m.appendListFilter(string(msg.Content))
 			return m, nil
 		}
 		return m, nil
@@ -773,9 +769,28 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch m.state {
 	case stateList:
+		if m.filtering {
+			return m.updateListFilterKey(msg, key)
+		}
 		switch key {
 		case "ctrl+c", "q":
 			return m.quit()
+		case "/":
+			m.filtering = true
+			m.status = ""
+			return m, nil
+		case "s":
+			id := m.currentTaskID()
+			m.sortMode = m.sortMode.next()
+			m.refreshList(id)
+			m.status = ""
+			return m, nil
+		case "esc":
+			if m.listFilter != "" {
+				m.clearListFilter()
+				return m, nil
+			}
+			return m, nil
 		case "enter":
 			t, id, ok := m.taskAtCursor()
 			if !ok {
@@ -922,6 +937,33 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.quit()
 		}
 		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) updateListFilterKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "ctrl+c":
+		return m.quit()
+	case "esc":
+		m.filtering = false
+		m.clearListFilter()
+		return m, nil
+	case "enter":
+		m.filtering = false
+		return m, nil
+	case "backspace":
+		m.backspaceListFilter()
+		return m, nil
+	case "ctrl+u":
+		m.clearListFilter()
+		return m, nil
+	case "space":
+		m.appendListFilter(" ")
+		return m, nil
+	}
+	if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		m.appendListFilter(msg.Text)
 	}
 	return m, nil
 }
