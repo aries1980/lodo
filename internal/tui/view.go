@@ -3,7 +3,84 @@ package tui
 import (
 	"fmt"
 	"strings"
+
+	"charm.land/lipgloss/v2"
 )
+
+func fitWidth(s string, width int) string {
+	if width <= 0 {
+		width = 80
+	}
+	if lipgloss.Width(s) <= width {
+		return s
+	}
+	if width == 1 {
+		return "…"
+	}
+	target := width - 1
+	var b strings.Builder
+	used := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if used+rw > target {
+			break
+		}
+		b.WriteRune(r)
+		used += rw
+	}
+	return b.String() + "…"
+}
+
+func fitHints(segments []string, width int) string {
+	if width <= 0 {
+		width = 80
+	}
+	out := ""
+	for _, seg := range segments {
+		cand := seg
+		if out != "" {
+			cand = out + "  " + seg
+		}
+		if lipgloss.Width(cand) <= width {
+			out = cand
+			continue
+		}
+		break
+	}
+	if out == "" && len(segments) > 0 {
+		out = fitWidth(segments[0], width)
+	}
+	return out
+}
+
+func (m Model) footerLine(segments []string) string {
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
+	return m.st.dim.Render(fitHints(segments, width))
+}
+
+func (m Model) lineWidth() int {
+	if m.width <= 0 {
+		return 80
+	}
+	return m.width
+}
+
+func (m Model) statusStyle() lipgloss.Style {
+	if m.statusPersistent {
+		return m.st.err
+	}
+	return m.st.dim
+}
+
+func (m Model) statusLine() string {
+	if m.status == "" {
+		return ""
+	}
+	return m.statusStyle().Render(fitWidth(m.status, m.lineWidth()))
+}
 
 func (m Model) viewList() string {
 	title := "Tasks"
@@ -14,28 +91,62 @@ func (m Model) viewList() string {
 	if m.filtering {
 		title += "  filter: " + m.listFilter
 	}
-	help := m.st.dim.Render("enter: view  e: edit in $EDITOR  n: new  r: reload  /: filter  s: sort  q: quit")
+	width := m.lineWidth()
+	help := m.footerLine([]string{
+		"enter: view", "e: edit", "n: new", "r: reload", "/: filter", "s: sort", "?: help", "q: quit",
+	})
 	tableBody := m.table.View()
 	if len(m.visibleTasks()) == 0 {
 		empty := "No tasks loaded."
 		if m.listFilter != "" {
 			empty = "No tasks match the current filter."
 		}
-		tableBody = m.st.dim.Render(empty)
+		tableBody = m.st.dim.Render(fitWidth(empty, width))
 	}
-	s := m.st.title.Render(title) + "\n" + tableBody + "\n" + help
-	if m.status != "" {
-		s += "\n" + m.st.dim.Render(m.status)
+	s := m.st.title.Render(fitWidth(title, width)) + "\n" + tableBody + "\n" + help
+	if line := m.statusLine(); line != "" {
+		s += "\n" + line
 	}
 	if len(m.data.Issues) > 0 {
-		s += "\n" + m.st.dim.Render(fmt.Sprintf("graph issues: %d (see lodo check)", len(m.data.Issues)))
+		s += "\n" + m.st.dim.Render(fitWidth(fmt.Sprintf("graph issues: %d (see lodo check)", len(m.data.Issues)), width))
 	}
 	return s
 }
 
 func (m Model) viewTask() string {
-	help := m.st.dim.Render("esc: back  e: edit  r: reload  q: quit")
-	return m.st.title.Render("Task") + "\n" + m.viewport.View() + "\n" + help
+	width := m.lineWidth()
+	header := "Task"
+	page, graph := "—", "—"
+	if t, ok := m.taskByID(m.selectedID); ok {
+		header = "Task: " + t.Text
+		if page == "—" && m.data.PageOf[m.selectedID] != "" {
+			page = m.data.PageOf[m.selectedID]
+		}
+		if t.Graph != "" {
+			graph = t.Graph
+		} else if g := m.data.GraphOf[m.selectedID]; g != "" {
+			graph = g
+		}
+	}
+	if page == "—" {
+		if p := m.data.PageOf[m.selectedID]; p != "" {
+			page = p
+		}
+	}
+	if graph == "—" {
+		if g := m.data.GraphOf[m.selectedID]; g != "" {
+			graph = g
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString(m.st.title.Render(fitWidth(header, width)) + "\n")
+	sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("page: %s  graph: %s", page, graph), width)) + "\n")
+	sb.WriteString(m.viewport.View() + "\n")
+	if line := m.statusLine(); line != "" {
+		sb.WriteString(line + "\n")
+	}
+	sb.WriteString(m.footerLine([]string{"esc: back", "e: edit", "n: new", "r: reload", "?: help", "q: quit"}))
+	return sb.String()
 }
 
 func (m Model) breadcrumbLine() string {
@@ -43,7 +154,7 @@ func (m Model) breadcrumbLine() string {
 	if crumb == "" {
 		return ""
 	}
-	return m.st.dim.Render(crumb) + "\n"
+	return m.st.dim.Render(fitWidth(crumb, m.lineWidth())) + "\n"
 }
 
 func (m Model) pickerBreadcrumb() string {
@@ -72,48 +183,51 @@ func (m Model) pickerBreadcrumb() string {
 	}
 }
 
+func (m Model) failureHelp(hints string) string {
+	return m.st.dim.Render(fitWidth(hints+"  ?: help  q: quit", m.lineWidth()))
+}
+
 func (m Model) viewInvalid() string {
 	hints := validationHints(m.issues)
 	if m.creating {
 		hints += "  d: change destination"
 	}
-	help := m.st.dim.Render(hints + "  q: quit")
-	return m.breadcrumbLine() + m.st.err.Render("Validation failed — save blocked") + "\n" + m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Validation failed — save blocked", m.lineWidth())) + "\n" +
+		m.viewport.View() + "\n" + m.failureHelp(hints)
 }
 
 func (m Model) viewDuplicateConfirm() string {
-	help := m.st.dim.Render("y: save anyway  d: change destination  e: re-edit  esc: discard  q: quit")
-	return m.breadcrumbLine() + m.st.err.Render("Duplicate task text — confirm save") + "\n" +
-		m.st.dim.Render("Warning: "+m.duplicateWarning) + "\n" +
-		m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Duplicate task text — confirm save", m.lineWidth())) + "\n" +
+		m.st.dim.Render(fitWidth("Warning: "+m.duplicateWarning, m.lineWidth())) + "\n" +
+		m.viewport.View() + "\n" + m.failureHelp("y: save anyway  d: change destination  e: re-edit  esc: discard")
 }
 
 func (m Model) viewEditorFailed() string {
 	detail := ""
 	if m.status != "" {
-		detail = m.status + "\n"
+		detail = fitWidth(m.status, m.lineWidth()) + "\n"
 	}
-	help := m.st.dim.Render(editorHints() + "  q: quit")
-	return m.breadcrumbLine() + m.st.err.Render("Editor failed") + "\n" + detail + m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Editor failed", m.lineWidth())) + "\n" + detail +
+		m.viewport.View() + "\n" + m.failureHelp(editorHints())
 }
 
 func (m Model) viewSaveFailed() string {
 	detail := ""
 	if m.status != "" {
-		detail = m.status + "\n"
+		detail = fitWidth(m.status, m.lineWidth()) + "\n"
 	}
-	help := m.st.dim.Render(saveHints() + "  q: quit")
-	return m.breadcrumbLine() + m.st.err.Render("Save failed") + "\n" + detail + m.viewport.View() + "\n" + help
+	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Save failed", m.lineWidth())) + "\n" + detail +
+		m.viewport.View() + "\n" + m.failureHelp(saveHints())
 }
 
 func (m Model) viewConflict() string {
-	title := m.st.err.Render("Remote content changed — save blocked")
+	width := m.lineWidth()
 	var sb strings.Builder
-	sb.WriteString(title + "\n")
+	sb.WriteString(m.st.err.Render(fitWidth("Remote content changed — save blocked", width)) + "\n")
 	if m.conflictMissing {
-		sb.WriteString("The task block no longer exists in its backend.\n")
+		sb.WriteString(fitWidth("The task block no longer exists in its backend.", width) + "\n")
 	} else {
-		sb.WriteString("The task block was changed by another writer since the TUI loaded it.\n")
+		sb.WriteString(fitWidth("The task block was changed by another writer since the TUI loaded it.", width) + "\n")
 	}
 	sb.WriteString(m.st.dim.Render("Draft:") + "\n")
 	sb.WriteString(Highlight(m.editedContent, m.th) + "\n")
@@ -121,16 +235,132 @@ func (m Model) viewConflict() string {
 		sb.WriteString(m.st.dim.Render("Remote:") + "\n")
 		sb.WriteString(Highlight(m.conflictRemote, m.th) + "\n")
 	}
-	sb.WriteString(m.st.dim.Render("o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard  q: quit"))
+	sb.WriteString(m.failureHelp("o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard"))
 	return sb.String()
 }
 
 func (m Model) viewSaving() string {
-	return m.st.dim.Render(m.spinner.View() + " " + m.status)
+	return m.st.dim.Render(fitWidth(m.spinner.View()+" "+m.status, m.lineWidth()))
 }
 
 func (m Model) viewReloadFailed() string {
-	return m.st.err.Render("Save completed, but reload failed") + "\n" +
-		m.st.dim.Render(m.status) + "\n" +
-		m.st.dim.Render("r: retry reload  q: quit")
+	return m.st.err.Render(fitWidth("Save completed, but reload failed", m.lineWidth())) + "\n" +
+		m.st.dim.Render(fitWidth(m.status, m.lineWidth())) + "\n" +
+		m.failureHelp("r: retry reload")
+}
+
+func (m Model) viewHelp() string {
+	title := "Help"
+	lines := []string{
+		"?: close this help",
+		"esc: close help",
+		"ctrl+c: quit",
+	}
+	switch m.state {
+	case stateList:
+		title = "Help — Tasks"
+		lines = append(lines,
+			"enter: view selected task",
+			"e: edit in $EDITOR",
+			"n: new task",
+			"r: reload",
+			"/: filter (esc clears)",
+			"s: cycle sort mode",
+			"up/down/j/k: move",
+			"home/end/g/G: first/last",
+			"pgup/pgdn: page",
+			"q: quit",
+			"?: help",
+		)
+	case stateView:
+		title = "Help — Task view"
+		lines = append(lines,
+			"esc/q: back to list",
+			"e: edit in $EDITOR",
+			"n: new task",
+			"r: reload",
+			"up/down/j/k: scroll",
+			"pgup/pgdn: page",
+			"?: help",
+			"q: quit",
+		)
+	case statePickSource, statePickPage, stateFixMap:
+		title = "Help — Picker"
+		lines = append(lines,
+			"type: filter options",
+			"backspace: edit filter",
+			"esc: clear filter, then back",
+			"up/down/j/k: move",
+			"home/end/g/G: first/last",
+			"pgup/pgdn: page",
+			"enter: select/apply",
+			"?: help",
+			"q: quit",
+		)
+	case stateInvalid:
+		title = "Help — Validation failed"
+		lines = append(lines,
+			"e: re-edit in $EDITOR",
+			"t: fix time-map (when offered)",
+			"d: change destination (new task)",
+			"esc: discard",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateEditorFailed:
+		title = "Help — Editor failed"
+		lines = append(lines,
+			"e: re-edit in $EDITOR",
+			"esc: discard",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateSaveFailed:
+		title = "Help — Save failed"
+		lines = append(lines,
+			"s/ctrl+s: retry save",
+			"e: re-edit in $EDITOR",
+			"esc: discard",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateDuplicateConfirm:
+		title = "Help — Duplicate task text"
+		lines = append(lines,
+			"y: save anyway",
+			"d: change destination",
+			"e: re-edit in $EDITOR",
+			"esc: discard",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateConflict:
+		title = "Help — Remote content changed"
+		lines = append(lines,
+			"o: overwrite with draft",
+			"r: reload/discard",
+			"e: re-edit in $EDITOR",
+			"esc: discard",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateReloadFailed:
+		title = "Help — Reload failed"
+		lines = append(lines,
+			"r: retry reload",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateSaving:
+		title = "Help — Working"
+		lines = append(lines, "ctrl+c: quit", "?: help")
+	}
+	width := m.lineWidth()
+	var sb strings.Builder
+	sb.WriteString(m.st.title.Render(fitWidth(title, width)))
+	for _, line := range lines {
+		sb.WriteString("\n" + fitWidth("  "+line, width))
+	}
+	sb.WriteString("\n" + m.footerLine([]string{"?: close", "esc: close"}))
+	return sb.String()
 }

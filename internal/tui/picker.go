@@ -17,6 +17,11 @@ type pickerState struct {
 	timeMapsPage string
 }
 
+const (
+	pickerSelectFooter = "type: filter  enter: select  esc: back  ?: help  q: quit"
+	pickerApplyFooter  = "type: filter  enter: apply  esc: back  ?: help  q: quit"
+)
+
 type pickerEntry struct {
 	label  string
 	value  string
@@ -251,20 +256,24 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 func (m Model) pickerView() string {
 	entries := m.picker.filtered()
 	start, end, moreAbove, moreBelow := m.pickWindow()
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
 	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(m.picker.title) + "\n")
+	sb.WriteString(m.st.title.Render(fitWidth(m.picker.title, width)) + "\n")
 	if crumb := m.pickerBreadcrumb(); crumb != "" {
-		sb.WriteString(m.st.dim.Render(crumb) + "\n")
+		sb.WriteString(m.st.dim.Render(fitWidth(crumb, width)) + "\n")
 	}
 	if m.picker.query != "" {
-		sb.WriteString(m.st.dim.Render(fmt.Sprintf("Filter: %s  (%d of %d)", m.picker.query, len(entries), len(m.picker.options))) + "\n")
+		sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("Filter: %s  (%d of %d)", m.picker.query, len(entries), len(m.picker.options)), width)) + "\n")
 	}
 	if feedback, isErr := m.picker.feedback(); feedback != "" {
 		style := m.st.dim
 		if isErr {
 			style = m.st.err
 		}
-		sb.WriteString(style.Render(feedback) + "\n")
+		sb.WriteString(style.Render(fitWidth(feedback, width)) + "\n")
 	}
 	if moreAbove {
 		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
@@ -272,8 +281,12 @@ func (m Model) pickerView() string {
 	if len(entries) == 0 && m.picker.query != "" {
 		sb.WriteString(m.st.dim.Render("  no matches") + "\n")
 	}
+	maxLabel := width - 2
+	if maxLabel < 1 {
+		maxLabel = 1
+	}
 	for i := start; i < end; i++ {
-		opt := entries[i].label
+		opt := fitWidth(entries[i].label, maxLabel)
 		if i == m.picker.cursor {
 			sb.WriteString(m.st.select_.Render("> ") + m.st.select_.Render(opt) + "\n")
 			continue
@@ -285,8 +298,8 @@ func (m Model) pickerView() string {
 	}
 	footer := m.picker.footer
 	if footer == "" {
-		footer = "enter: select  esc: back  q: quit"
+		footer = pickerSelectFooter
 	}
-	sb.WriteString(m.st.dim.Render(footer))
+	sb.WriteString(m.st.dim.Render(fitWidth(footer, width)))
 	return sb.String()
 }

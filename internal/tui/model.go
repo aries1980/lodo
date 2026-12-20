@@ -102,6 +102,8 @@ type Model struct {
 	editedContent       string
 	issues              []resolve.Issue
 	status              string
+	statusPersistent    bool
+	helpOpen            bool
 	listFilter          string
 	filtering           bool
 	sortMode            sortMode
@@ -152,6 +154,7 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	}
 	tb := table.New(table.WithFocused(true))
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
+	vp.SoftWrap = true
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	m := Model{
 		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb, viewport: vp, spinner: sp,
@@ -267,6 +270,36 @@ func isTimeMapsPageName(name, timeMapsPage string) bool {
 
 func normalizeEditorText(content string) string {
 	return strings.TrimSpace(stripHintLines(content))
+}
+
+func (m *Model) setTransientStatus(text string) {
+	m.status = text
+	m.statusPersistent = false
+}
+
+func (m *Model) setPersistentStatus(text string) {
+	m.status = text
+	m.statusPersistent = true
+}
+
+func (m *Model) clearStatus() {
+	m.status = ""
+	m.statusPersistent = false
+}
+
+func (m *Model) clearTransientStatus() {
+	if !m.statusPersistent {
+		m.status = ""
+	}
+}
+
+func (m Model) taskByID(id string) (model.Task, bool) {
+	for _, t := range m.data.Tasks {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return model.Task{}, false
 }
 
 func (m *Model) launchEditor(req editorRequest, returnState state) tea.Cmd {
@@ -404,7 +437,7 @@ func (m *Model) startNewItem() {
 		origin = m.state
 	}
 	prefSource, prefPage := m.preferredDestination()
-	m.status = ""
+	m.clearStatus()
 	m.resetNewItem()
 	m.newItemOrigin = origin
 	m.newPrefSource = prefSource
@@ -412,9 +445,9 @@ func (m *Model) startNewItem() {
 	sources := writableTaskSources(m.data)
 	if len(sources) == 0 {
 		if len(m.data.Sources) == 0 {
-			m.status = "no task source configured"
+			m.setPersistentStatus("no task source configured")
 		} else {
-			m.status = "no writable task source configured"
+			m.setPersistentStatus("no writable task source configured")
 		}
 		return
 	}
@@ -432,7 +465,7 @@ func (m *Model) startNewItem() {
 			cursor = i
 		}
 	}
-	m.picker.set("Select task backend", labels, values, cursor, "enter: select  esc: back  q: quit")
+	m.picker.set("Select task backend", labels, values, cursor, pickerSelectFooter)
 	m.state = statePickSource
 }
 
@@ -442,7 +475,7 @@ func (m *Model) chooseSource(name string) {
 	if !ok {
 		m.newSource = ""
 		m.state = stateList
-		m.status = fmt.Sprintf("task backend %q is no longer loaded", name)
+		m.setPersistentStatus(fmt.Sprintf("task backend %q is no longer loaded", name))
 		return
 	}
 	timeMapsPage := m.data.TimeMapsPage
@@ -466,7 +499,7 @@ func (m *Model) chooseSource(name string) {
 		if found {
 			label = sourceLabel(source)
 		}
-		m.status = fmt.Sprintf("no task lists in %s", label)
+		m.setPersistentStatus(fmt.Sprintf("no task lists in %s", label))
 		return
 	}
 	cursor := 0
@@ -478,7 +511,7 @@ func (m *Model) chooseSource(name string) {
 			}
 		}
 	}
-	m.picker.set("Select task list", labels, values, cursor, "enter: select  esc: back  q: quit")
+	m.picker.set("Select task list", labels, values, cursor, pickerSelectFooter)
 	m.picker.creatable = creatable
 	m.picker.timeMapsPage = timeMapsPage
 	m.state = statePickPage
@@ -495,7 +528,7 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	m.creating = true
 	m.selectedID = ""
 	m.state = stateList
-	m.status = ""
+	m.clearStatus()
 	m.lastSource = m.newSource
 	m.lastPage = page
 	template := m.newTaskTemplate()
@@ -593,7 +626,7 @@ func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 		m.failure = failureValidation
 		m.issues = issues
 		m.duplicateWarning = ""
-		m.status = "validation failed; save blocked"
+		m.setPersistentStatus("validation failed; save blocked")
 		m.viewport.SetContent(Highlight(content, m.th) + "\n\n" + issuesText(issues, m.st))
 		m.viewport.GotoTop()
 		return *m, nil
@@ -602,7 +635,7 @@ func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 		m.state = stateDuplicateConfirm
 		m.duplicateWarning = strings.Join(warnings, "; ")
 		m.issues = nil
-		m.status = "duplicate task text; confirm to save"
+		m.setPersistentStatus("duplicate task text; confirm to save")
 		m.viewport.SetContent(Highlight(content, m.th))
 		m.viewport.GotoTop()
 		return *m, nil
@@ -610,7 +643,7 @@ func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 	m.duplicateWarning = ""
 	m.changingDestination = false
 	m.state = stateSaving
-	m.status = "saving…"
+	m.setTransientStatus("saving…")
 	m.issues = nil
 	return *m, cmd
 }
@@ -660,9 +693,9 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 			detailMsg = readErr
 		}
 		m.issues = []resolve.Issue{{Kind: "editor", Context: "editor", Detail: detail}}
-		m.status = "editor failed: " + detailMsg.Error()
+		m.setPersistentStatus("editor failed: " + detailMsg.Error())
 		if msg.err == nil {
-			m.status = "cannot read temp file: " + detailMsg.Error()
+			m.setPersistentStatus("cannot read temp file: " + detailMsg.Error())
 			m.issues = []resolve.Issue{{Kind: "editor-read", Context: "editor", Detail: detail}}
 		}
 		m.viewport.SetContent(issuesText(m.issues, m.st))
@@ -676,7 +709,7 @@ func (m Model) handleEditorFinished(msg editorFinishedMsg) (tea.Model, tea.Cmd) 
 			return m, nil
 		}
 		m.issues = nil
-		m.status = ""
+		m.clearStatus()
 		if msg.create {
 			m.resetNewItem()
 			m.editedContent = ""
@@ -731,6 +764,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyTableLayout()
 		m.viewport.SetWidth(msg.Width)
 		m.viewport.SetHeight(h)
+		if m.state == stateView && m.selectedID != "" {
+			offset := m.viewport.YOffset()
+			m.refreshTaskView()
+			m.viewport.SetYOffset(offset)
+		}
 		return m, nil
 	case editorFinishedMsg:
 		return m.handleEditorFinished(msg)
@@ -749,7 +787,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				context = m.newSource
 			}
 			m.issues = []resolve.Issue{{Kind: kind, Context: context, Detail: msg.err.Error()}}
-			m.status = "save failed: " + msg.err.Error()
+			m.setPersistentStatus("save failed: " + msg.err.Error())
 			m.viewport.SetContent(Highlight(msg.content, m.th) + "\n\n" + issuesText(m.issues, m.st))
 			m.viewport.GotoTop()
 			return m, nil
@@ -762,7 +800,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.state = stateSaving
-		m.status = "reloading…"
+		m.setTransientStatus("reloading…")
 		m.reloadOrigin = stateList
 		m.reloadAfterSave = true
 		return m, reloadCmd(m.ctx, m.reload)
@@ -770,14 +808,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			if m.reloadAfterSave {
 				m.state = stateReloadFailed
-				m.status = "reload failed: " + msg.err.Error()
+				m.setPersistentStatus("reload failed: " + msg.err.Error())
 				return m, nil
 			}
 			m.state = m.reloadOrigin
 			if m.state == stateConflict {
 				m.state = stateList
 			}
-			m.status = "reload failed: " + msg.err.Error()
+			m.setPersistentStatus("reload failed: " + msg.err.Error())
 			return m, nil
 		}
 		m.data = msg.data
@@ -788,7 +826,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.added = nil
 			m.resetNewItem()
 			m.state = stateList
-			m.status = "saved."
+			m.setTransientStatus("saved.")
 			if added != nil {
 				text := added.fallbackText
 				for _, t := range msg.data.Tasks {
@@ -797,7 +835,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						break
 					}
 				}
-				m.status = fmt.Sprintf("Added %q to %s", text, added.destination)
+				m.setTransientStatus(fmt.Sprintf("Added %q to %s", text, added.destination))
 			}
 			m.editedContent = ""
 			m.issues = nil
@@ -807,7 +845,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editedContent = ""
 		m.issues = nil
 		m.clearConflict()
-		m.status = "reloaded."
+		m.setTransientStatus("reloaded.")
 		if m.reloadOrigin == stateView && m.taskExists(m.selectedID) {
 			m.state = stateView
 			m.refreshTaskView()
@@ -823,9 +861,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.conflictRemote = msg.remote
 		m.conflictMissing = !msg.found
 		m.issues = nil
-		m.status = "remote content changed; save blocked"
+		m.setPersistentStatus("remote content changed; save blocked")
 		return m, nil
 	case tea.KeyPressMsg:
+		if !m.helpOpen {
+			m.clearTransientStatus()
+		}
 		return m.updateKey(msg)
 	case tea.PasteMsg:
 		if m.inPicker() {
@@ -908,7 +949,7 @@ func (m *Model) startDestinationChange() {
 	m.changingDestination = true
 	m.duplicateWarning = ""
 	m.issues = nil
-	m.status = ""
+	m.clearStatus()
 	m.newPrefSource = m.newSource
 	m.newPrefPage = m.newPage
 	if len(sources) == 1 {
@@ -925,7 +966,7 @@ func (m *Model) startDestinationChange() {
 			cursor = i
 		}
 	}
-	m.picker.set("Select task backend", labels, values, cursor, "enter: select  esc: back  q: quit")
+	m.picker.set("Select task backend", labels, values, cursor, pickerSelectFooter)
 	m.state = statePickSource
 }
 
@@ -938,14 +979,14 @@ func (m *Model) cancelNewItemFlow() (tea.Model, tea.Cmd) {
 		return *m, nil
 	}
 	m.state = stateList
-	m.status = ""
+	m.clearStatus()
 	return *m, nil
 }
 
 func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
 	m.editedContent = ""
 	m.issues = nil
-	m.status = ""
+	m.clearStatus()
 	m.clearConflict()
 	if m.creating {
 		origin := m.newItemOrigin
@@ -972,7 +1013,7 @@ func (m Model) editorRequestForDraft() editorRequest {
 func (m *Model) retrySave() (tea.Model, tea.Cmd) {
 	m.issues = nil
 	m.state = stateSaving
-	m.status = "saving…"
+	m.setTransientStatus("saving…")
 	if m.creating {
 		return *m, m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, m.editedContent)
 	}
@@ -981,6 +1022,17 @@ func (m *Model) retrySave() (tea.Model, tea.Cmd) {
 
 func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	if m.helpOpen {
+		if key == "ctrl+c" {
+			return m.quit()
+		}
+		m.helpOpen = false
+		return m, nil
+	}
+	if key == "?" && (m.state != stateList || !m.filtering) {
+		m.helpOpen = true
+		return m, nil
+	}
 	switch m.state {
 	case stateList:
 		if m.filtering {
@@ -994,22 +1046,25 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.reloadOrigin = stateList
 			m.reloadAfterSave = false
 			m.state = stateSaving
-			m.status = "reloading…"
+			m.setTransientStatus("reloading…")
 			return m, reloadCmd(m.ctx, m.reload)
 		case "/":
 			m.filtering = true
-			m.status = ""
+			m.clearStatus()
 			return m, nil
 		case "s":
 			id := m.currentTaskID()
 			m.sortMode = m.sortMode.next()
 			m.refreshList(id)
-			m.status = ""
+			m.clearStatus()
 			return m, nil
 		case "esc":
 			if m.listFilter != "" {
 				m.clearListFilter()
 				return m, nil
+			}
+			if m.status != "" {
+				m.clearStatus()
 			}
 			return m, nil
 		case "enter":
@@ -1042,6 +1097,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateView:
 		switch key {
 		case "esc", "q":
+			m.clearStatus()
 			m.state = stateList
 			return m, nil
 		case "e":
@@ -1050,7 +1106,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.reloadOrigin = stateView
 			m.reloadAfterSave = false
 			m.state = stateSaving
-			m.status = "reloading…"
+			m.setTransientStatus("reloading…")
 			return m, reloadCmd(m.ctx, m.reload)
 		case "n":
 			m.startNewItem()
@@ -1075,7 +1131,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			slugs := TimeMapSlugs(&m.data)
 			options := append([]string{"(default — clear time-map::)"}, slugs...)
 			values := append([]string{""}, slugs...)
-			m.picker.set("Select time-map", options, values, 0, "enter: apply  esc: back")
+			m.picker.set("Select time-map", options, values, 0, pickerApplyFooter)
 			m.state = stateFixMap
 			return m, nil
 		case "d":
@@ -1104,7 +1160,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.duplicateWarning = ""
 			m.issues = nil
 			m.state = stateSaving
-			m.status = "saving…"
+			m.setTransientStatus("saving…")
 			return m, m.ops.saveNew(m.ctx, m.data, m.newSource, m.newPage, m.newPageNew, m.editedContent)
 		case "ctrl+c", "q":
 			return m.quit()
@@ -1123,7 +1179,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.clearConflict()
 			m.issues = nil
 			m.state = stateSaving
-			m.status = "saving…"
+			m.setTransientStatus("saving…")
 			return m, m.ops.saveEdited(m.ctx, m.data, m.selectedID, m.editedContent)
 		case "r":
 			m.clearConflict()
@@ -1132,7 +1188,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.reloadOrigin = stateList
 			m.reloadAfterSave = false
 			m.state = stateSaving
-			m.status = "reloading…"
+			m.setTransientStatus("reloading…")
 			return m, reloadCmd(m.ctx, m.reload)
 		case "ctrl+c", "q":
 			return m.quit()
@@ -1181,7 +1237,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.reloadOrigin = stateReloadFailed
 			m.reloadAfterSave = true
 			m.state = stateSaving
-			m.status = "reloading…"
+			m.setTransientStatus("reloading…")
 			return m, reloadCmd(m.ctx, m.reload)
 		case "ctrl+c", "q":
 			return m.quit()
@@ -1348,6 +1404,9 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) viewContent() string {
+	if m.helpOpen {
+		return m.viewHelp()
+	}
 	switch m.state {
 	case stateList:
 		return m.viewList()

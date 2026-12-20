@@ -39,9 +39,16 @@ issues are counted, not listed (see `lodo check`). Keys: `enter` opens the view,
 `/` starts an incremental case-insensitive filter over Task text, page, and
 graph (`esc` clears it; the header shows `x of y`), `s` cycles sort modes
 (`outline`, `deadline`, `priority`, `duration`, `page`) with a stable outline
-tie-break and keeps the cursor on the same Task ID, and `q` quits. Filter and
-sort compose; hidden Tasks are not actionable, so `enter`, `e`, and `n` act on
-the visible selection.
+tie-break and keeps the cursor on the same Task ID, `?` toggles a help overlay
+listing keys for the current state, and `q` quits. Filter and sort compose;
+hidden Tasks are not actionable, so `enter`, `e`, and `n` act on the visible
+selection.
+
+Footer hints reflect the active screen's keys and are width-aware: segments
+are shortened or dropped rather than overflowing the terminal. Transient
+success feedback (such as `saved.`, `reloaded.`, or the new-task destination
+confirmation) clears on the next navigation or action; error and conflict
+statuses remain visible until resolved or dismissed.
 
 ## Reload (`r`)
 
@@ -115,11 +122,13 @@ known.
 `enter` shows the selected block's full raw `Content` in a scrollable
 viewport with syntax highlighting layered on, never transformed: `**bold**`,
 `` `code` ``, `[[links]]`, `((uuid))` block refs and `key:: value` property
-lines stay verbatim, only colorized. A footer shows the resolved effective
-properties (duration, Time Maps, priority, deadline) and marks inherited
-values with their source. Keys: `e` edits, `n` starts a new Task, `r` reloads,
-`q`/`esc` returns to the list. Viewing is read-only: no calendar, store, or
-backend I/O.
+lines stay verbatim, only colorized. A header shows the Task title, canonical
+page, and graph; the viewport rewraps and re-renders on terminal resize. A
+footer shows the resolved effective properties (duration, Time Maps, priority,
+deadline) and marks inherited values with their source. Reload/save status is
+shown here too. Keys: `e` edits, `n` starts a new Task, `r` reloads, `?` shows
+help, `q`/`esc` returns to the list. Viewing is read-only: no calendar, store,
+or backend I/O.
 
 ## Edit (`e`)
 
@@ -156,6 +165,13 @@ alone by design). Demoting a Task (removing `duration::`, unmarking
 `plan-end::`, and `scheduled::` parse with the same rules as
 [`tasks.md`](./tasks.md). Unknown `time-map::` offers the dropdown fix
 without forcing a re-edit.
+
+## Help (`?`)
+
+`?` toggles a help overlay listing the keys for the current state (list, view,
+pickers, and validation/editor/save/conflict failure screens). The overlay is
+hidden otherwise and is dismissed by `?`, `esc`, or any other key (or `ctrl+c`
+to quit).
 
 ## What the TUI never does
 
