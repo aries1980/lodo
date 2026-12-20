@@ -357,6 +357,143 @@ func TestDBStatusSyncFailureReportsPartialUpdate(t *testing.T) {
 	}
 }
 
+func TestDBAppendSyncsStatus(t *testing.T) {
+	tests := []struct {
+		name      string
+		content   string
+		wantTitle string
+		wantMark  string
+		want      string
+	}{
+		{name: "Todo", content: "TODO Write it\nduration:: 30m", wantTitle: "TODO Write it\nduration:: 30m", wantMark: "TODO", want: "Todo"},
+		{name: "Doing", content: "DOING Review the draft", wantTitle: "DOING Review the draft", wantMark: "DOING", want: "Doing"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"uuid": "b-1", "title": tc.wantTitle})
+			if err != nil {
+				t.Fatalf("marshal stub block: %v", err)
+			}
+			client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+				if c.Method == "logseq.Editor.append_block_in_page" {
+					return string(body), http.StatusOK
+				}
+				return `{}`, http.StatusOK
+			})
+			block, err := client.AppendBlock(t.Context(), "Time Maps", tc.content)
+			if err != nil {
+				t.Fatalf("AppendBlock: %v", err)
+			}
+			if block == nil || block.UUID != "b-1" || block.Marker != tc.wantMark {
+				t.Fatalf("block = %+v, want b-1 with marker %q", block, tc.wantMark)
+			}
+			if len(*calls) != 2 {
+				t.Fatalf("calls = %v, want append_block_in_page plus a Status sync", *calls)
+			}
+			appendCall := (*calls)[0]
+			if appendCall.Method != "logseq.Editor.append_block_in_page" {
+				t.Fatalf("call 0 = %q, want append_block_in_page", appendCall.Method)
+			}
+			if len(appendCall.Args) != 3 || appendCall.Args[0] != "Time Maps" || appendCall.Args[1] != tc.content {
+				t.Fatalf("append args = %v, want [Time Maps content nil]", appendCall.Args)
+			}
+			upsert := (*calls)[1]
+			if upsert.Method != "logseq.Editor.upsert_block_property" {
+				t.Fatalf("call 1 = %q, want upsert_block_property", upsert.Method)
+			}
+			if len(upsert.Args) != 4 || upsert.Args[0] != "b-1" || upsert.Args[1] != "logseq.property/status" || upsert.Args[2] != tc.want {
+				t.Fatalf("status upsert args = %v, want [b-1 logseq.property/status %s nil]", upsert.Args, tc.want)
+			}
+		})
+	}
+}
+
+func TestDBAppendPlainBlockSkipsStatusSync(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(_ stubCall) (string, int) {
+		return `{"uuid":"b-2","title":"Errands"}`, http.StatusOK
+	})
+	block, err := client.AppendBlock(t.Context(), "Time Maps", "Errands")
+	if err != nil {
+		t.Fatalf("AppendBlock: %v", err)
+	}
+	if block == nil || block.UUID != "b-2" || block.Marker != "" {
+		t.Fatalf("block = %+v, want the plain DB block", block)
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" {
+		t.Fatalf("calls = %v, want a single append on non-task content", *calls)
+	}
+}
+
+func TestFileAppendSkipsStatusSync(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourFile, func(_ stubCall) (string, int) {
+		return `{"uuid":"b-3","content":"TODO Write it","marker":"TODO"}`, http.StatusOK
+	})
+	block, err := client.AppendBlock(t.Context(), "Time Maps", "TODO Write it")
+	if err != nil {
+		t.Fatalf("AppendBlock: %v", err)
+	}
+	if block == nil || block.UUID != "b-3" || block.Marker != "TODO" {
+		t.Fatalf("block = %+v, want the file block", block)
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" {
+		t.Fatalf("calls = %v, want a single append on file graphs", *calls)
+	}
+}
+
+func TestDBAppendFailureSkipsStatusSync(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+		if c.Method == "logseq.Editor.append_block_in_page" {
+			return `{"error":"page missing"}`, http.StatusInternalServerError
+		}
+		return `{}`, http.StatusOK
+	})
+	block, err := client.AppendBlock(t.Context(), "Missing", "TODO Write it")
+	if err == nil {
+		t.Fatal("AppendBlock succeeded when append failed")
+	}
+	if block != nil {
+		t.Fatalf("block = %+v, want nil on append failure", block)
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" {
+		t.Fatalf("calls = %v, want only the failing append", *calls)
+	}
+}
+
+func TestDBAppendStatusSyncFailureReportsPartialAppend(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+		switch c.Method {
+		case "logseq.Editor.append_block_in_page":
+			return `{"uuid":"b-4","title":"TODO Write it"}`, http.StatusOK
+		default:
+			return `{"error":"property unavailable"}`, http.StatusInternalServerError
+		}
+	})
+	block, err := client.AppendBlock(t.Context(), "Time Maps", "TODO Write it")
+	if err == nil || !strings.Contains(err.Error(), "block was appended, but DB Status sync failed") {
+		t.Fatalf("AppendBlock error = %v, want an explicit partial-append error", err)
+	}
+	if block == nil || block.UUID != "b-4" {
+		t.Fatalf("block = %+v, want the appended block returned alongside the error", block)
+	}
+	if len(*calls) != 2 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" ||
+		(*calls)[1].Method != "logseq.Editor.upsert_block_property" {
+		t.Fatalf("calls = %v, want append followed by failing Status sync", *calls)
+	}
+}
+
+func TestDBAppendTaskWithoutUUIDReportsPartialAppend(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(_ stubCall) (string, int) {
+		return `{"title":"TODO Write it"}`, http.StatusOK
+	})
+	if _, err := client.AppendBlock(t.Context(), "Time Maps", "TODO Write it"); err == nil ||
+		!strings.Contains(err.Error(), "returned no block UUID") {
+		t.Fatalf("AppendBlock error = %v, want a missing-UUID status-sync error", err)
+	}
+	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" {
+		t.Fatalf("calls = %v, want only the append without a Status upsert", *calls)
+	}
+}
+
 func TestFileUpdateSkipsStatusSync(t *testing.T) {
 	client, calls := newStubAppForFlavour(t, logseq.FlavourFile, func(c stubCall) (string, int) {
 		return `{}`, 200

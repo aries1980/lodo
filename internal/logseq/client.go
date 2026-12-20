@@ -347,16 +347,37 @@ func (c *apiClient) CreatePage(ctx context.Context, name string) (*Page, error) 
 }
 
 // AppendBlock appends one top-level block to a page
-// (logseq.Editor.append_block_in_page) and returns it.
+// (logseq.Editor.append_block_in_page) and returns it. On DB graphs a
+// marker prefix in the appended content is also upserted as the Status
+// property, mirroring UpdateBlock.
 func (c *apiClient) AppendBlock(ctx context.Context, page, content string) (*Block, error) {
-	if _, err := c.requireFlavour("logseq.Editor.append_block_in_page"); err != nil {
+	flavour, err := c.requireFlavour("logseq.Editor.append_block_in_page")
+	if err != nil {
 		return nil, err
 	}
 	var raw *blockDTO
 	if err := c.call(ctx, "logseq.Editor.append_block_in_page", []any{page, content, nil}, &raw); err != nil {
 		return nil, err
 	}
-	return normalizeBlock(raw), nil
+	block := normalizeBlock(raw)
+	if flavour != FlavourDB {
+		return block, nil
+	}
+	marker := parse.MarkerFromContent(content)
+	status := statusFromMarker(marker)
+	if status == "" {
+		return block, nil
+	}
+	// The block is already appended; report a failed Status sync as a
+	// partial append.
+	if block == nil || block.UUID == "" {
+		return block, fmt.Errorf("logseq api: block was appended, but DB Status sync failed: the app returned no block UUID")
+	}
+	if err := c.call(ctx, "logseq.Editor.upsert_block_property",
+		[]any{block.UUID, "logseq.property/status", status, nil}, nil); err != nil {
+		return block, fmt.Errorf("logseq api: block was appended, but DB Status sync failed: %w", err)
+	}
+	return block, nil
 }
 
 // UpdateBlock replaces a block's content in place
