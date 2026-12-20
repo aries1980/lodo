@@ -2,10 +2,13 @@ package cli
 
 import (
 	"cmp"
+	"fmt"
+	"io"
 
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/planner"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/wire"
 )
 
 // This file holds the label lookups and ordering helpers shared by the text
@@ -66,6 +69,15 @@ func blockerLabels(byText map[string]string, ids []string) []string {
 // share an id (a duplicate UUID is refused before a real run plans).
 func graphByTasks(tasks []model.Task) map[string]string {
 	return model.GraphByTaskID(tasks)
+}
+
+// renderSQLiteVacuumText prints the before/after file sizes for vacuumed
+// SQLite task databases.
+func renderSQLiteVacuumText(w io.Writer, view wire.SQLiteVacuum, st styler) {
+	_, _ = fmt.Fprintln(w, st.header("SQLite task databases:"))
+	for _, r := range view.Results {
+		_, _ = fmt.Fprintf(w, "  %s (%s): before %d bytes, after %d bytes\n", r.Name, r.Path, r.BeforeBytes, r.AfterBytes)
+	}
 }
 
 // orphanLabel renders one orphan's task reference for text output.

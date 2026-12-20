@@ -62,6 +62,15 @@ msgstr ""
 msgid "Manage provider credentials"
 msgstr ""
 
+msgid "Inspect and maintain SQLite task databases"
+msgstr ""
+
+msgid "Open the configured SQLite task database in an interactive sqlite3 shell"
+msgstr ""
+
+msgid "Compact configured SQLite task databases and report size changes"
+msgstr ""
+
 msgid "Run the loopback OAuth flow and store the refresh token"
 msgstr ""
 

@@ -3,6 +3,8 @@ package logseq
 import (
 	"strconv"
 	"strings"
+
+	"github.com/aries1980/lodo/internal/parse"
 )
 
 // pageDTO is the tolerant wire shape for pages: file graphs answer with
@@ -126,7 +128,7 @@ func normalizeBlockAt(d *blockDTO, depth int) *Block {
 	for k := range propsText {
 		seen[lcKey(k)] = struct{}{}
 	}
-	for k, v := range propsFromContent(content) {
+	for k, v := range parse.PropsFromContent(content) {
 		if _, ok := seen[lcKey(k)]; !ok {
 			if props == nil {
 				props = map[string]any{}
@@ -146,7 +148,7 @@ func normalizeBlockAt(d *blockDTO, depth int) *Block {
 		marker = markerFromStatus(status)
 	}
 	if marker == "" {
-		marker = markerFromContentPrefix(content)
+		marker = parse.MarkerFromContent(content)
 	}
 	// Status carried the marker; it is not a Lodo property and must not
 	// surface as unknown-property. Priority/deadline/scheduled stay: they
@@ -214,12 +216,7 @@ func normalizeProps(in map[string]any) map[string]any {
 // normalizePropKey strips a leading colon and any namespace prefix,
 // returning the base property name (duration, status, default).
 func normalizePropKey(k string) string {
-	k = strings.TrimSpace(k)
-	k = strings.TrimLeft(k, ":")
-	if i := strings.LastIndex(k, "/"); i >= 0 {
-		k = k[i+1:]
-	}
-	return strings.TrimSpace(k)
+	return parse.NormalizePropKey(k)
 }
 
 // lcKey is the case-insensitive map key for merge checks.
@@ -301,25 +298,6 @@ func statusFromMarker(marker string) string {
 	}
 }
 
-// markerFromContentPrefix reads a TODO/DOING/DONE/CANCELLED prefix from
-// the first content line, for flavours that omit the marker field.
-func markerFromContentPrefix(content string) string {
-	first, _, _ := strings.Cut(content, "\n")
-	first = strings.TrimSpace(first)
-	for _, m := range []string{"TODO", "DOING", "DONE", "CANCELLED"} {
-		if len(first) > len(m) && strings.EqualFold(first[:len(m)], m) {
-			rest := first[len(m):]
-			if rest == "" || rest[0] == ' ' || rest[0] == '\t' {
-				return m
-			}
-		}
-		if strings.EqualFold(first, m) {
-			return m
-		}
-	}
-	return ""
-}
-
 // propTextValue renders scalars and single-key node wrappers as text.
 func propTextValue(v any) string {
 	switch t := v.(type) {
@@ -342,46 +320,6 @@ func propTextValue(v any) string {
 	default:
 		return ""
 	}
-}
-
-// propsFromContent parses inline property lines (key:: value) out of raw
-// block content, so DB titles that store properties inline still resolve.
-// Explicit property maps win; this only backfills missing keys.
-func propsFromContent(content string) map[string]any {
-	var out map[string]any
-	for line := range strings.SplitSeq(content, "\n") {
-		key, value, ok := cutPropLine(line)
-		if !ok {
-			continue
-		}
-		if out == nil {
-			out = map[string]any{}
-		}
-		if _, dup := out[key]; !dup {
-			out[key] = value
-		}
-	}
-	return out
-}
-
-// cutPropLine splits one property line, mirroring the resolver's rule:
-// a short key, "::", then whitespace or end of line. Logbook lines
-// (leading colon) and refs with quotes/parens stay content.
-func cutPropLine(line string) (string, string, bool) {
-	trimmed := strings.TrimLeft(line, " \t")
-	idx := strings.Index(trimmed, "::")
-	if idx <= 0 || idx > 64 {
-		return "", "", false
-	}
-	key := strings.TrimSpace(trimmed[:idx])
-	after := trimmed[idx+2:]
-	if key == "" || strings.ContainsAny(key, ":\"'()") {
-		return "", "", false
-	}
-	if after != "" && after[0] != ' ' && after[0] != '\t' {
-		return "", "", false
-	}
-	return normalizePropKey(key), strings.TrimSpace(after), true
 }
 
 // firstNonEmpty returns the first non-empty string.

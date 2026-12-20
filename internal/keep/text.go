@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/parse"
 )
 
 // The Time Maps note is a text note whose outline this engine parses back
@@ -28,27 +29,16 @@ func isHintLine(line string) bool {
 // isPropLine mirrors the resolver's property-line rule: a short key plus
 // "::" with whitespace (or nothing) after the value separator.
 func isPropLine(line string) bool {
-	trimmed := strings.TrimLeft(line, " \t")
-	idx := strings.Index(trimmed, "::")
-	if idx <= 0 || idx > 64 {
-		return false
-	}
-	key := trimmed[:idx]
-	after := trimmed[idx+2:]
-	if strings.ContainsAny(key, ":\"'()") {
-		return false
-	}
-	return after == "" || strings.HasPrefix(after, " ") || strings.HasPrefix(after, "\t")
+	return parse.IsPropLine(line)
 }
 
 // propKeyValue splits a property line into its key and value text.
 func propKeyValue(line string) (key, value string) {
-	trimmed := strings.TrimLeft(line, " \t")
-	idx := strings.Index(trimmed, "::")
-	if idx <= 0 {
+	k, v, ok := parse.CutPropLine(line)
+	if !ok {
 		return "", ""
 	}
-	return strings.TrimSpace(trimmed[:idx]), strings.TrimSpace(trimmed[idx+2:])
+	return k, v
 }
 
 // indentOf counts leading spaces/tabs of a line.
@@ -288,17 +278,5 @@ func sortedPropsText(m map[string]string) [][2]string {
 
 // propText renders a property value the way the graph would carry it.
 func propText(v any) (string, bool) {
-	switch t := v.(type) {
-	case nil:
-		return "", false
-	case string:
-		return t, true
-	case bool:
-		if t {
-			return "true", true
-		}
-		return "false", true
-	default:
-		return "", false
-	}
+	return parse.PropValueText(v)
 }

@@ -11,6 +11,7 @@ from there. The CLI renders commands and output; `internal/planner` decides plac
 flowchart LR
   cli[cli] --> runPkg[run]
   runPkg --> logseq[logseq]
+  runPkg --> sqlite[sqlite]
   runPkg --> resolvePkg[resolve]
   runPkg --> plannerPkg[planner]
   runPkg --> reconcilePkg[reconcile]
@@ -28,12 +29,14 @@ flowchart LR
    Personal (`keep-personal`) via `internal/keep/personal` over the private
    mobile sync API, and the not-yet-usable `keep-workspace` official adapter
    via `internal/keep/workspace`; both share one mapping in `internal/keep`.
-   Only two writes exist per backend: a missing Time Maps
-   page is created on confirmation (ADR 0015), and the TUI saves one
+   SQLite task lists (`internal/sqlite`, ADR 0028) keep one task list per
+   Page and raw markdown blocks with hierarchy in a local `tasks.db`, separate
+   from the Schedule state. Only two writes exist per backend: a missing Time
+   Maps page is created on confirmation (ADR 0015), and the TUI saves one
    validated block (ADR 0017).
-   `internal/run` walks pages and block trees. One task backend (a Logseq graph or
-   a Keep note set) is a `run.Source`; several sources are read the same way
-   (ADR 0021, ADR 0026).
+   `internal/run` walks pages and block trees. One task backend (a Logseq graph,
+   a Keep note set, or a SQLite task database) is a `run.Source`; several
+   sources are read the same way (ADR 0021, ADR 0026).
 2. **Resolve** (`internal/resolve`) turns those payloads into Tasks, Time Maps,
    dependencies, provenance, and validation issues. Resolution is deterministic and
    reports an issue when data is unparseable or ambiguous. Parsing lives in
@@ -58,10 +61,12 @@ not resolve the graph or recompute the Schedule.
 
 - `cmd/lodo/main.go`: process entrypoint; calls `cli.Run`.
 - `internal/cli`: Cobra command tree, flags, config loading, command handlers, and
-  human/JSON output. Keep wiring explicit. `prepare.go` holds the one `commandNeeds`
-  table of what each command opens, and opens it. Read-only commands stay off the
+  human/JSON output. Keep wiring explicit. `prepare.go` holds the core `commandNeeds`
+  table of what each command opens, and opens it; `backends.go` registers ordered
+  task-backend source builders, optional custom backend command groups, and their
+  needs rows. Backend packages stay Cobra-free. Read-only commands stay off the
   calendar and the store commit. New commands map their payload in `wire.go` and
-  their text in `views.go`.
+  their text in `views.go`; SQLite maintenance commands live in `sqlite.go`.
 - `internal/run`: the command loop. `Forecast`/`ForecastSources` read, resolve, and
   plan. `Schedule` and `Check` reconcile, then plan. `Refresh` folds calendar edits
   without recomputing. `LoadGraph` fetches page trees with a bounded,
@@ -92,6 +97,10 @@ not resolve the graph or recompute the Schedule.
   protocol (gpsoauth master token, `notes/v1/changes`, per-account clients);
   `internal/keep/workspace` is the official REST adapter, currently not usable
   against real checklist notes.
+- `internal/sqlite`: SQLite task-lists backend (ADR 0028), one `graph.Client` per
+  task database (`${XDG_DATA_HOME:-~/.local/share}/lodo/tasks.db` default):
+  `task_lists` pages, UUID `blocks` with raw markdown + hierarchy, schema
+  `user_version = 1`, and `Vacuum`. Separate from `internal/store`'s `lodo.db`.
 - `internal/store`: SQLite (`${XDG_STATE_HOME:-~/.local/state}/lodo/lodo.db` by
   default). Atomic `Commit`; opened per run (no daemon, ADR 0009). Schema is v0.1
   create-if-not-exists (no migration framework).
@@ -107,17 +116,25 @@ not resolve the graph or recompute the Schedule.
 ## Where to change X
 
 - New CLI flag, command, or override: `internal/cli/*` (constructor, handler, tests).
-  A new command also needs a `commandNeeds` row in `prepare.go`; that table is the
-  single declaration of the config, graph, calendar, and store I/O a command touches.
-  Map its payload in `wire.go` and its text in `views.go`.
+  A new core command also needs a `commandNeeds` row in `prepare.go`; a new task
+  backend registers its source builder and optional custom command group + needs
+  rows in `internal/cli/backends.go`. That declaration is the single answer to what
+  config, graph, calendar, and store I/O a command touches. Map its payload in
+  `wire.go` and its text in `views.go`.
 - A JSON result field: the type and version in `internal/wire`, the mapping in
   `internal/cli/wire.go`, and `docs/content/specs/cli.md`, in one commit.
 - Task, Time Map, dependency, or provenance resolution: `internal/resolve/*`, with
   `internal/parse` and `internal/model` when the shape changes.
 - Placement rules, ordering, shortfalls, suggestions: `internal/planner/*`. Slot
   geometry: `internal/grid/*`.
+- A task backend: implement `internal/graph.Client` in a Cobra-free package and
+  register its source builder (and optional commands) in `internal/cli/backends.go`;
+  SQLite task lists live in `internal/sqlite` with CLI commands in
+  `internal/cli/sqlite.go`. Source ordering is Logseq → Keep → SQLite and the first
+  source owns canonical Time Maps.
 - A config setting: field and `yaml` tag in `internal/config/config.go`; trimming,
-  defaults, and errors live in that file's `validate`.
+  defaults, and errors live in that file's `validate`. SQLite source paths resolve in
+  `resolveSQLitePaths` against the config directory.
 - Scheduling config (granularity, window, timezone): `internal/config`, then the
   `planner.Input` that `internal/run` builds.
 - Persistence, bindings, snapshots, dispositions, run audit: `internal/store/*`

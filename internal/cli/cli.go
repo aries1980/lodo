@@ -144,6 +144,14 @@ func newRootCmd(opts *options) *cobra.Command {
 		newStateCmd(opts),
 		newAuthCmd(opts),
 	)
+	for _, b := range registeredBackends() {
+		if b.commandGroup == nil {
+			continue
+		}
+		if cmd := b.commandGroup(opts); cmd != nil {
+			root.AddCommand(cmd)
+		}
+	}
 
 	return root
 }

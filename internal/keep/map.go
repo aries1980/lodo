@@ -1,9 +1,8 @@
 package keep
 
 import (
-	"strings"
-
 	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/parse"
 )
 
 // NoteToPage maps one Keep note to a graph page. The title is the page
@@ -48,46 +47,12 @@ func ItemToBlock(noteID string, it Item) *graph.Block {
 
 // ParsePropLines extracts key:: value lines from raw item text.
 func ParsePropLines(content string) map[string]any {
-	var out map[string]any
-	for _, line := range strings.Split(content, "\n") {
-		if !isPropLine(line) {
-			continue
-		}
-		k, v := propKeyValue(line)
-		if k == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]any{}
-		}
-		out[k] = v
-	}
-	return out
+	return parse.PropsFromContent(content)
 }
 
 // SetItemProp returns item text with one key:: line added or replaced.
 func SetItemProp(text, key string, value any) string {
-	v, ok := propText(value)
-	if !ok || strings.TrimSpace(key) == "" {
-		return text
-	}
-	want := strings.TrimSpace(key) + ":: " + v
-	var out []string
-	replaced := false
-	for _, line := range strings.Split(text, "\n") {
-		if isPropLine(line) {
-			if k, _ := propKeyValue(line); strings.EqualFold(k, strings.TrimSpace(key)) && !replaced {
-				out = append(out, want)
-				replaced = true
-				continue
-			}
-		}
-		out = append(out, line)
-	}
-	if !replaced {
-		out = append(out, want)
-	}
-	return strings.Join(out, "\n")
+	return parse.SetPropLine(text, key, value)
 }
 
 // AppendPropLine adds or replaces one key:: line in raw block content.

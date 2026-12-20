@@ -13,7 +13,7 @@ scheduler: cron (or a manual run) calling `lodo schedule` is the intended deploy
 
 | Command | Side effects | Purpose |
 | --- | --- | --- |
-| `lodo` with no args on a TTY | none until an edit is saved; a saved edit rewrites one Logseq block | Interactive TUI: list Tasks, view raw blocks, edit in `$EDITOR` with per-Task validation (see [`tui.md`](./tui.md)) |
+| `lodo` with no args on a TTY | none until an edit is saved; a saved edit rewrites one backend block | Interactive TUI: list Tasks, view raw blocks, edit in `$EDITOR` with per-Task validation (see [`tui.md`](./tui.md)) |
 | `lodo check` | none alone; creates the Time Maps page only on confirmation | Validate the graph and state: TODOs missing `duration::`, unparseable or unknown properties, unknown `time-map::` slugs, `unknown-dependency` / `dependency-cycle`, infeasible Tasks (`blocked by …`, cycles, pin violations), stood-down Blocks, orphaned event IDs. |
 | `lodo forecast` | none alone; creates the Time Maps page only on confirmation | Dry run: compute and print the Schedule that *would* be written, with shortfall reasons including dependency blocks. |
 | `lodo schedule` | calendar + SQLite | The workhorse. Reconciles the calendar, computes, and creates/updates/removes Managed Events. |
@@ -24,6 +24,8 @@ scheduler: cron (or a manual run) calling `lodo schedule` is the intended deploy
 | `lodo explain <task-id\|uuid\|query>` | none alone; creates the Time Maps page only on confirmation | Read-only: explain why a Task was placed, moved, left short, or blocked. Uses the same reconcile + planner logic as `check`/`schedule` (calendar busy time and stored dispositions when available; degrades like `check` without calendar). Shows eligibility, effective/inherited properties, dependency gate, plan/window, Time Maps/tiers, rejection/comparator reasons (ADR 0010/0014), and final blocks or shortfall. |
 | `lodo auth google` | credentials | One-time OAuth; stores the refresh token. |
 | `lodo auth keep` | credentials | One-time personal Keep auth; stores an account's master token. |
+| `lodo sqlite db [source]` | creates the task database/schema if absent, then runs interactive `sqlite3` | Open the selected configured SQLite task database in an interactive `sqlite3` shell. Selects the named source (case-insensitive/slug) or the sole configured SQLite source; multiple sources without an argument error listing available names. `--json` is rejected. |
+| `lodo sqlite vacuum [source]` | rewrites SQLite task database file(s) (`VACUUM`) | Compact every configured SQLite task database in config order, or one named source, and report before/after file sizes. Refuses missing or corrupt files without creating them. Supports `--json`. |
 
 ### `lodo schedule` reconciles first
 
@@ -82,7 +84,7 @@ pipes, CI, or `--json` runs.
 default `Time Maps`). When it is missing, Lodo offers to create it with the
 recommended defaults — a `Deep Work` map marked `default:: true`, plus `Errands`
 and `Weekends` windows (see [`time-maps.md`](./time-maps.md)) — which the user
-then edits in the backend (Logseq graph or Keep note). Anything but an explicit `y`/`yes` declines (including
+then edits in the backend (Logseq graph, Keep note, or SQLite task list). Anything but an explicit `y`/`yes` declines (including
 end-of-input, so a non-interactive run without `-y` never hangs), and the run
 continues without the page, reporting `missing-time-maps-page` as before.
 This confirmation is the bootstrap write; the TUI's explicit per-Task saves are
@@ -141,6 +143,7 @@ with `schema_version`, whose value is per command:
 | `state show`, `state verify`, `state bind` | `1` | `path`, `write_calendar_id`, `configured_id`, `resolved_id`, `status`, `bindings`, `snapshots`, `dispositions`, `pending_deletes`, `runs`, `last_run_*`, `verified_bindings` |
 | `explain` | `2` | `context`, `task`, the planner decision trace (`eligibility`, `ordering`, `effective_properties`, `dependency_gate`, `plan_window`, `time_maps`, `placement`, `final_blocks`, `outcome`), `dispositions`, `consideration_order_before`, `spillover`, `graph_issues`, `report`, `busy_sources` |
 | `auth google` | `1` | `stored` |
+| `sqlite vacuum` | `1` | `results` (each: `name`, `path`, `before_bytes`, `after_bytes`) |
 
 The schema lives in `internal/wire`
 ([ADR 0023](../ADRs/0023-json-wire-schema-boundary.md)); `internal/cli/wire.go`
@@ -155,7 +158,8 @@ when no calendar was consulted; `explain` always carries it, and its
 `--verbose` appear only under that flag. When `explain` matches no Task or the
 query is ambiguous, the payload carries `schema_version`, `error`, `query`, and
 `matches` (each match has `id`, `text`, and `graph` when non-empty), and the
-command exits `1`.
+command exits `1`. `sqlite db --json` is rejected with an error and emits no
+JSON payload.
 
 `explain` is the deep-dive payload: its per-task `eligibility`, `ordering`,
 `dependency_gate`, `plan_window`, `time_maps`, `placement`, `final_blocks`, and

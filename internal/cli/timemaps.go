@@ -63,7 +63,7 @@ func ensureTimeMapsPage(ctx context.Context, client graph.Client, page string, y
 		return false, err
 	}
 	_, _ = fmt.Fprintln(errW,
-		st.success(fmt.Sprintf("Created Time Maps page %q with the recommended defaults; edit it in Logseq or Keep to suit your week.", page)))
+		st.success(fmt.Sprintf("Created Time Maps page %q with the recommended defaults; edit it in your task backend to suit your week.", page)))
 	return true, nil
 }
 
@@ -73,7 +73,7 @@ func ensureTimeMapsPage(ctx context.Context, client graph.Client, page string, y
 func confirmCreateTimeMaps(page string, errW io.Writer, st styler) bool {
 	_, _ = fmt.Fprint(errW,
 		st.bold(fmt.Sprintf("Time Maps page %q is missing: Tasks with no time-map:: have no fallback hours.\n", page))+
-			"Create it with the recommended defaults (Deep Work as the default map, plus Errands and Weekends)? You can edit it afterwards in Logseq. [y/N] ")
+			"Create it with the recommended defaults (Deep Work as the default map, plus Errands and Weekends)? You can edit it afterwards in your task backend. [y/N] ")
 	line, err := bufio.NewReader(stdin()).ReadString('\n')
 	if err != nil && len(line) == 0 {
 		return false

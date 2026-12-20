@@ -10,7 +10,7 @@ Google Calendar shows the result.
 
 ```mermaid
 flowchart LR
-    LS[("Logseq graph<br/>Tasks, Time Maps")]
+    LS[("Task backend<br/>Logseq, Keep, or SQLite<br/>Tasks, Time Maps")]
     CFG[/"config.yaml + credentials"/]
     CAL[("Google Calendar")]
     LODO{{"Lodo CLI"}}
@@ -22,10 +22,10 @@ flowchart LR
     LODO <-->|assignments| DB
 ```
 
-* **Logseq, Google Keep and the TUI are the interfaces for intent.** Tasks and
-  Time Maps live in the backend. The TUI authors a Task and writes the block on
-  save. A missing Time Maps page is created on confirmation. The Schedule is
-  not written back to any backend.
+* **Logseq, Google Keep, SQLite task lists and the TUI are the interfaces for intent.**
+  Tasks and Time Maps live in the backend. The TUI authors a Task and writes the
+  block on save. A missing Time Maps page is created on confirmation. The Schedule
+  is not written back to any backend.
 * **The Schedule lives in SQLite.** The calendar is a projection of it.
 * **A CLI you invoke.** `check`, `forecast`, `schedule`, `refresh`, `explain <query>`,
   `auth google`. Cron calling `lodo schedule` is the intended deployment; `explain`
@@ -45,6 +45,12 @@ Intent lives in one or more **task backends**, merged into one Schedule:
   no containers, no `depends::`, no inheritance; each item carries its own
   properties. Write-enabled `schedule` is blocked while the unofficial
   transport is unverified.
+* **SQLite task lists** — a local task database that works offline with no
+  extra app, account, or network. Task lists are pages and blocks are raw
+  markdown, so hierarchy, properties, `depends::`, sequential chains, Time
+  Maps, and full-block TUI edits work like Logseq. SQLite-only runs need no
+  credentials file; `lodo sqlite db` and `lodo sqlite vacuum` inspect and
+  maintain the database. See [SQLite Task Backend](specs/sqlite-backend.md).
 
 See [Backends](specs/backends.md), [Keep Integration](specs/keep-integration.md)
 and [Entering Tasks in Keep](guides/entering-tasks-keep.md).
@@ -64,7 +70,8 @@ Spec: [Tasks](specs/tasks.md), [Scheduling](specs/scheduling.md).
 ## Time Maps — which hours of the week
 
 Named weekly patterns (`Deep Work`, `Errands`, `Weekends`), authored on the
-`Time Maps` page: a graph page in Logseq, a text note in Keep.
+`Time Maps` page: a graph page in Logseq, a text note in Keep, or a task list
+in SQLite.
 
 ```markdown
 - Deep Work
@@ -128,11 +135,13 @@ logseq:
 ```
 
 Each graph needs its own Logseq window on its own HTTP port (one endpoint =
-current graph only). The canonical `Time Maps` page is read from the first
-graph; each graph names a `default_time_map`, and any explicit `time-map::`
-on a Task, parent block, or page overrides it. `depends::` and `order::`
-chains stay graph-local. See [Configuration](specs/configuration.md) and
-[Logseq Integration](specs/logseq-integration.md).
+current graph only). SQLite task databases can be mixed in after graphs and
+Keep sources with `sqlite.sources`. The canonical `Time Maps` page is read
+from the first source; each source names a `default_time_map`, and any explicit
+`time-map::` on a Task, parent block, or page overrides it. `depends::` and
+`order::` chains stay source-local. See [Configuration](specs/configuration.md),
+[Logseq Integration](specs/logseq-integration.md), and
+[SQLite Task Backend](specs/sqlite-backend.md).
 
 ## What Lodo is not (v0.1)
 

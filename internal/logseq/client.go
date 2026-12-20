@@ -17,6 +17,7 @@ import (
 	"encoding/json/jsontext"
 
 	"github.com/aries1980/lodo/internal/jsonx"
+	"github.com/aries1980/lodo/internal/parse"
 )
 
 // DefaultTimeout bounds one API call. The app runs locally; a call that sits
@@ -374,7 +375,7 @@ func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error
 	if flavour != FlavourDB {
 		return nil
 	}
-	marker := markerFromContentPrefix(content)
+	marker := parse.MarkerFromContent(content)
 	status := statusFromMarker(marker)
 	if status == "" {
 		return nil

@@ -19,6 +19,7 @@ import (
 	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/sqlite"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -87,7 +88,7 @@ func checkLogseqAvailable(ctx context.Context, sources []run.Source, notify func
 				break
 			}
 			lastErr = err
-			if isLogseqAuthFailure(err) || ctx.Err() != nil {
+			if s.Backend == sqlite.Backend || isLogseqAuthFailure(err) || ctx.Err() != nil {
 				break
 			}
 			if attempt+1 < attempts && notify != nil {
@@ -177,6 +178,9 @@ func keepBackend(backend string) bool {
 // Timeout causes name the final attempt's budget and the attempt count.
 func logseqUnavailableError(s run.Source, err error, attempts int) error {
 	cause := strings.TrimSpace(err.Error())
+	if s.Backend == sqlite.Backend {
+		return sqliteUnavailableError(s, cause)
+	}
 	if isLogseqTimeout(cause) {
 		cause += fmt.Sprintf(" (timed out after %s, %d attempt(s))", logseqProbeTimeoutForAttempt(attempts-1), attempts)
 	} else if attempts > 1 {
@@ -230,11 +234,25 @@ func keepUnavailableError(s run.Source, err error, cause string) error {
 		where, cause)
 }
 
+// sqliteUnavailableError names the SQLite source and database path without
+// Logseq/network hints: a local database failure is fixed on this machine.
+func sqliteUnavailableError(s run.Source, cause string) error {
+	path := displayLogseqEndpoint(s)
+	where := fmt.Sprintf("sqlite source %q at %s", s.Name, path)
+	if s.Name == "" {
+		where = fmt.Sprintf("sqlite at %s", path)
+	}
+	return fmt.Errorf("%s: task database unavailable: %s; check sqlite.sources[].path and file permissions, or inspect it with `lodo sqlite db`", where, cause)
+}
+
 // displayLogseqEndpoint names the endpoint in diagnostics; sources built
 // by hand in tests may carry none.
 func displayLogseqEndpoint(s run.Source) string {
 	if strings.TrimSpace(s.APIURL) != "" {
 		return s.APIURL
+	}
+	if s.Backend == sqlite.Backend {
+		return "(unknown path)"
 	}
 	return "(unknown api_url)"
 }

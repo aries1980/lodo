@@ -41,6 +41,18 @@ func DefaultStorePath() (string, error) {
 	return filepath.Join(dir, "lodo", "lodo.db"), nil
 }
 
+// DefaultSQLitePath returns the default SQLite task database location:
+// ${XDG_DATA_HOME:-~/.local/share}/lodo/tasks.db. Task intent lives in the
+// user's data directory, separate from the disposable Schedule state in
+// lodo.db (ADR 0028).
+func DefaultSQLitePath() (string, error) {
+	dir, err := xdgDir("XDG_DATA_HOME", ".local/share")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "lodo", "tasks.db"), nil
+}
+
 // xdgDir resolves one XDG variable against the home directory fallback.
 func xdgDir(envVar, fallback string) (string, error) {
 	if v := os.Getenv(envVar); v != "" {

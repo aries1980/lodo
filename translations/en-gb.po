@@ -62,6 +62,15 @@ msgstr "Explain why a task was placed, moved, left short, or blocked (read-only)
 msgid "Manage provider credentials"
 msgstr "Manage provider credentials"
 
+msgid "Inspect and maintain SQLite task databases"
+msgstr "Inspect and maintain SQLite task databases"
+
+msgid "Open the configured SQLite task database in an interactive sqlite3 shell"
+msgstr "Open the configured SQLite task database in an interactive sqlite3 shell"
+
+msgid "Compact configured SQLite task databases and report size changes"
+msgstr "Compact configured SQLite task databases and report size changes"
+
 msgid "Run the loopback OAuth flow and store the refresh token"
 msgstr "Run the loopback OAuth flow and store the refresh token"
 

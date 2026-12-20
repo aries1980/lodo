@@ -37,7 +37,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    LS[("Task backend<br/>Logseq graph or Keep notes<br/>Tasks = TODO blocks / checklist items")]
+    LS[("Task backend<br/>Logseq graph, Keep notes, or SQLite task lists<br/>Tasks = TODO blocks / checklist items")]
     CFG[/"Lodo config<br/>sources, granularity, window"/]
     CAL[("Google Calendar<br/>busy time + External Events")]
     LODO{{"Lodo CLI<br/><code>schedule</code> / <code>refresh</code><br/>TUI reads Tasks,<br/>writes blocks on save"}}

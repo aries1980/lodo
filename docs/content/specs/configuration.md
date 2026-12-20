@@ -19,12 +19,16 @@ The deciding rule for any future setting:
 | File | Contents | Permissions |
 | --- | --- | --- |
 | `~/.config/lodo/config.yaml` | non-secret settings | normal |
-| `~/.local/state/lodo/credentials.json` | Logseq API token, Google OAuth token | `0600` |
+| `~/.local/state/lodo/credentials.json` | Logseq API token, Google OAuth token, Keep tokens | `0600` |
 | `~/.local/state/lodo/lodo.db` | the [Schedule state](./overview.md) (SQLite) | normal |
+| `~/.local/share/lodo/tasks.db` | SQLite task lists (`sqlite.sources[].path` default) | normal |
 
 Paths follow the XDG base-directory convention. Both state files default under
 `~/.local/state/lodo/` so a `rm -rf ~/.local/state/lodo` resets Lodo without touching
-notes or config.
+notes or config. The SQLite task database lives under `~/.local/share/lodo/` and
+is separate from the disposable Schedule state: deleting the state directory
+never deletes tasks. SQLite-only configurations need no `credentials.json` at
+all; a credentials file that is present must still be `0600` and valid JSON.
 
 ## `config.yaml`
 
@@ -43,6 +47,12 @@ keep:                         # Google Keep backends (keep-integration.md); omit
       backend: keep-personal  # keep-personal (personal @gmail.com) | keep-workspace (not usable yet)
       email: me@gmail.com     # account paired with the per-source master token
       label: lodo             # only checklist notes with this label; text notes stay visible
+      # default_time_map: deep-work
+
+sqlite:                       # local task lists (sqlite-backend.md); omit when unused
+  sources:                    # databases to merge, in priority order after logseq and keep
+    - name: local
+      path: ~/.local/share/lodo/tasks.db   # optional; this is the default
       # default_time_map: deep-work
 
 scheduling:
@@ -107,6 +117,14 @@ ui:
   used with `sync_url` by tests and local proxies. Empty means Google's
   production endpoint. Machine-bound, so file (or `LODO_KEEP_AUTH_URL`)
   rather than a flag.
+- **`sqlite.sources`** — local task databases to merge, in priority order
+  after the Logseq graphs and Keep sources ([`sqlite-backend.md`](./sqlite-backend.md)).
+  Each entry needs `name` (source slug, unique across graphs, Keep sources and
+  SQLite sources, case-insensitively) and optional `path` (default
+  `${XDG_DATA_HOME:-~/.local/share}/lodo/tasks.db`; `~` expands to home and
+  relative paths resolve against the config file directory; duplicate resolved
+  paths are refused) and optional `default_time_map`. SQLite-only configs need
+  no `credentials.json`.
 - **`ui.theme`** — named color scheme for human output (default `concrete`, plain
   no-color). Shipped schemes: `monokai`, `tokyonight`, `solarized-dark`,
   `solarized-light`, `synthwave`, `gruvbox`, `dracula`, `nord`,
@@ -151,11 +169,14 @@ logseq:
   `Time Maps` pages are skipped for tasks and contribute no maps.
 - **`depends::` and `order::` stay graph-local.** A ref to another graph
   reports `unknown-dependency` and blocks — cross-graph chains are unsupported.
-- **Keep sources merge after the graphs.** `keep.sources` entries read in
-  config order with indexes continuing past the graphs; canonical Time
+- **Keep and SQLite sources merge after the graphs.** `keep.sources` entries
+  read next in config order, then `sqlite.sources` entries; canonical Time
   Maps still come from the first source overall. Cross-source
   `depends::`/`order::` report `unknown-dependency`, like cross-graph
-  chains. Source slugs share one namespace with graph slugs.
+  chains. Source slugs share one namespace across graphs, Keep sources and
+  SQLite sources. The Time Maps page/list name is always
+  `logseq.time_maps_page` (default `Time Maps`), including on Keep and SQLite
+  sources; the legacy `logseq.` config path names the page for every backend.
 
 ## `credentials.json`
 
@@ -220,7 +241,10 @@ device/loopback-based and writes the refresh token here on first run.
 
 Every secret is also passable as an environment variable, which wins per field
 over the file. A missing file plus a complete environment runs without a file,
-which is what containers and CI use:
+which is what containers and CI use. A SQLite-only configuration with no
+environment credentials also runs with no credentials file; an existing file
+with loose permissions or malformed JSON still fails rather than being
+ignored.
 
 | Environment variable | File field it replaces |
 | --- | --- |
@@ -279,9 +303,9 @@ and flags combine.
 ## What is *not* here
 
 - **Time Maps** — authored on the `Time Maps` page: a graph page in Logseq, a
-  text note in Keep ([ADR 0003](../ADRs/0003-time-maps-in-graph-format.md)). If
-  the page is missing, `check`/`forecast`/`schedule` offer to create it with
+  text note in Keep, or a task list in SQLite ([ADR 0003](../ADRs/0003-time-maps-in-graph-format.md)).
+  If the page is missing, `check`/`forecast`/`schedule` offer to create it with
   recommended defaults on confirmation ([CLI](./cli.md#missing-time-maps-page));
-  the configured `logseq.time_maps_page` names the page in both backends.
+  the configured `logseq.time_maps_page` names the page/list across all backends.
 - **The default Time Map** — marked on the map's own block in the graph (`default:: true`),
   because it is a property of a Time Map, not of Lodo.

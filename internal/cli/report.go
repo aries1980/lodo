@@ -2,28 +2,17 @@ package cli
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"golang.org/x/oauth2"
-
 	"github.com/aries1980/lodo/internal/calendar"
 	"github.com/aries1980/lodo/internal/config"
-	"github.com/aries1980/lodo/internal/gauth"
-	"github.com/aries1980/lodo/internal/graph"
-	"github.com/aries1980/lodo/internal/keep"
-	"github.com/aries1980/lodo/internal/keep/personal"
-	"github.com/aries1980/lodo/internal/keep/workspace"
-	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/planner"
 	"github.com/aries1980/lodo/internal/reconcile"
@@ -59,184 +48,11 @@ func loadConfig(opts *options, ov configOverrides) (config.Config, config.Creden
 	if err != nil {
 		return config.Config{}, config.Credentials{}, fmt.Errorf("locate the credentials file: %w", err)
 	}
-	creds, err := config.ReadCredentials(credPath)
+	creds, err := config.ReadCredentialsOptional(credPath)
 	if err != nil {
 		return config.Config{}, config.Credentials{}, err
 	}
 	return cfg, creds.WithCredentialOverrides(ov.credentialOverrides()), nil
-}
-
-// buildSources resolves the credentials for every configured source
-// (file/env/flag fallbacks per backend) and constructs one run.Source per
-// source (ADR 0021, ADR 0026): Logseq graphs first, Keep note sets after,
-// each with its own client. Single-source mode returns one source with an
-// empty name. It demands a credential per source: a command that never
-// reads the graph (refresh) must not call it.
-func buildSources(ctx context.Context, cfg config.Config, creds config.Credentials) ([]run.Source, error) {
-	credPath, err := config.DefaultCredentialsPath()
-	if err != nil {
-		return nil, fmt.Errorf("locate the credentials file: %w", err)
-	}
-	if len(cfg.Logseq.Graphs) == 0 && cfg.Logseq.APIURL == "" && len(cfg.Keep.Sources) == 0 {
-		return nil, fmt.Errorf("no task source configured: set logseq.api_url, logseq.graphs, or keep.sources")
-	}
-
-	hc := httpClient(cfg)
-	var sources []run.Source
-	if len(cfg.Logseq.Graphs) == 0 {
-		if cfg.Logseq.APIURL != "" {
-			tok := creds.TokenForGraph("")
-			if tok == "" {
-				return nil, missingLogseqTokenError(credPath)
-			}
-			flavour := cfg.Logseq.FlavourForGraph("")
-			client, err := logseq.NewClientForFlavour(cfg.Logseq.APIURL, tok, hc, flavour)
-			if err != nil {
-				return nil, err
-			}
-			sources = append(sources, run.Source{Client: client, APIURL: cfg.Logseq.APIURL, Backend: logseq.BackendForFlavour(flavour)})
-		}
-	} else {
-		for i, g := range cfg.Logseq.Graphs {
-			tok := creds.TokenForGraph(g.Name)
-			if tok == "" {
-				return nil, fmt.Errorf("graph %s: no Logseq token; set logseq.graphs.%s.token in %s or %s", g.Name, g.Name, credPath, config.GraphTokenEnvVar(g.Name))
-			}
-			flavour := cfg.Logseq.FlavourForGraph(g.Name)
-			client, err := logseq.NewClientForFlavour(g.APIURL, tok, hc, flavour)
-			if err != nil {
-				return nil, fmt.Errorf("graph %s: %w", g.Name, err)
-			}
-			sources = append(sources, run.Source{
-				Name:           g.Name,
-				Order:          i,
-				Client:         client,
-				DefaultTimeMap: cfg.Logseq.GraphDefault(g.Name),
-				APIURL:         g.APIURL,
-				Backend:        logseq.BackendForFlavour(flavour),
-			})
-		}
-	}
-
-	for _, s := range cfg.Keep.Sources {
-		client, endpoint, err := buildKeepClient(ctx, cfg, creds, s)
-		if err != nil {
-			return nil, err
-		}
-		sources = append(sources, run.Source{
-			Name:           s.Name,
-			Client:         client,
-			DefaultTimeMap: cfg.SourceDefault(s.Name),
-			APIURL:         endpoint,
-			Backend:        s.Backend,
-		})
-	}
-	for i := range sources {
-		sources[i].Order = i
-	}
-	return sources, nil
-}
-
-// buildKeepClient constructs one Keep adapter from the source's backend:
-// official over the OAuth grant (keep scope), unofficial over the sync
-// token. The returned endpoint names the source in diagnostics.
-func buildKeepClient(ctx context.Context, cfg config.Config, creds config.Credentials, s config.KeepSource) (graph.Client, string, error) {
-	credPath, err := config.DefaultCredentialsPath()
-	if err != nil {
-		return nil, "", fmt.Errorf("locate the credentials file: %w", err)
-	}
-	switch s.Backend {
-	case keep.BackendWorkspace:
-		g, err := creds.GoogleAuth()
-		if err != nil {
-			return nil, "", fmt.Errorf("keep source %s: %w; the keep-workspace backend needs the keep scope — re-run `lodo auth google` once", s.Name, err)
-		}
-		src, err := gauth.TokenSourceWithScopes(ctx, googleEndpoint, g, gauth.KeepScope)
-		if err != nil {
-			return nil, "", fmt.Errorf("keep source %s: %w", s.Name, err)
-		}
-		hc := oauth2Client(ctx, src)
-		client, err := workspace.NewClient(hc, workspace.KeepBase, s.Label)
-		if err != nil {
-			return nil, "", fmt.Errorf("keep source %s: %w", s.Name, err)
-		}
-		return client, workspace.KeepBase, nil
-	case keep.BackendPersonal:
-		tok := creds.TokenForKeepSource(s.Name)
-		if tok == "" {
-			return nil, "", fmt.Errorf("keep source %s: no master token; run `lodo auth keep --source %s --email <account>`, or set keep.sources.%s.token in %s / %s", s.Name, s.Name, s.Name, credPath, config.KeepTokenEnvVar(s.Name))
-		}
-		email := strings.TrimSpace(s.Email)
-		if email == "" {
-			email = creds.EmailForKeepSource(s.Name)
-		}
-		if email == "" {
-			return nil, "", fmt.Errorf("keep source %s: no account email; set keep.sources.%s.email, run `lodo auth keep --source %s --email <account>`, or set %s", s.Name, s.Name, s.Name, config.KeepEmailEnvVar(s.Name))
-		}
-		syncURL := cfg.Keep.SyncURL
-		if v := strings.TrimSpace(os.Getenv(config.EnvKeepSyncURL)); v != "" {
-			syncURL = v
-		}
-		authURL := cfg.Keep.AuthURL
-		if v := strings.TrimSpace(os.Getenv(config.EnvKeepAuthURL)); v != "" {
-			authURL = v
-		}
-		client, err := personal.NewClient(personal.Options{
-			Email:        email,
-			MasterToken:  tok,
-			BaseURL:      syncURL,
-			AuthURL:      authURL,
-			Label:        s.Label,
-			TimeMapsPage: cfg.Logseq.PrimaryTimeMapsPage(),
-		})
-		if err != nil {
-			return nil, "", fmt.Errorf("keep source %s: %w", s.Name, err)
-		}
-		endpoint := syncURL
-		if endpoint == "" {
-			endpoint = personal.MobileBase
-		}
-		return client, endpoint, nil
-	default:
-		return nil, "", fmt.Errorf("keep source %s: backend %q: want %q or %q", s.Name, s.Backend, keep.BackendWorkspace, keep.BackendPersonal)
-	}
-}
-
-// oauth2Client wraps an OAuth token source in an HTTP client with the
-// Keep adapter's per-call ceiling, like the Calendar client.
-func oauth2Client(ctx context.Context, src oauth2.TokenSource) *http.Client {
-	hc := oauth2.NewClient(ctx, src)
-	hc.Timeout = workspace.DefaultTimeout
-	return hc
-}
-
-// missingLogseqTokenError names the credential file and the three ways to fill
-// the token in.
-func missingLogseqTokenError(credPath string) error {
-	return fmt.Errorf("credentials file %s: logseq.token is empty; paste the Logseq API token from the app (Settings → Integrations), set %s, or pass --logseq-token", credPath, config.EnvLogseqToken)
-}
-
-// httpClient builds the transport the API adapter speaks through. An
-// insecure config (self-signed app certificate) is honoured here, once:
-// whoever wrote the config accepted that certificate (ADR 0005: file, not
-// flag).
-func httpClient(cfg config.Config) *http.Client {
-	if !cfg.Logseq.Insecure {
-		return nil // the adapter's default
-	}
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil
-	}
-	cloned := transport.Clone()
-	if cloned.TLSClientConfig == nil {
-		cloned.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	} else {
-		tlsCfg := cloned.TLSClientConfig.Clone()
-		tlsCfg.InsecureSkipVerify = true
-		cloned.TLSClientConfig = tlsCfg
-	}
-	return &http.Client{Timeout: logseq.DefaultTimeout, Transport: cloned}
 }
 
 // errWriter is where prompts and operational notes go: stderr when the

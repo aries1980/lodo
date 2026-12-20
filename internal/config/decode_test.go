@@ -140,7 +140,7 @@ func TestWhitespaceOnlyValues(t *testing.T) {
 scheduling: {granularity: 15m, window_days: 14, timezone: Europe/London}
 calendar: {provider: google}
 `,
-			"no task source configured: set logseq.api_url, logseq.graphs, or keep.sources",
+			"no task source configured: set logseq.api_url, logseq.graphs, keep.sources, or sqlite.sources",
 		},
 		{
 			"granularity",

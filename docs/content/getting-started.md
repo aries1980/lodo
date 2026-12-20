@@ -5,7 +5,8 @@ weight: 6
 
 From zero to the first `schedule` in about ten minutes.
 
-Prereqs: Logseq running, a Google Cloud OAuth client, `podman` or `docker`.
+Prereqs: Logseq running (or a local SQLite task database), a Google Cloud OAuth
+client, `podman` or `docker`.
 
 ## 1. Build
 
@@ -30,7 +31,7 @@ All tooling runs in containers — no local Go install needed:
 
 Time Map format and tiers: [Time Maps](specs/time-maps.md).
 
-{{< hint type="info" title="Using Google Keep instead" >}}
+{{< hint type="info" title="Using Google Keep or SQLite instead" >}}
 `keep-personal` is an alternative backend for personal `@gmail.com`
 accounts: each checklist item is a Task, each list note a page, and a Keep
 label selects the notes Lodo reads. It is flat — no containers, no
@@ -38,6 +39,12 @@ inheritance, no `depends::` — and write-enabled `lodo schedule` is blocked
 while the transport is unverified. Authoring guide:
 [Entering Tasks in Keep](guides/entering-tasks-keep.md); mapping and setup:
 [Keep Integration](specs/keep-integration.md).
+
+SQLite task lists are the offline local default when you do not want Logseq,
+Keep, an account, or a network: configure `sqlite.sources` (default database
+`~/.local/share/lodo/tasks.db`) and run `lodo check` — no credentials file is
+needed for SQLite-only tasks. The same explicit write contract applies. See
+[SQLite Task Backend](specs/sqlite-backend.md).
 {{< /hint >}}
 
 ## 3. Google — one-time OAuth
@@ -57,8 +64,10 @@ device, paste the redirect back. Full steps in
 
 Paths: `~/.config/lodo/config.yaml`,
 `~/.local/state/lodo/credentials.json` (`0600`),
-`~/.local/state/lodo/lodo.db` (SQLite). `rm -rf ~/.local/state/lodo` resets
-without touching notes or config.
+`~/.local/state/lodo/lodo.db` (Schedule state), and
+`~/.local/share/lodo/tasks.db` (SQLite task lists, when configured).
+`rm -rf ~/.local/state/lodo` resets scheduling without touching notes, config,
+or SQLite tasks.
 
 ```yaml
 logseq:
@@ -92,6 +101,19 @@ Multiple graphs (work / family / personal)? Give each Logseq window its own
 HTTP port and list them under `logseq.graphs` with a `default_time_map` each —
 see [Features](features.md#multiple-graphs). One endpoint always serves its
 current graph only.
+
+SQLite-only local tasks? Replace the `logseq` block with:
+
+```yaml
+sqlite:
+  sources:
+    - name: local
+      path: ~/.local/share/lodo/tasks.db
+```
+
+No `credentials.json` is needed for the task source; `lodo check` works
+offline and `lodo sqlite db` opens the database in `sqlite3`. See
+[SQLite Task Backend](specs/sqlite-backend.md).
 
 ## 5. First Task
 

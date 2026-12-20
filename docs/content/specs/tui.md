@@ -7,8 +7,8 @@ weight: 110
 > Status: **draft (v0.1).** Definitions live in [`glossary.md`](./glossary.md).
 
 Bare `lodo` opens an interactive terminal UI over the same resolved Tasks the
-CLI commands use. The TUI is an interface for intent, beside the backend
-(Logseq or Keep): a Task
+CLI commands use. The TUI is an interface for intent, beside any task backend
+(Logseq, Keep, or SQLite): a Task
 list, a raw-block viewer, and a validated editor. A save writes the block into
 the backend ([ADR 0017](../ADRs/0017-tui-edits-logseq-blocks-on-explicit-save.md)).
 It does not plan, and it does not touch the calendar or the store.
@@ -48,7 +48,7 @@ I/O.
 2. The TUI suspends, the editor runs, and the edited file is read back.
 3. The edit is validated (see below) before any backend write.
 4. A clean edit saves through the backend (Logseq `update_block`, Keep
-   note update) and the list
+   note update, SQLite task block `UpdateBlock`) and the list
    re-resolves with the cursor kept on the same Task.
 5. A blocked edit stays in the TUI with the issues listed: `e` re-edits,
    `t` fixes `time-map::` from a dropdown of resolved slugs

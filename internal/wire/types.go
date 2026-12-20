@@ -16,6 +16,8 @@ const (
 	ExplainVersion  = 2
 	AuthVersion     = 1
 	StateVersion    = 1
+	// SQLiteVacuumVersion is the sqlite vacuum payload schema version.
+	SQLiteVacuumVersion = 1
 )
 
 // BusySource is one read calendar's audit row.
@@ -311,6 +313,20 @@ type StateBindingCheck struct {
 	BlockIndex int    `json:"block_index"`
 	EventID    string `json:"event_id"`
 	Status     string `json:"status"`
+}
+
+// SQLiteVacuumResult is one SQLite task database's vacuum size report.
+type SQLiteVacuumResult struct {
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	BeforeBytes int64  `json:"before_bytes"`
+	AfterBytes  int64  `json:"after_bytes"`
+}
+
+// SQLiteVacuum is the `lodo sqlite vacuum` command payload.
+type SQLiteVacuum struct {
+	SchemaVersion int                  `json:"schema_version"`
+	Results       []SQLiteVacuumResult `json:"results,omitempty"`
 }
 
 // State is the `lodo state show|verify|bind` command payload.

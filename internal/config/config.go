@@ -32,6 +32,7 @@ import (
 type Config struct {
 	Logseq     Logseq     `json:"logseq" yaml:"logseq"`
 	Keep       Keep       `json:"keep" yaml:"keep"`
+	SQLite     SQLite     `json:"sqlite" yaml:"sqlite"`
 	Scheduling Scheduling `json:"scheduling" yaml:"scheduling"`
 	Calendar   Calendar   `json:"calendar" yaml:"calendar"`
 	UI         UI         `json:"ui" yaml:"ui"`
@@ -132,6 +133,26 @@ type KeepSource struct {
 	DefaultTimeMap string `yaml:"default_time_map"`
 }
 
+// SQLite is the local task-list backend: task lists live in a SQLite
+// database of their own, separate from the disposable Schedule state
+// (ADR 0028).
+type SQLite struct {
+	// Sources lists the SQLite task databases to merge, in priority order
+	// after Logseq graphs and Keep note sets. Empty means no SQLite backend.
+	Sources []SQLiteSource `json:"sources" yaml:"sources"`
+}
+
+// SQLiteSource is one SQLite task database.
+type SQLiteSource struct {
+	// Name is the source slug (local, work), unique across all backends.
+	Name string `json:"name" yaml:"name"`
+	// Path is the database file (resolved by Load: default, ~ expanded,
+	// relative paths against the config directory).
+	Path string `json:"path" yaml:"path"`
+	// DefaultTimeMap is the source-level fallback Time Map slug.
+	DefaultTimeMap string `json:"default_time_map" yaml:"default_time_map"`
+}
+
 // Scheduling settings.
 type Scheduling struct {
 	// Granularity is the calendar's quantum, a whole number of minutes that
@@ -204,7 +225,14 @@ func Load(path string) (Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("config file %s: %w", path, err)
 	}
-	return validate(cfg)
+	cfg, err = validate(cfg)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := resolveSQLitePaths(&cfg, filepath.Dir(path)); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }
 
 // DefaultNames defaults supplied by validate; documented in the error when a
@@ -244,14 +272,20 @@ func validate(cfg Config) (Config, error) {
 		g.TimeMapsPage = strings.TrimSpace(g.TimeMapsPage)
 		g.DefaultTimeMap = strings.TrimSpace(g.DefaultTimeMap)
 	}
+	for i := range cfg.SQLite.Sources {
+		s := &cfg.SQLite.Sources[i]
+		s.Name = strings.TrimSpace(s.Name)
+		s.Path = strings.TrimSpace(s.Path)
+		s.DefaultTimeMap = strings.TrimSpace(s.DefaultTimeMap)
+	}
 	cfg.Scheduling.Granularity = strings.TrimSpace(cfg.Scheduling.Granularity)
 	cfg.Scheduling.Timezone = strings.TrimSpace(cfg.Scheduling.Timezone)
 	cfg.Calendar.Provider = strings.TrimSpace(cfg.Calendar.Provider)
 	cfg.Calendar.ID = strings.TrimSpace(cfg.Calendar.ID)
 	cfg.UI.Theme = strings.TrimSpace(cfg.UI.Theme)
 
-	if len(cfg.Logseq.Graphs) == 0 && cfg.Logseq.APIURL == "" && len(cfg.Keep.Sources) == 0 {
-		return Config{}, fmt.Errorf("no task source configured: set logseq.api_url, logseq.graphs, or keep.sources")
+	if len(cfg.Logseq.Graphs) == 0 && cfg.Logseq.APIURL == "" && len(cfg.Keep.Sources) == 0 && len(cfg.SQLite.Sources) == 0 {
+		return Config{}, fmt.Errorf("no task source configured: set logseq.api_url, logseq.graphs, keep.sources, or sqlite.sources")
 	}
 	if cfg.Logseq.APIURL != "" {
 		if err := checkAPIURL(cfg.Logseq.APIURL); err != nil {
@@ -279,6 +313,11 @@ func validate(cfg Config) (Config, error) {
 			if err := checkKeepURL("auth_url", cfg.Keep.AuthURL); err != nil {
 				return Config{}, err
 			}
+		}
+	}
+	if len(cfg.SQLite.Sources) > 0 {
+		if err := validateSQLiteSources(cfg.Logseq.Graphs, cfg.Keep.Sources, cfg.SQLite.Sources); err != nil {
+			return Config{}, err
 		}
 	}
 	if cfg.Logseq.TimeMapsPage == "" {
@@ -443,6 +482,84 @@ func validateKeepSources(graphs []GraphSource, sources []KeepSource) error {
 	return nil
 }
 
+// validateSQLiteSources checks SQLite source names (required, slugifiable,
+// unique across Logseq graphs, Keep sources and SQLite sources, which share
+// the Task.Graph namespace) and default time-map slugs.
+func validateSQLiteSources(graphs []GraphSource, keepSources []KeepSource, sources []SQLiteSource) error {
+	taken := set.New[string]()
+	for _, g := range graphs {
+		if slug := parse.Slugify(g.Name); slug != "" {
+			taken.Add(slug)
+		}
+	}
+	for _, k := range keepSources {
+		if slug := parse.Slugify(k.Name); slug != "" {
+			taken.Add(slug)
+		}
+	}
+	for i, s := range sources {
+		if strings.TrimSpace(s.Name) == "" {
+			return fmt.Errorf("sqlite.sources[%d].name: required (e.g. local)", i)
+		}
+		slug := parse.Slugify(s.Name)
+		if slug == "" {
+			return fmt.Errorf("sqlite.sources[%d].name %q: must slugify to a non-empty key", i, s.Name)
+		}
+		if !taken.Add(slug) {
+			return fmt.Errorf("sqlite.sources[%d].name %q: duplicate source name (slug %s)", i, s.Name, slug)
+		}
+		if s.DefaultTimeMap != "" && parse.Slugify(s.DefaultTimeMap) == "" {
+			return fmt.Errorf("sqlite.sources[%d].default_time_map %q: must slugify to a non-empty key", i, s.DefaultTimeMap)
+		}
+	}
+	return nil
+}
+
+// resolveSQLitePaths fills in SQLite source paths: empty means
+// DefaultSQLitePath, ~ is expanded, relative paths resolve against the
+// config file directory. Duplicate resolved paths are refused.
+func resolveSQLitePaths(cfg *Config, configDir string) error {
+	seen := map[string]string{}
+	var defaultPath string
+	for i := range cfg.SQLite.Sources {
+		s := &cfg.SQLite.Sources[i]
+		raw := strings.TrimSpace(s.Path)
+		var resolved string
+		switch {
+		case raw == "":
+			if defaultPath == "" {
+				p, err := DefaultSQLitePath()
+				if err != nil {
+					return fmt.Errorf("sqlite.sources[%d].path: %w", i, err)
+				}
+				defaultPath = p
+			}
+			resolved = defaultPath
+		case raw == "~" || strings.HasPrefix(raw, "~/"):
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("sqlite.sources[%d].path %q: %w", i, raw, err)
+			}
+			if raw == "~" {
+				resolved = home
+			} else {
+				resolved = filepath.Join(home, strings.TrimPrefix(raw, "~/"))
+			}
+		case filepath.IsAbs(raw):
+			resolved = raw
+		default:
+			resolved = filepath.Join(configDir, raw)
+		}
+		resolved = filepath.Clean(resolved)
+		if prev, ok := seen[resolved]; ok {
+			return fmt.Errorf("sqlite.sources[%d].path %q: duplicates sqlite source %q (%s)", i, raw, prev, resolved)
+		}
+		seen[resolved] = s.Name
+		s.Path = resolved
+	}
+	return nil
+}
+
 // checkKeepURL validates one absolute http(s) Keep override URL.
 func checkKeepURL(field, raw string) error {
 	u, err := url.Parse(raw)
@@ -478,13 +595,18 @@ func (l Logseq) GraphDefault(name string) string {
 }
 
 // SourceDefault returns the fallback Time Map slug for any source name,
-// Logseq graph or Keep source.
+// Logseq graph, Keep source or SQLite source.
 func (c Config) SourceDefault(name string) string {
 	if slug := c.Logseq.GraphDefault(name); slug != "" {
 		return slug
 	}
 	want := parse.Slugify(name)
 	for _, s := range c.Keep.Sources {
+		if parse.Slugify(s.Name) == want {
+			return parse.Slugify(s.DefaultTimeMap)
+		}
+	}
+	for _, s := range c.SQLite.Sources {
 		if parse.Slugify(s.Name) == want {
 			return parse.Slugify(s.DefaultTimeMap)
 		}
@@ -508,10 +630,10 @@ func (l Logseq) GraphOrder(name string) int {
 }
 
 // SourceOrder returns the deterministic cross-source index of name:
-// Logseq graphs first, Keep sources after, or -1 when unknown.
-// Single-source mode returns 0 for any name.
+// Logseq graphs first, Keep sources after, SQLite sources last, or -1 when
+// unknown. Single-source mode returns 0 for any name.
 func (c Config) SourceOrder(name string) int {
-	if len(c.Logseq.Graphs) == 0 && len(c.Keep.Sources) == 0 {
+	if len(c.Logseq.Graphs) == 0 && len(c.Keep.Sources) == 0 && len(c.SQLite.Sources) == 0 {
 		return 0
 	}
 	want := parse.Slugify(name)
@@ -523,6 +645,11 @@ func (c Config) SourceOrder(name string) int {
 	for i, s := range c.Keep.Sources {
 		if parse.Slugify(s.Name) == want {
 			return len(c.Logseq.Graphs) + i
+		}
+	}
+	for i, s := range c.SQLite.Sources {
+		if parse.Slugify(s.Name) == want {
+			return len(c.Logseq.Graphs) + len(c.Keep.Sources) + i
 		}
 	}
 	return -1
@@ -1249,6 +1376,22 @@ func ReadCredentials(path string) (Credentials, error) {
 			return env, nil
 		}
 		return Credentials{}, fmt.Errorf("credentials file %s: not found (default %s)", path, DefaultCredentials)
+	}
+	c, err := ReadFileCredentials(path)
+	if err != nil {
+		return Credentials{}, err
+	}
+	return c.withEnv(), nil
+}
+
+// ReadCredentialsOptional behaves like ReadCredentials except that a missing
+// file with an empty environment returns empty credentials instead of an
+// error. A present file still must be 0600 and valid JSON. It lets
+// SQLite-only runs (which need no credentials) work with no credentials file
+// at all.
+func ReadCredentialsOptional(path string) (Credentials, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return CredentialsFromEnv(), nil
 	}
 	c, err := ReadFileCredentials(path)
 	if err != nil {

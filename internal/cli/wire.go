@@ -397,6 +397,11 @@ func authView(path string) wire.Auth {
 	return wire.Auth{SchemaVersion: wire.AuthVersion, Stored: path}
 }
 
+// sqliteVacuumView builds the sqlite vacuum payload.
+func sqliteVacuumView(results []wire.SQLiteVacuumResult) wire.SQLiteVacuum {
+	return wire.SQLiteVacuum{SchemaVersion: wire.SQLiteVacuumVersion, Results: results}
+}
+
 // printJSON writes indented, newline-terminated, deterministic JSON. It only
 // accepts a wire payload, so a command cannot emit an ad-hoc struct or a map
 // whose key order is not part of the contract.

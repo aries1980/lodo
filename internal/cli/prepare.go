@@ -81,8 +81,8 @@ type command struct {
 // Maps page, the calendar, then the store. The store opens last so a run that
 // fails on credentials leaves no database behind; now is captured after the
 // network work, from the pinned clock (--now/LODO_NOW) when one is set.
-func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, name string) (*command, error) {
-	n, ok := commandNeeds[name]
+func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, name string) (cmd *command, retErr error) {
+	n, ok := lookupCommandNeeds(name)
 	if !ok {
 		return nil, fmt.Errorf("command %q has no declared needs", name)
 	}
@@ -107,6 +107,11 @@ func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, n
 		start: logRunStart(opts, name),
 		cfg:   cfg,
 	}
+	defer func() {
+		if retErr != nil {
+			c.close()
+		}
+	}()
 	if n.graph {
 		if c.sources, err = buildSources(ctx, cfg, creds); err != nil {
 			return nil, err
@@ -155,13 +160,15 @@ func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, n
 	return c, nil
 }
 
-// close releases what prepare opened. Commands that asked for no store call it
-// too: closing nothing is a no-op.
+// close releases what prepare opened: source clients implementing io.Closer
+// and the store. Commands that asked for neither call it too: closing nothing
+// is a no-op.
 func (c *command) close() {
-	if c.store == nil {
-		return
+	closeSourceClients(c.sources)
+	if c.store != nil {
+		_ = c.store.Close()
+		c.store = nil
 	}
-	_ = c.store.Close()
 }
 
 // finish emits the command's run.finish record.

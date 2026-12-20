@@ -215,7 +215,7 @@ func editorCmd(id, content string) (string, tea.Cmd) {
 			return editorFinishedMsg{id: id, err: err}
 		}
 	}
-	hint := "# lodo-tui: edit full Logseq block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
+	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
 	if _, err := tmp.WriteString(content + "\n\n" + hint); err != nil {
 		_ = tmp.Close()
 		return tmp.Name(), func() tea.Msg {
@@ -251,7 +251,7 @@ func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
 			}
 		}
 		if !found {
-			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no Logseq source for graph %q", graph)}
+			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graph)}
 		}
 		return saveFinishedMsg{id: id, content: content}
 	}
@@ -325,7 +325,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ok {
 			m.state = stateSaving
 			m.selectedID = msg.id
-			m.status = "saving to Logseq…"
+			m.status = "saving…"
 			return m, saveCmd(m.ctx, m.data, msg.id, m.editedContent)
 		}
 		m.state = stateInvalid
@@ -511,7 +511,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if ok {
 				m.state = stateSaving
 				m.selectedID = m.fixForID
-				m.status = "saving to Logseq…"
+				m.status = "saving…"
 				return m, saveCmd(m.ctx, m.data, m.fixForID, patched)
 			}
 			m.state = stateInvalid
@@ -547,7 +547,7 @@ func (m Model) View() string {
 	switch m.state {
 	case stateList:
 		help := m.st.dim.Render("enter: view  e: edit in $EDITOR  q: quit   tasks: " + fmt.Sprint(len(m.data.Tasks)))
-		s := m.st.title.Render("Logseq Tasks") + "\n" + m.table.View() + "\n" + help
+		s := m.st.title.Render("Tasks") + "\n" + m.table.View() + "\n" + help
 		if m.status != "" {
 			s += "\n" + m.st.dim.Render(m.status)
 		}
