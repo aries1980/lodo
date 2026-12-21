@@ -59,7 +59,9 @@ failure), reusing the backend reload path. Reloading shows progress; a successfu
 manual reload keeps the cursor on the same Task ID when present. A manual reload
 failure keeps the current data and selection visible and reports the error in the
 status line. A failed post-save reload keeps the reload-failed screen so edits
-cannot proceed against stale data.
+cannot proceed against stale data. After a partial or uncertain save, `r`
+retries the reload only and never repeats the write; the recovery screen
+remains available with its repair or inspection guidance.
 
 ## New (`n`)
 
@@ -128,7 +130,17 @@ the destination is known.
    New-page creation is retried idempotently if the page already exists. If
    `CreatePage` succeeded but `AppendBlock` failed, the failure names the
    created page and `s`/`ctrl+s` retries the save against the existing page.
-   Nothing is written until the editor save passes validation; `esc` discards.
+   Save failures distinguish a definite pre-write failure from a partial or
+   uncertain write. A known partial write (such as Logseq DB appending the
+   block and then failing to sync its Status property) shows
+   `Task created; status not synced`, reloads, and never retries the append.
+   When the backend assigned a block ID and supports the outstanding step,
+   `s`/`ctrl+s` offers only a guarded repair of that step by ID; a missing ID,
+   unsupported repair, or failed reload offers no append retry. An uncertain
+   outcome (such as a lost response) preserves the draft and offers `r` to
+   reload and inspect current Tasks before any new append; `esc` discards the
+   draft. Errors name the actual source. Nothing is written until the editor
+   save passes validation; `esc` discards.
 
 ## View (`enter`)
 
@@ -210,7 +222,8 @@ without forcing a re-edit.
 
 `?` toggles a scrollable help overlay listing the keys for the current state
 (list, view, pickers, confirmation screens, and validation/editor/save/conflict
-failure screens). On short terminals `up/down/j/k`, `pgup/pgdn`, and
+failure screens, including partial-save repair and uncertain-save
+reload/inspection screens). On short terminals `up/down/j/k`, `pgup/pgdn`, and
 `home/end/g/G` scroll the overlay; `?`, `esc`, or any other key dismisses it
 (or `ctrl+c` to quit). Conflict and help views are clipped to the terminal
 height and wrap to its width.

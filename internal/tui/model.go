@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/theme"
@@ -24,6 +25,8 @@ const (
 	stateInvalid
 	stateEditorFailed
 	stateSaveFailed
+	stateSavePartial
+	stateSaveUncertain
 	stateDuplicateConfirm
 	stateCompleteConfirm
 	stateDeleteConfirm
@@ -47,11 +50,25 @@ type editorFinishedMsg struct {
 	create bool
 }
 
+type saveOutcome int
+
+const (
+	saveOutcomeFailed saveOutcome = iota
+	saveOutcomePartial
+	saveOutcomeUnknown
+)
+
 type saveFinishedMsg struct {
 	id          string
 	content     string
 	err         error
 	pageCreated bool
+	outcome     saveOutcome
+	repairStep  string
+}
+
+type repairFinishedMsg struct {
+	err error
 }
 
 type reloadedMsg struct {
@@ -71,6 +88,23 @@ type addedFeedback struct {
 	id           string
 	destination  string
 	fallbackText string
+}
+
+type saveRecovery struct {
+	outcome      saveOutcome
+	created      bool
+	id           string
+	step         string
+	source       string
+	sourceLabel  string
+	destination  string
+	content      string
+	fallbackText string
+	pageCreated  bool
+	client       graph.Client
+	canRepair    bool
+	err          error
+	repaired     bool
 }
 
 type destinationSnapshot struct {
@@ -133,6 +167,8 @@ type Model struct {
 	actionContent       string
 	reloadOrigin        state
 	reloadAfterSave     bool
+	reloadRecovery      bool
+	recovery            *saveRecovery
 	actionOrigin        state
 	actionText          string
 	deleteID            string
@@ -341,6 +377,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleEditorFinished(msg)
 	case saveFinishedMsg:
 		return m.handleSaveFinished(msg)
+	case repairFinishedMsg:
+		return m.handleRepairFinished(msg)
 	case taskActionMsg:
 		return m.handleTaskAction(msg)
 	case actionStaleMsg:
@@ -374,7 +412,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.table, cmd = m.table.Update(msg)
 		return m, cmd
 	}
-	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed || m.state == stateDuplicateConfirm {
+	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed || m.state == stateSavePartial || m.state == stateSaveUncertain || m.state == stateDuplicateConfirm {
 		var cmd tea.Cmd
 		m.viewport, cmd = m.viewport.Update(msg)
 		return m, cmd
@@ -449,6 +487,10 @@ func (m Model) viewContent() string {
 		return m.viewEditorFailed()
 	case stateSaveFailed:
 		return m.viewSaveFailed()
+	case stateSavePartial:
+		return m.viewSavePartial()
+	case stateSaveUncertain:
+		return m.viewSaveUncertain()
 	case stateDuplicateConfirm:
 		return m.viewDuplicateConfirm()
 	case stateCompleteConfirm:

@@ -217,6 +217,9 @@ func (m *Model) startNewItem() {
 	prefSource, prefPage := m.preferredDestination()
 	m.clearStatus()
 	m.pendingRevealID = ""
+	m.recovery = nil
+	m.reloadRecovery = false
+	m.editedContent = ""
 	m.resetNewItem()
 	m.newItemOrigin = origin
 	m.newPrefSource = prefSource

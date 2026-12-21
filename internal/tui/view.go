@@ -280,6 +280,45 @@ func (m Model) viewSaveFailed() string {
 		m.viewport.View() + "\n" + m.failureHelp(saveHints())
 }
 
+func (m Model) viewSavePartial() string {
+	rec := m.recovery
+	if rec == nil {
+		return m.viewSaveFailed()
+	}
+	width := m.lineWidth()
+	title := rec.title()
+	detail := ""
+	if m.status != "" && m.status != title {
+		detail = fitWidth(m.status, width) + "\n"
+	} else if rec.err != nil {
+		detail = fitWidth(rec.err.Error(), width) + "\n"
+	}
+	idLine := ""
+	if rec.id != "" {
+		idLine = m.st.dim.Render(fitWidth("block: "+rec.id, width)) + "\n"
+	}
+	hints := "r: reload  esc: dismiss"
+	if m.canRepairRecovery() {
+		hints = "s/ctrl+s: repair " + rec.step + "  " + hints
+	}
+	body := Highlight(rec.content, m.th)
+	return m.st.err.Render(fitWidth(title, width)) + "\n" + detail + idLine + body + "\n" + m.failureHelp(hints)
+}
+
+func (m Model) viewSaveUncertain() string {
+	width := m.lineWidth()
+	detail := ""
+	if m.status != "" {
+		detail = fitWidth(m.status, width) + "\n"
+	}
+	draft := ""
+	if m.editedContent != "" {
+		draft = Highlight(m.editedContent, m.th) + "\n"
+	}
+	return m.st.err.Render(fitWidth("Save outcome unknown", width)) + "\n" + detail + draft +
+		m.failureHelp("r: reload/inspect  esc: discard draft")
+}
+
 func (m Model) conflictBody() string {
 	var sb strings.Builder
 	switch m.conflictAction {
@@ -350,9 +389,27 @@ func (m Model) viewSaving() string {
 
 func (m Model) viewReloadFailed() string {
 	title := m.reloadAction.reloadFailureTitle()
+	hints := "r: retry reload"
+	if m.recovery != nil {
+		hints = "r: retry reload  esc: dismiss"
+		switch m.recovery.outcome {
+		case saveOutcomePartial:
+			if m.recovery.repaired {
+				if m.recovery.created {
+					title = "Task created; status synced, but reload failed"
+				} else {
+					title = "Task updated; status synced, but reload failed"
+				}
+			} else {
+				title = m.recovery.title() + " — reload failed"
+			}
+		default:
+			title = "Save outcome unknown — reload failed"
+		}
+	}
 	return m.st.err.Render(fitWidth(title, m.lineWidth())) + "\n" +
 		m.st.dim.Render(fitWidth(m.status, m.lineWidth())) + "\n" +
-		m.failureHelp("r: retry reload")
+		m.failureHelp(hints)
 }
 
 func (m Model) viewCompleteConfirm() string {
@@ -465,6 +522,25 @@ func (m Model) helpContent() (string, []string) {
 			"?: help",
 			"q/ctrl+c: quit",
 		)
+	case stateSavePartial:
+		title = "Help — Partial save"
+		if m.canRepairRecovery() {
+			lines = append(lines, "s/ctrl+s: repair "+m.recovery.step+" by block ID")
+		}
+		lines = append(lines,
+			"r: reload",
+			"esc: dismiss",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
+	case stateSaveUncertain:
+		title = "Help — Save outcome unknown"
+		lines = append(lines,
+			"r: reload and inspect before any new save",
+			"esc: discard draft",
+			"?: help",
+			"q/ctrl+c: quit",
+		)
 	case stateDuplicateConfirm:
 		title = "Help — Duplicate task text"
 		lines = append(lines,
@@ -528,8 +604,11 @@ func (m Model) helpContent() (string, []string) {
 		}
 	case stateReloadFailed:
 		title = "Help — Reload failed"
+		lines = append(lines, "r: retry reload")
+		if m.recovery != nil {
+			lines = append(lines, "esc: dismiss")
+		}
 		lines = append(lines,
-			"r: retry reload",
 			"?: help",
 			"q/ctrl+c: quit",
 		)

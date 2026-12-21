@@ -2,14 +2,22 @@ package logseq_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/logseq"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
 
 // dbTreeBody is a DB-graph page tree: titles instead of content, no marker
 // field, Status plus namespaced custom properties.
@@ -373,6 +381,10 @@ func TestDBStatusSyncFailureReportsPartialUpdate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "block content was updated, but DB Status sync failed") {
 		t.Fatalf("UpdateBlock error = %v, want an explicit partial-update error", err)
 	}
+	writeErr, ok := errors.AsType[*graph.WriteError](err)
+	if !ok || writeErr.Outcome != graph.WriteOutcomePartial || writeErr.ID != "u1" || writeErr.Step != graph.WriteStepStatus {
+		t.Fatalf("UpdateBlock outcome = %#v, want partial status write for u1", writeErr)
+	}
 	if len(*calls) != 2 || (*calls)[0].Method != "logseq.Editor.update_block" ||
 		(*calls)[1].Method != "logseq.Editor.upsert_block_property" {
 		t.Fatalf("calls = %v, want content update followed by failing Status sync", *calls)
@@ -497,6 +509,10 @@ func TestDBAppendStatusSyncFailureReportsPartialAppend(t *testing.T) {
 	if block == nil || block.UUID != "b-4" {
 		t.Fatalf("block = %+v, want the appended block returned alongside the error", block)
 	}
+	writeErr, ok := errors.AsType[*graph.WriteError](err)
+	if !ok || writeErr.Outcome != graph.WriteOutcomePartial || writeErr.ID != "b-4" || writeErr.Step != graph.WriteStepStatus {
+		t.Fatalf("AppendBlock outcome = %#v, want partial status write for b-4", writeErr)
+	}
 	if len(*calls) != 2 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" ||
 		(*calls)[1].Method != "logseq.Editor.upsert_block_property" {
 		t.Fatalf("calls = %v, want append followed by failing Status sync", *calls)
@@ -510,9 +526,64 @@ func TestDBAppendTaskWithoutUUIDReportsPartialAppend(t *testing.T) {
 	if _, err := client.AppendBlock(t.Context(), "Time Maps", "TODO Write it"); err == nil ||
 		!strings.Contains(err.Error(), "returned no block UUID") {
 		t.Fatalf("AppendBlock error = %v, want a missing-UUID status-sync error", err)
+	} else if writeErr, ok := errors.AsType[*graph.WriteError](err); !ok ||
+		writeErr.Outcome != graph.WriteOutcomePartial || writeErr.ID != "" || writeErr.Step != graph.WriteStepStatus {
+		t.Fatalf("AppendBlock outcome = %#v, want partial status write without an ID", writeErr)
 	}
 	if len(*calls) != 1 || (*calls)[0].Method != "logseq.Editor.append_block_in_page" {
 		t.Fatalf("calls = %v, want only the append without a Status upsert", *calls)
+	}
+}
+
+func TestDBAppendLostResponseIsUnknownOutcome(t *testing.T) {
+	sent := false
+	hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent = true
+		return nil, errors.New("connection reset after request")
+	})}
+	client, err := logseq.NewClientForFlavour("http://127.0.0.1:12315/api", token, hc, logseq.FlavourDB)
+	if err != nil {
+		t.Fatalf("NewClientForFlavour: %v", err)
+	}
+	block, err := client.AppendBlock(t.Context(), "Time Maps", "TODO Write it\nduration:: 30m")
+	if err == nil {
+		t.Fatal("AppendBlock succeeded after a lost response")
+	}
+	if block != nil {
+		t.Fatalf("block = %+v, want nil when no response arrived", block)
+	}
+	if !sent {
+		t.Fatal("AppendBlock did not send the request")
+	}
+	writeErr, ok := errors.AsType[*graph.WriteError](err)
+	if !ok || writeErr.Outcome != graph.WriteOutcomeUnknown || writeErr.ID != "" {
+		t.Fatalf("AppendBlock outcome = %#v, want unknown outcome", writeErr)
+	}
+	if !strings.Contains(err.Error(), "connection reset after request") {
+		t.Fatalf("AppendBlock error = %q, want the transport cause", err.Error())
+	}
+}
+
+func TestDBRepairStatusSyncByID(t *testing.T) {
+	client, calls := newStubAppForFlavour(t, logseq.FlavourDB, func(c stubCall) (string, int) {
+		if c.Method != "logseq.Editor.upsert_block_property" {
+			t.Fatalf("unexpected method %q", c.Method)
+		}
+		return `{}`, http.StatusOK
+	})
+	repairer, ok := client.(graph.WriteRepairer)
+	if !ok {
+		t.Fatal("DB client does not support write repair")
+	}
+	if err := repairer.RepairWrite(t.Context(), "b-4", graph.WriteStepStatus, "TODO Write it\nduration:: 30m"); err != nil {
+		t.Fatalf("RepairWrite: %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("calls = %v, want one status upsert", *calls)
+	}
+	args := (*calls)[0].Args
+	if len(args) != 4 || args[0] != "b-4" || args[1] != "logseq.property/status" || args[2] != "Todo" {
+		t.Fatalf("repair args = %v, want [b-4 logseq.property/status Todo nil]", args)
 	}
 }
 

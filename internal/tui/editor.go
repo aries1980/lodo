@@ -269,7 +269,11 @@ func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
 			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graphName)}
 		}
 		if err := source.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
-			return saveFinishedMsg{id: id, content: content, err: err}
+			outcome, outID, step := classifySaveError(err, id)
+			if outID == "" {
+				outID = id
+			}
+			return saveFinishedMsg{id: outID, content: content, err: err, outcome: outcome, repairStep: step}
 		}
 		return saveFinishedMsg{id: id, content: content}
 	}
@@ -285,7 +289,8 @@ func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, cre
 		if createPage {
 			if _, err := source.Client.CreatePage(ctx, page); err != nil {
 				if p, pageErr := source.Client.Page(ctx, "", page); pageErr != nil || p == nil {
-					return saveFinishedMsg{content: content, err: err}
+					outcome, id, step := classifySaveError(err, "")
+					return saveFinishedMsg{id: id, content: content, err: err, outcome: outcome, repairStep: step}
 				}
 			} else {
 				pageCreated = true
@@ -299,7 +304,17 @@ func newItemSaveCmd(ctx context.Context, data Data, sourceName, page string, cre
 			if pageCreated {
 				err = fmt.Errorf("page %q was created, but appending the task failed: %w", page, err)
 			}
-			return saveFinishedMsg{content: content, err: err, pageCreated: pageCreated}
+			fallbackID := ""
+			if block != nil {
+				fallbackID = block.UUID
+			}
+			outcome, id, step := classifySaveError(err, fallbackID)
+			if outcome == saveOutcomeFailed && block != nil && block.UUID != "" {
+				outcome = saveOutcomePartial
+				id = block.UUID
+				step = graph.WriteStepStatus
+			}
+			return saveFinishedMsg{id: id, content: content, err: err, pageCreated: pageCreated, outcome: outcome, repairStep: step}
 		}
 		return saveFinishedMsg{id: block.UUID, content: content, pageCreated: pageCreated}
 	}

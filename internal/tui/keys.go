@@ -73,6 +73,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			if m.status != "" {
 				m.clearStatus()
+				m.recovery = nil
+				m.editedContent = ""
+				m.issues = nil
 			}
 			return m, nil
 		case "enter":
@@ -276,6 +279,37 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.viewport, cmd = m.viewport.Update(msg)
 			return m, cmd
 		}
+	case stateSavePartial:
+		switch key {
+		case "esc":
+			return m.dismissRecovery()
+		case "r":
+			return m.reloadRecoveryState()
+		case "s", "ctrl+s":
+			if !m.canRepairRecovery() {
+				return m, nil
+			}
+			return m.startRecoveryRepair()
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+	case stateSaveUncertain:
+		switch key {
+		case "esc":
+			return m.dismissRecovery()
+		case "r":
+			return m.reloadRecoveryState()
+		case "ctrl+c", "q":
+			return m.quit()
+		default:
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
 	case stateFixMap:
 		return m.updatePickerKey(msg)
 	case statePickSource, statePickPage:
@@ -288,11 +322,19 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateReloadFailed:
 		switch key {
 		case "r":
+			if m.recovery != nil {
+				return m.reloadRecoveryState()
+			}
 			m.reloadOrigin = stateReloadFailed
 			m.reloadAfterSave = true
 			m.state = stateSaving
 			m.setTransientStatus("reloading…")
 			return m, reloadCmd(m.ctx, m.reload)
+		case "esc":
+			if m.recovery != nil {
+				return m.dismissRecovery()
+			}
+			return m, nil
 		case "ctrl+c", "q":
 			return m.quit()
 		}

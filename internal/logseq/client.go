@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"encoding/json/jsontext"
 
+	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/jsonx"
 	"github.com/aries1980/lodo/internal/parse"
 )
@@ -122,6 +124,36 @@ type errorBody struct {
 	Error string `json:"error"`
 }
 
+// uncertainCallError marks an error that arrived after a request may have
+// reached the backend: a lost response or unreadable success body.
+type uncertainCallError struct {
+	err error
+}
+
+func (e *uncertainCallError) Error() string { return e.err.Error() }
+func (e *uncertainCallError) Unwrap() error { return e.err }
+
+func definitelyNotSent(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[x509.CertificateInvalidError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return true
+	}
+	return false
+}
+
 // call issues one POST and decodes out (which may be JSON null).
 func (c *apiClient) call(ctx context.Context, method string, args []any, out any) error {
 	body, err := jsonx.Marshal(request{Method: method, Args: args})
@@ -139,16 +171,20 @@ func (c *apiClient) call(ctx context.Context, method string, args []any, out any
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		cause := errorCause(err)
+		wrapped := fmt.Errorf("logseq api: %s: %w", method, cause)
 		if tlsHint(cause) != "" {
-			return fmt.Errorf("logseq api: %s: %w (%s)", method, cause, tlsHint(cause))
+			wrapped = fmt.Errorf("logseq api: %s: %w (%s)", method, cause, tlsHint(cause))
 		}
-		return fmt.Errorf("logseq api: %s: %w", method, cause)
+		if definitelyNotSent(err) {
+			return wrapped
+		}
+		return &uncertainCallError{err: wrapped}
 	}
 	defer func() { _ = resp.Body.Close() }() // a response body's close error is never actionable
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
-		return fmt.Errorf("logseq api: %s: %w", method, err)
+		return &uncertainCallError{err: fmt.Errorf("logseq api: %s: %w", method, err)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return &APIError{StatusCode: resp.StatusCode, Method: method, Status: resp.Status, Message: snippet(data)}
@@ -162,9 +198,27 @@ func (c *apiClient) call(ctx context.Context, method string, args []any, out any
 		return nil
 	}
 	if err := jsonx.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("logseq api: %s: decode: %w (body: %s)", method, err, snippet(data))
+		return &uncertainCallError{err: fmt.Errorf("logseq api: %s: decode: %w (body: %s)", method, err, snippet(data))}
 	}
 	return nil
+}
+
+// callWrite is call for a mutating method: transport and success-decode
+// failures become an unknown write outcome, while server-reported failures
+// remain definite.
+func (c *apiClient) callWrite(ctx context.Context, method string, args []any, out any, id string) error {
+	err := c.call(ctx, method, args, out)
+	if err == nil {
+		return nil
+	}
+	if uncertain, ok := errors.AsType[*uncertainCallError](err); ok {
+		return &graph.WriteError{
+			Outcome: graph.WriteOutcomeUnknown,
+			ID:      id,
+			Err:     uncertain.err,
+		}
+	}
+	return err
 }
 
 // readLimit caps one response: page trees are the big payloads and pages of
@@ -340,7 +394,7 @@ func (c *apiClient) CreatePage(ctx context.Context, name string) (*Page, error) 
 		args = []any{name, nil, map[string]any{"redirect": false, "format": "markdown"}}
 	}
 	var raw *pageDTO
-	if err := c.call(ctx, "logseq.Editor.create_page", args, &raw); err != nil {
+	if err := c.callWrite(ctx, "logseq.Editor.create_page", args, &raw, ""); err != nil {
 		return nil, err
 	}
 	return normalizePage(raw), nil
@@ -356,7 +410,7 @@ func (c *apiClient) AppendBlock(ctx context.Context, page, content string) (*Blo
 		return nil, err
 	}
 	var raw *blockDTO
-	if err := c.call(ctx, "logseq.Editor.append_block_in_page", []any{page, content, nil}, &raw); err != nil {
+	if err := c.callWrite(ctx, "logseq.Editor.append_block_in_page", []any{page, content, nil}, &raw, ""); err != nil {
 		return nil, err
 	}
 	block := normalizeBlock(raw)
@@ -369,13 +423,22 @@ func (c *apiClient) AppendBlock(ctx context.Context, page, content string) (*Blo
 		return block, nil
 	}
 	// The block is already appended; report a failed Status sync as a
-	// partial append.
+	// partial append with its assigned ID (empty when the app omitted it).
 	if block == nil || block.UUID == "" {
-		return block, fmt.Errorf("logseq api: block was appended, but DB Status sync failed: the app returned no block UUID")
+		return block, &graph.WriteError{
+			Outcome: graph.WriteOutcomePartial,
+			Step:    graph.WriteStepStatus,
+			Err:     errors.New("logseq api: block was appended, but DB Status sync failed: the app returned no block UUID"),
+		}
 	}
 	if err := c.call(ctx, "logseq.Editor.upsert_block_property",
 		[]any{block.UUID, "logseq.property/status", status, nil}, nil); err != nil {
-		return block, fmt.Errorf("logseq api: block was appended, but DB Status sync failed: %w", err)
+		return block, &graph.WriteError{
+			Outcome: graph.WriteOutcomePartial,
+			ID:      block.UUID,
+			Step:    graph.WriteStepStatus,
+			Err:     fmt.Errorf("logseq api: block was appended, but DB Status sync failed: %w", err),
+		}
 	}
 	return block, nil
 }
@@ -390,7 +453,7 @@ func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error
 	if err != nil {
 		return err
 	}
-	if err := c.call(ctx, "logseq.Editor.update_block", []any{uuid, content, nil}, nil); err != nil {
+	if err := c.callWrite(ctx, "logseq.Editor.update_block", []any{uuid, content, nil}, nil, uuid); err != nil {
 		return err
 	}
 	if flavour != FlavourDB {
@@ -405,7 +468,12 @@ func (c *apiClient) UpdateBlock(ctx context.Context, uuid, content string) error
 	// partial update.
 	if err := c.call(ctx, "logseq.Editor.upsert_block_property",
 		[]any{uuid, "logseq.property/status", status, nil}, nil); err != nil {
-		return fmt.Errorf("logseq api: block content was updated, but DB Status sync failed: %w", err)
+		return &graph.WriteError{
+			Outcome: graph.WriteOutcomePartial,
+			ID:      uuid,
+			Step:    graph.WriteStepStatus,
+			Err:     fmt.Errorf("logseq api: block content was updated, but DB Status sync failed: %w", err),
+		}
 	}
 	return nil
 }
@@ -416,7 +484,7 @@ func (c *apiClient) DeleteBlock(ctx context.Context, uuid string) error {
 	if _, err := c.requireFlavour("logseq.Editor.remove_block"); err != nil {
 		return err
 	}
-	return c.call(ctx, "logseq.Editor.remove_block", []any{uuid}, nil)
+	return c.callWrite(ctx, "logseq.Editor.remove_block", []any{uuid}, nil, uuid)
 }
 
 // InsertBlock inserts a block as the last child of its parent
@@ -426,8 +494,8 @@ func (c *apiClient) InsertBlock(ctx context.Context, parentUUID, content string)
 		return nil, err
 	}
 	var raw *blockDTO
-	if err := c.call(ctx, "logseq.Editor.insert_block",
-		[]any{parentUUID, content, map[string]any{"sibling": false}}, &raw); err != nil {
+	if err := c.callWrite(ctx, "logseq.Editor.insert_block",
+		[]any{parentUUID, content, map[string]any{"sibling": false}}, &raw, ""); err != nil {
 		return nil, err
 	}
 	return normalizeBlock(raw), nil
@@ -439,7 +507,35 @@ func (c *apiClient) SetBlockProperty(ctx context.Context, uuid, key string, valu
 	if _, err := c.requireFlavour("logseq.Editor.upsert_block_property"); err != nil {
 		return err
 	}
-	return c.call(ctx, "logseq.Editor.upsert_block_property", []any{uuid, key, value, nil}, nil)
+	return c.callWrite(ctx, "logseq.Editor.upsert_block_property", []any{uuid, key, value, nil}, nil, uuid)
+}
+
+// RepairWrite completes a known outstanding write step by block ID. The
+// only supported step is the DB Status sync after content was written.
+func (c *apiClient) RepairWrite(ctx context.Context, id, step, content string) error {
+	if step != graph.WriteStepStatus {
+		return fmt.Errorf("logseq api: repair %q: unsupported step", step)
+	}
+	flavour, err := c.requireFlavour("logseq.Editor.upsert_block_property")
+	if err != nil {
+		return err
+	}
+	if flavour != FlavourDB {
+		return errors.New("logseq api: repair status: DB Status sync only applies to DB graphs")
+	}
+	if strings.TrimSpace(id) == "" {
+		return errors.New("logseq api: repair status: missing block UUID")
+	}
+	marker := parse.MarkerFromContent(content)
+	status := statusFromMarker(marker)
+	if status == "" {
+		return errors.New("logseq api: repair status: block has no task marker")
+	}
+	if err := c.callWrite(ctx, "logseq.Editor.upsert_block_property",
+		[]any{id, "logseq.property/status", status, nil}, nil, id); err != nil {
+		return fmt.Errorf("logseq api: DB Status sync repair failed: %w", err)
+	}
+	return nil
 }
 
 func (c *apiClient) observeTreeFlavours(rows []*blockDTO) error {

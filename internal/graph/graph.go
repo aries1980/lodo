@@ -95,6 +95,54 @@ type Client interface {
 	SetBlockProperty(ctx context.Context, uuid, key string, value any) error
 }
 
+// WriteOutcome classifies a failed write by what the backend is known to
+// have applied.
+type WriteOutcome uint8
+
+const (
+	// WriteOutcomeFailed means the write definitely did not apply.
+	WriteOutcomeFailed WriteOutcome = iota
+	// WriteOutcomePartial means the primary write applied but a follow-up
+	// step (such as a Status sync) failed.
+	WriteOutcomePartial
+	// WriteOutcomeUnknown means the request may have applied but no
+	// definitive response arrived (for example, a lost response).
+	WriteOutcomeUnknown
+)
+
+// WriteStepStatus is the follow-up step that syncs a DB task's Status
+// property from its marker.
+const WriteStepStatus = "status"
+
+// WriteError carries the classified outcome and any assigned block ID of
+// a failed write. Plain errors from write methods are definite failures.
+type WriteError struct {
+	Outcome WriteOutcome
+	ID      string
+	Step    string
+	Err     error
+}
+
+func (e *WriteError) Error() string {
+	if e == nil || e.Err == nil {
+		return "write failed"
+	}
+	return e.Err.Error()
+}
+
+func (e *WriteError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// WriteRepairer is optionally implemented by clients that can complete a
+// known outstanding write step for an existing block ID.
+type WriteRepairer interface {
+	RepairWrite(ctx context.Context, id, step, content string) error
+}
+
 // Walk visits every block in depth-first, top-to-bottom display order —
 // the order the Outline shows and the source of Task.OutlineOrder.
 // Iterative with a visited set so a corrupt or hand-built tree with a
