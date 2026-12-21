@@ -167,16 +167,28 @@ returns to the list. Viewing is read-only: no calendar, store, or backend I/O.
 2. The TUI suspends, the editor runs, and the edited file is read back.
 3. The edit is validated (see below) before any backend write.
 4. Before writing, the TUI refreshes the affected source once, then fetches
-   the block's current content from its backend and compares it with the
-   content loaded when the TUI last loaded data. If it changed remotely, the
-   save is blocked and a scrollable conflict
-   view describes the situation (`o` overwrites with the drafted content, `r`
-   reloads and discards the draft, `e` re-edits, `esc` discards). If the
-   remote content is unchanged, the edit saves through the backend (Logseq
-   `update_block`, Keep note update, SQLite task block `UpdateBlock`) and the
-   list re-resolves with the cursor kept on the same Task. Keep writes stage
-   their node changes until the sync API acknowledges them and resync after an
-   uncertain failure.
+   the live block from its backend and compares it with the block loaded when
+   the TUI last loaded data. The comparison covers the raw content, the
+   relevant marker, native properties and the target identity (source, page,
+   parent path and block UUID), so a checkbox-only Keep change, a Logseq DB
+   Status/property change or a moved block is a conflict even when the text is
+   identical. If any of them changed remotely, or the block vanished, the save
+   is blocked and a scrollable conflict
+   view describes the situation. When the target still exists, `o` overwrites
+   with the drafted content, but it first rechecks the version shown in the
+   conflict; if the block moved, vanished or changed again, the draft is kept
+   and the conflict is refreshed instead of writing. When the target is
+   missing, overwrite is unavailable in keys, footer and help. `r` reloads and
+   discards the draft, `e` re-edits, `esc` discards. If the remote block is
+   unchanged, the edit saves through the backend (Logseq `update_block`, Keep
+   note update, SQLite task block `UpdateBlock` transaction) and the list
+   re-resolves with the cursor kept on the same Task. SQLite conditional
+   updates are atomic (`UPDATE ... WHERE id = ? AND content = ?` in a
+   transaction); adapters without a backend-side atomic precondition retain a
+   residual race where a second writer can change the block between the
+   recheck and the write (last write wins). Keep writes stage their node
+   changes until the sync API acknowledges them and resync after an uncertain
+   failure.
 5. A blocked edit stays in the TUI with the issues listed: `e` re-edits,
    `t` fixes `time-map::` from a dropdown of resolved slugs when a
    `unknown-time-map` issue is present (`(default)` clears the line), `esc`
@@ -190,10 +202,15 @@ selected Task `DONE` on the backend and reloads; the completed Task drops out
 of the Task list because `DONE` blocks are not scheduled. The block's full
 content is preserved except for the leading marker (or a `DONE ` prefix is
 added when the backend carries the marker out of band, as Keep checkboxes do).
-The stale-write guard compares the remote block with the loaded content first;
-if it changed or disappeared, completion is blocked by the conflict view (`o`
-completes anyway, `r` reloads and cancels the action, `esc` aborts; the
-overwrite option is hidden when the block is gone). Success shows
+The stale-write guard compares the loaded and live block versions (content,
+marker, native properties and target identity) first; if any changed or the
+block disappeared, completion is blocked by the conflict view (`o` completes
+anyway after rechecking the conflict version, `r` reloads and cancels the
+action, `esc` aborts). A moved, vanished or changed-again target keeps the
+pending completion and refreshes the conflict; the overwrite option is hidden
+in keys, footer and help when the block is gone. SQLite applies the write
+conditionally inside a transaction; other adapters recheck then write and keep
+the residual last-write-wins race described under Edit. Success shows
 `Completed "<title>".`; a backend failure keeps the Task visible and reports it
 in the status line. It never touches the calendar or the store.
 
@@ -201,9 +218,13 @@ in the status line. It never touches the calendar or the store.
 
 `d` asks for confirmation (`y` deletes, `esc`/`n` cancels), then removes the
 block and its descendants from its backend through `DeleteBlock` and reloads.
-The same stale-write guard runs first, using the same conflict view (`o`
-deletes anyway, `r` reloads and cancels the action, `esc` aborts; the overwrite
-option is hidden when the block is gone). Success shows `Deleted "<title>".`;
+The same stale-write guard runs first, using the same conflict view and
+recheck-on-override rules (`o` deletes anyway after rechecking the version
+shown, `r` reloads and cancels the action, `esc` aborts; the overwrite option
+is hidden in keys, footer and help when the block is gone). SQLite applies the
+delete conditionally inside a transaction; adapters without an atomic
+precondition keep the residual last-write-wins race described under Edit.
+Success shows `Deleted "<title>".`;
 failure keeps the Task visible with the error in the status line. Deleting a
 block can leave other blocks' `depends::` references dangling or orphan its
 calendar binding, exactly as deleting it in the backend application would;

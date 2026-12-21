@@ -342,6 +342,11 @@ func (m Model) conflictBody() string {
 			sb.WriteString(Highlight(m.conflictRemote, m.th))
 		}
 	}
+	if !m.conflictMissing && m.conflictHasVersion {
+		if notes := conflictVersionNotes(m.conflictLoadedVersion, m.conflictRemoteVersion); len(notes) > 0 {
+			sb.WriteString("\n" + m.st.dim.Render("Remote details: "+strings.Join(notes, "; ")))
+		}
+	}
 	return strings.TrimRight(sb.String(), "\n")
 }
 
@@ -360,6 +365,9 @@ func (m Model) viewConflict() string {
 	width := m.lineWidth()
 	title := "Remote content changed — save blocked"
 	hints := "o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard"
+	if m.conflictMissing {
+		hints = "r: reload/discard  e: re-edit  esc: discard"
+	}
 	switch m.conflictAction {
 	case actionComplete:
 		title = "Remote content changed — complete blocked"
@@ -571,8 +579,10 @@ func (m Model) helpContent() (string, []string) {
 		title = "Help — Remote content changed"
 		switch m.conflictAction {
 		case actionComplete:
+			if !m.conflictMissing {
+				lines = append(lines, "o: complete anyway")
+			}
 			lines = append(lines,
-				"o: complete anyway",
 				"r: reload/discard",
 				"esc: cancel",
 				"up/down/j/k: scroll",
@@ -581,8 +591,10 @@ func (m Model) helpContent() (string, []string) {
 				"q/ctrl+c: quit",
 			)
 		case actionDelete:
+			if !m.conflictMissing {
+				lines = append(lines, "o: delete anyway")
+			}
 			lines = append(lines,
-				"o: delete anyway",
 				"r: reload/discard",
 				"esc: cancel",
 				"up/down/j/k: scroll",
@@ -591,8 +603,10 @@ func (m Model) helpContent() (string, []string) {
 				"q/ctrl+c: quit",
 			)
 		default:
+			if !m.conflictMissing {
+				lines = append(lines, "o: overwrite with draft")
+			}
 			lines = append(lines,
-				"o: overwrite with draft",
 				"r: reload/discard",
 				"e: re-edit in $EDITOR",
 				"esc: discard",

@@ -16,6 +16,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 )
 
 // Page is one page of the source: a named group of blocks. For Logseq it
@@ -94,6 +95,26 @@ type Client interface {
 	// SetBlockProperty sets one block property (e.g. default:: true).
 	SetBlockProperty(ctx context.Context, uuid, key string, value any) error
 }
+
+// ConditionalWriter is optionally implemented by clients whose backend can
+// apply an update or delete only while the block still holds the expected raw
+// content, atomically with the write. The TUI rechecks the block before every
+// save, completion, delete and override; on adapters that do not implement
+// ConditionalWriter, a second writer changing the block between that recheck
+// and the write can still be overwritten (a residual last-write-wins race).
+type ConditionalWriter interface {
+	// UpdateBlockIfUnchanged replaces a block's content only when its stored
+	// content still equals expectedContent.
+	UpdateBlockIfUnchanged(ctx context.Context, uuid, content, expectedContent string) error
+	// DeleteBlockIfUnchanged removes a block and its descendants only when
+	// its stored content still equals expectedContent.
+	DeleteBlockIfUnchanged(ctx context.Context, uuid, expectedContent string) error
+}
+
+// ErrWriteConflict reports that a conditional write did not apply because the
+// block was missing or its stored content no longer matched the expected
+// content.
+var ErrWriteConflict = errors.New("graph: block write conflict")
 
 // Refresher is optionally implemented by clients that cache remote state.
 // Refresh reloads the client's cache from the source once, before a TUI

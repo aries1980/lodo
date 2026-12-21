@@ -112,7 +112,14 @@ The explicit write contract is the same as every backend:
   `UpdateBlock`; nothing is written on validation failure. `c` completes a
   Task by updating its marker to `DONE`, and confirmed `d` deletes the block
   and its descendants through `DeleteBlock` (which cascades through the
-  schema's `parent_id` foreign key).
+  schema's `parent_id` foreign key). TUI saves, completions and deletes use
+  `UpdateBlockIfUnchanged`/`DeleteBlockIfUnchanged`, which run a conditional
+  `UPDATE`/`DELETE` on `(id, content)` inside a transaction. If another writer
+  changed or removed the row after the TUI's recheck, the write affects zero
+  rows and returns `graph.ErrWriteConflict`; the TUI keeps the draft and
+  refreshes the conflict instead of overwriting. Other task adapters without a
+  backend-side atomic precondition retain the residual last-write-wins race
+  between recheck and write.
 
 ## Commands
 

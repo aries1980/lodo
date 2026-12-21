@@ -45,13 +45,20 @@ write wins, as it does between two Logseq windows.
 ## Addendum: stale-write confirmation
 
 Last-write-wins now requires explicit confirmation for TUI edits and time-map
-fix saves. Before writing an edited block, the TUI fetches the current block
-content from its backend and compares it with the content loaded when the TUI
-last loaded data. If the remote content changed (or the block disappeared), the
-save is blocked; the user must explicitly choose to overwrite with the drafted
-content, reload and discard the draft, or re-edit. Unchanged remote content
-saves directly with no extra confirmation, and new-task creation is unaffected
-because it has no existing block to compare.
+fix saves. Before writing an edited block, the TUI fetches the live block from
+its backend (after refreshing the source) and compares its raw content, marker,
+native properties and target identity with the version loaded when the TUI
+last loaded data. If any of them changed, or the block disappeared, the save
+is blocked; the user must explicitly choose to overwrite with the drafted
+content, reload and discard the draft, or re-edit. The overwrite action is
+unavailable when the target is missing and rechecks the version shown in the
+conflict before writing; if the target moved, vanished or changed again, the
+draft is kept and the conflict refreshes. Unchanged remote content saves
+directly with no extra confirmation, and new-task creation is unaffected
+because it has no existing block to compare. SQLite applies updates and
+deletes conditionally in a transaction; adapters without an atomic
+precondition retain a residual last-write-wins race between the recheck and
+the write.
 
 ## Addendum: completing and deleting Tasks
 

@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aries1980/lodo/internal/graph"
-	"github.com/aries1980/lodo/internal/run"
 )
 
 type editorRequest struct {
@@ -26,11 +25,12 @@ type editorRequest struct {
 type editorFunc func(editorRequest) (string, tea.Cmd)
 
 type ioOps struct {
-	editor      editorFunc
-	fetchBlock  func(context.Context, Data, string) (string, bool, error)
-	saveEdited  func(context.Context, Data, string, string) tea.Cmd
-	saveNew     func(context.Context, Data, string, string, bool, string) tea.Cmd
-	deleteBlock func(context.Context, Data, string) error
+	editor       editorFunc
+	fetchBlock   func(context.Context, Data, string) (string, bool, error)
+	fetchVersion func(context.Context, Data, string) (blockVersion, bool, error)
+	saveEdited   func(context.Context, Data, string, string) tea.Cmd
+	saveNew      func(context.Context, Data, string, string, bool, string) tea.Cmd
+	deleteBlock  func(context.Context, Data, string) error
 }
 
 func defaultIOOps() ioOps {
@@ -38,10 +38,10 @@ func defaultIOOps() ioOps {
 		editor: func(req editorRequest) (string, tea.Cmd) {
 			return editorCmdFor(req)
 		},
-		fetchBlock:  fetchBlockContent,
-		saveEdited:  saveCmd,
-		saveNew:     newItemSaveCmd,
-		deleteBlock: deleteBlockFromSource,
+		fetchVersion: fetchBlockVersion,
+		saveEdited:   saveCmd,
+		saveNew:      newItemSaveCmd,
+		deleteBlock:  deleteBlockFromSource,
 	}
 }
 
@@ -89,46 +89,11 @@ func (m Model) WithEditor(fn EditorFunc) Model {
 }
 
 func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool, error) {
-	graphName := data.GraphOf[id]
-	var source run.Source
-	found := false
-	for _, s := range data.Sources {
-		if s.Name == graphName {
-			source = s
-			found = true
-			break
-		}
-	}
-	if !found || source.Client == nil {
-		return "", false, fmt.Errorf("no task source for graph %q", graphName)
-	}
-	if err := graph.Refresh(ctx, source.Client); err != nil {
-		return "", false, err
-	}
-	pageName := data.PageOf[id]
-	pageUUID := ""
-	if input, ok := data.Inputs[graphName]; ok {
-		for _, p := range input.Pages {
-			if p != nil && p.Name == pageName {
-				pageUUID = p.UUID
-				break
-			}
-		}
-	}
-	tree, err := source.Client.Tree(ctx, pageUUID, pageName)
+	v, found, err := fetchBlockVersion(ctx, data, id)
 	if err != nil {
 		return "", false, err
 	}
-	var content string
-	foundBlock := false
-	_ = graph.Walk(tree, func(b *graph.Block) error {
-		if b.UUID == id {
-			content = b.Content
-			foundBlock = true
-		}
-		return nil
-	})
-	return content, foundBlock, nil
+	return v.Content, found, nil
 }
 
 func newTaskHintLines(target string, timeMaps []string) string {
@@ -271,7 +236,14 @@ func saveCmd(ctx context.Context, data Data, id, content string) tea.Cmd {
 		if !found || source.Client == nil {
 			return saveFinishedMsg{id: id, content: content, err: fmt.Errorf("no task source for graph %q", graphName)}
 		}
-		if err := source.Client.UpdateBlock(ctx, id, stripHintLines(content)); err != nil {
+		updated := stripHintLines(content)
+		var err error
+		if conditional, ok := source.Client.(graph.ConditionalWriter); ok && data.Blocks[id] != nil {
+			err = conditional.UpdateBlockIfUnchanged(ctx, id, updated, data.Blocks[id].Content)
+		} else {
+			err = source.Client.UpdateBlock(ctx, id, updated)
+		}
+		if err != nil {
 			outcome, outID, step := classifySaveError(err, id)
 			if outID == "" {
 				outID = id

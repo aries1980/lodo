@@ -222,12 +222,11 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "o":
+			if m.conflictMissing {
+				return m, nil
+			}
 			if m.conflictAction == actionNone {
-				m.clearConflict()
-				m.issues = nil
-				m.state = stateSaving
-				m.setTransientStatus("saving…")
-				return m, m.ops.saveEdited(m.ctx, m.data, m.selectedID, m.editedContent)
+				return m.beginOverrideEdit()
 			}
 			return m.overwriteActionConflict()
 		case "r":

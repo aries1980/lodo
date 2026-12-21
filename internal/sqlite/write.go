@@ -92,6 +92,43 @@ func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
 	return nil
 }
 
+// UpdateBlockIfUnchanged replaces a block's content only when the stored
+// content still equals expectedContent. The check and write run in one
+// transaction, so a concurrent writer cannot be overwritten between them.
+func (c *Client) UpdateBlockIfUnchanged(ctx context.Context, uuid, content, expectedContent string) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: update block %s: %w", uuid, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE blocks SET content = ? WHERE id = ? AND content = ?`,
+		content, uuid, expectedContent,
+	)
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: update block %s: %w", uuid, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: update block %s: %w", uuid, err)
+	}
+	if n == 0 {
+		var exists int
+		queryErr := tx.QueryRowContext(ctx, `SELECT 1 FROM blocks WHERE id = ?`, uuid).Scan(&exists)
+		if errors.Is(queryErr, sql.ErrNoRows) {
+			return fmt.Errorf("sqlite tasks: update block %s: %w: block not found", uuid, graph.ErrWriteConflict)
+		}
+		if queryErr != nil {
+			return fmt.Errorf("sqlite tasks: update block %s: %w", uuid, queryErr)
+		}
+		return fmt.Errorf("sqlite tasks: update block %s: %w: content changed", uuid, graph.ErrWriteConflict)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite tasks: update block %s: %w", uuid, err)
+	}
+	return nil
+}
+
 // DeleteBlock removes one block and, through the schema cascade, its
 // descendants.
 func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
@@ -105,6 +142,43 @@ func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
 	}
 	if n == 0 {
 		return fmt.Errorf("sqlite tasks: delete block %s: block not found", uuid)
+	}
+	return nil
+}
+
+// DeleteBlockIfUnchanged removes one block and its descendants only when the
+// stored content still equals expectedContent. The check and delete run in one
+// transaction, so a concurrent writer cannot be overwritten between them.
+func (c *Client) DeleteBlockIfUnchanged(ctx context.Context, uuid, expectedContent string) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM blocks WHERE id = ? AND content = ?`,
+		uuid, expectedContent,
+	)
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, err)
+	}
+	if n == 0 {
+		var exists int
+		queryErr := tx.QueryRowContext(ctx, `SELECT 1 FROM blocks WHERE id = ?`, uuid).Scan(&exists)
+		if errors.Is(queryErr, sql.ErrNoRows) {
+			return fmt.Errorf("sqlite tasks: delete block %s: %w: block not found", uuid, graph.ErrWriteConflict)
+		}
+		if queryErr != nil {
+			return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, queryErr)
+		}
+		return fmt.Errorf("sqlite tasks: delete block %s: %w: content changed", uuid, graph.ErrWriteConflict)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite tasks: delete block %s: %w", uuid, err)
 	}
 	return nil
 }

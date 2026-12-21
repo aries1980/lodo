@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/model"
 )
 
@@ -71,13 +72,16 @@ type taskActionMsg struct {
 }
 
 type actionStaleMsg struct {
-	id        string
-	action    taskAction
-	text      string
-	loaded    string
-	remote    string
-	found     bool
-	completed string
+	id            string
+	action        taskAction
+	text          string
+	loaded        string
+	remote        string
+	found         bool
+	completed     string
+	loadedVersion blockVersion
+	remoteVersion blockVersion
+	hasVersion    bool
 }
 
 func hasMarkerPrefix(line, marker string) bool {
@@ -119,6 +123,9 @@ func deleteBlockFromSource(ctx context.Context, data Data, id string) error {
 	source, found := findSource(data, graphName)
 	if !found || source.Client == nil {
 		return fmt.Errorf("no task source for graph %q", graphName)
+	}
+	if conditional, ok := source.Client.(graph.ConditionalWriter); ok && data.Blocks[id] != nil {
+		return conditional.DeleteBlockIfUnchanged(ctx, id, data.Blocks[id].Content)
 	}
 	return source.Client.DeleteBlock(ctx, id)
 }
@@ -257,22 +264,23 @@ func (m *Model) guardedCompleteCmd(id, loaded, completed string) tea.Cmd {
 	ctx := m.ctx
 	data := m.data
 	ops := m.ops
-	fetch := m.ops.fetchBlock
 	text := m.actionText
+	expected := loadedBlockVersion(data, id)
+	expected.Content = loaded
 	return func() tea.Msg {
-		if fetch != nil {
-			current, found, err := fetch(ctx, data, id)
-			if err != nil {
-				return taskActionMsg{id: id, action: actionComplete, text: text, err: err}
-			}
-			if !found || current != loaded {
-				return actionStaleMsg{
-					id: id, action: actionComplete, text: text, loaded: loaded,
-					remote: current, found: found, completed: completed,
-				}
+		current, found, err := m.fetchCurrentVersion(ctx, data, id)
+		if err != nil {
+			return taskActionMsg{id: id, action: actionComplete, text: text, err: err}
+		}
+		if !found || !versionEqual(current, expected) {
+			return actionStaleMsg{
+				id: id, action: actionComplete, text: text, loaded: expected.Content,
+				remote: current.Content, found: found, completed: completed,
+				loadedVersion: expected, remoteVersion: current, hasVersion: true,
 			}
 		}
-		return completeTaskCmd(ctx, data, ops, id, completed, text)()
+		msg := completeTaskCmd(ctx, dataWithExpectedBlock(data, id, expected), ops, id, completed, text)()
+		return m.refreshActionWriteConflict(ctx, data, id, actionComplete, text, completed, expected, msg)
 	}
 }
 
@@ -280,22 +288,69 @@ func (m *Model) guardedDeleteCmd(id, loaded string) tea.Cmd {
 	ctx := m.ctx
 	data := m.data
 	ops := m.ops
-	fetch := m.ops.fetchBlock
 	text := m.actionText
+	expected := loadedBlockVersion(data, id)
+	expected.Content = loaded
 	return func() tea.Msg {
-		if fetch != nil {
-			current, found, err := fetch(ctx, data, id)
-			if err != nil {
-				return taskActionMsg{id: id, action: actionDelete, text: text, err: err}
-			}
-			if !found || current != loaded {
-				return actionStaleMsg{
-					id: id, action: actionDelete, text: text, loaded: loaded,
-					remote: current, found: found,
-				}
+		current, found, err := m.fetchCurrentVersion(ctx, data, id)
+		if err != nil {
+			return taskActionMsg{id: id, action: actionDelete, text: text, err: err}
+		}
+		if !found || !versionEqual(current, expected) {
+			return actionStaleMsg{
+				id: id, action: actionDelete, text: text, loaded: expected.Content,
+				remote: current.Content, found: found,
+				loadedVersion: expected, remoteVersion: current, hasVersion: true,
 			}
 		}
-		return deleteTaskCmd(ctx, data, ops, id, text)()
+		msg := deleteTaskCmd(ctx, dataWithExpectedBlock(data, id, expected), ops, id, text)()
+		return m.refreshActionWriteConflict(ctx, data, id, actionDelete, text, "", expected, msg)
+	}
+}
+
+func (m *Model) refreshActionWriteConflict(ctx context.Context, data Data, id string, action taskAction, text, completed string, expected blockVersion, msg tea.Msg) tea.Msg {
+	result, ok := msg.(taskActionMsg)
+	if !ok || result.err == nil || !errors.Is(result.err, graph.ErrWriteConflict) {
+		return msg
+	}
+	current, found, err := m.fetchCurrentVersion(ctx, data, id)
+	if err != nil {
+		return msg
+	}
+	return actionStaleMsg{
+		id: id, action: action, text: text, loaded: expected.Content,
+		remote: current.Content, found: found, completed: completed,
+		loadedVersion: expected, remoteVersion: current, hasVersion: true,
+	}
+}
+
+func (m *Model) overrideActionCmd(action taskAction, id, text, completed string, expected blockVersion) tea.Cmd {
+	ctx := m.ctx
+	data := m.data
+	ops := m.ops
+	return func() tea.Msg {
+		current, found, err := m.fetchCurrentVersion(ctx, data, id)
+		if err != nil {
+			return taskActionMsg{id: id, action: action, text: text, err: err}
+		}
+		if !found || !versionEqual(current, expected) {
+			return actionStaleMsg{
+				id: id, action: action, text: text, loaded: expected.Content,
+				remote: current.Content, found: found, completed: completed,
+				loadedVersion: expected, remoteVersion: current, hasVersion: true,
+			}
+		}
+		writeData := dataWithExpectedBlock(data, id, expected)
+		var msg tea.Msg
+		switch action {
+		case actionComplete:
+			msg = completeTaskCmd(ctx, writeData, ops, id, completed, text)()
+		case actionDelete:
+			msg = deleteTaskCmd(ctx, writeData, ops, id, text)()
+		default:
+			return taskActionMsg{id: id, action: action, text: text, err: fmt.Errorf("unsupported action %d", action)}
+		}
+		return m.refreshActionWriteConflict(ctx, data, id, action, text, completed, expected, msg)
 	}
 }
 
@@ -307,19 +362,19 @@ func (m *Model) overwriteActionConflict() (tea.Model, tea.Cmd) {
 	id := m.selectedID
 	text := m.actionText
 	completed := m.actionContent
+	expected := m.conflictVersion()
 	m.clearConflict()
 	m.state = stateSaving
 	switch action {
 	case actionComplete:
 		m.setTransientStatus("completing…")
-		return *m, completeTaskCmd(m.ctx, m.data, m.ops, id, completed, text)
 	case actionDelete:
 		m.setTransientStatus("deleting…")
-		return *m, deleteTaskCmd(m.ctx, m.data, m.ops, id, text)
 	default:
-		m.state = stateList
+		m.state = stateConflict
 		return *m, nil
 	}
+	return *m, m.overrideActionCmd(action, id, text, completed, expected)
 }
 
 func (m *Model) reloadActionConflict() (tea.Model, tea.Cmd) {
@@ -373,6 +428,17 @@ func (m Model) handleActionStale(msg actionStaleMsg) (tea.Model, tea.Cmd) {
 	m.actionContent = msg.completed
 	m.conflictLoaded = msg.loaded
 	m.conflictRemote = msg.remote
+	loadedVersion := msg.loadedVersion
+	remoteVersion := msg.remoteVersion
+	if !msg.hasVersion {
+		loadedVersion = loadedBlockVersion(m.data, msg.id)
+		loadedVersion.Content = msg.loaded
+		remoteVersion = loadedVersion
+		remoteVersion.Content = msg.remote
+	}
+	m.conflictLoadedVersion = loadedVersion
+	m.conflictRemoteVersion = remoteVersion
+	m.conflictHasVersion = true
 	m.conflictMissing = !msg.found
 	m.conflictAction = msg.action
 	m.editedContent = ""

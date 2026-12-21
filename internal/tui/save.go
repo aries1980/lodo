@@ -69,21 +69,68 @@ func (m *Model) prepareSaveDetailed(content string) (tea.Cmd, []resolve.Issue, [
 func (m Model) guardedEditSaveCmd(content string) tea.Cmd {
 	id := m.selectedID
 	data := m.data
-	loaded := m.rawContent(id)
-	fetch := m.ops.fetchBlock
-	save := m.ops.saveEdited
+	expected := loadedBlockVersion(data, id)
+	return m.guardedEditSaveCmdExpecting(id, data, content, expected)
+}
+
+func (m Model) guardedEditSaveCmdExpecting(id string, data Data, content string, expected blockVersion) tea.Cmd {
 	ctx := m.ctx
 	return func() tea.Msg {
-		if fetch != nil {
-			current, found, err := fetch(ctx, data, id)
-			if err != nil {
-				return saveFinishedMsg{id: id, content: content, err: err}
-			}
-			if !found || current != loaded {
-				return staleWriteMsg{id: id, content: content, loaded: loaded, remote: current, found: found}
+		current, found, err := m.fetchCurrentVersion(ctx, data, id)
+		if err != nil {
+			return saveFinishedMsg{id: id, content: content, err: err}
+		}
+		if !found || !versionEqual(current, expected) {
+			return staleWriteMsg{
+				id: id, content: content, loaded: expected.Content, remote: current.Content,
+				found: found, loadedVersion: expected, remoteVersion: current, hasVersion: true,
 			}
 		}
-		return save(ctx, data, id, content)()
+		msg := m.ops.saveEdited(ctx, dataWithExpectedBlock(data, id, expected), id, content)()
+		return m.refreshEditWriteConflict(ctx, data, id, content, expected, msg)
+	}
+}
+
+func (m Model) refreshEditWriteConflict(ctx context.Context, data Data, id, content string, expected blockVersion, msg tea.Msg) tea.Msg {
+	result, ok := msg.(saveFinishedMsg)
+	if !ok || result.err == nil || !errors.Is(result.err, graph.ErrWriteConflict) {
+		return msg
+	}
+	current, found, err := m.fetchCurrentVersion(ctx, data, id)
+	if err != nil {
+		return msg
+	}
+	return staleWriteMsg{
+		id: id, content: content, loaded: expected.Content, remote: current.Content,
+		found: found, loadedVersion: expected, remoteVersion: current, hasVersion: true,
+	}
+}
+
+func (m *Model) beginOverrideEdit() (tea.Model, tea.Cmd) {
+	if m.conflictMissing {
+		return *m, nil
+	}
+	id := m.selectedID
+	content := m.editedContent
+	expected := m.conflictVersion()
+	m.clearConflict()
+	m.state = stateSaving
+	m.setTransientStatus("saving…")
+	ctx := m.ctx
+	data := m.data
+	return *m, func() tea.Msg {
+		current, found, err := m.fetchCurrentVersion(ctx, data, id)
+		if err != nil {
+			return saveFinishedMsg{id: id, content: content, err: err}
+		}
+		if !found || !versionEqual(current, expected) {
+			return staleWriteMsg{
+				id: id, content: content, loaded: expected.Content, remote: current.Content,
+				found: found, loadedVersion: expected, remoteVersion: current, hasVersion: true,
+			}
+		}
+		msg := m.ops.saveEdited(ctx, dataWithExpectedBlock(data, id, expected), id, content)()
+		return m.refreshEditWriteConflict(ctx, data, id, content, expected, msg)
 	}
 }
 
@@ -92,6 +139,9 @@ func (m *Model) clearConflict() {
 	m.conflictLoaded = ""
 	m.conflictMissing = false
 	m.conflictAction = actionNone
+	m.conflictLoadedVersion = blockVersion{}
+	m.conflictRemoteVersion = blockVersion{}
+	m.conflictHasVersion = false
 }
 
 func classifySaveError(err error, fallbackID string) (saveOutcome, string, string) {
@@ -678,6 +728,14 @@ func (m *Model) dismissRecovery() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleStaleWrite(msg staleWriteMsg) (tea.Model, tea.Cmd) {
+	loadedVersion := msg.loadedVersion
+	remoteVersion := msg.remoteVersion
+	if !msg.hasVersion {
+		loadedVersion = loadedBlockVersion(m.data, msg.id)
+		loadedVersion.Content = msg.loaded
+		remoteVersion = loadedVersion
+		remoteVersion.Content = msg.remote
+	}
 	m.state = stateConflict
 	m.selectedID = msg.id
 	m.editedContent = msg.content
@@ -685,6 +743,9 @@ func (m Model) handleStaleWrite(msg staleWriteMsg) (tea.Model, tea.Cmd) {
 	m.conflictRemote = msg.remote
 	m.conflictMissing = !msg.found
 	m.conflictAction = actionNone
+	m.conflictLoadedVersion = loadedVersion
+	m.conflictRemoteVersion = remoteVersion
+	m.conflictHasVersion = true
 	m.issues = nil
 	m.setPersistentStatus("remote content changed; save blocked")
 	m.prepareConflictViewport()

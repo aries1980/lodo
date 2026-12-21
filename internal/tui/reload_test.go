@@ -216,8 +216,8 @@ func TestStaleEditBlocksSaveAndOverwriteWritesDraft(t *testing.T) {
 	if updateCalls != 1 || savedContent != "TODO Write the note\nduration:: 45m" {
 		t.Fatalf("overwrite calls=%d content=%q", updateCalls, savedContent)
 	}
-	if fetchCalls != 1 {
-		t.Fatalf("overwrite re-ran stale fetch: fetchCalls=%d, want 1", fetchCalls)
+	if fetchCalls != 2 {
+		t.Fatalf("override recheck fetchCalls=%d, want 2", fetchCalls)
 	}
 }
 

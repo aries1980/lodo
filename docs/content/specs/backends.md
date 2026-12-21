@@ -54,6 +54,13 @@ for why the seam looks like this.
   disposable Schedule state; SQLite-only runs need no credentials file. See
   [`sqlite-backend.md`](./sqlite-backend.md).
 
+TUI stale-write guards compare content, marker, native properties and target
+identity, hide overwrite for missing targets in keys, footer and help, and
+recheck the version shown before overriding, preserving the draft and
+refreshing the conflict if it moved or changed again. SQLite writes apply an
+atomic conditional transaction; adapters without a backend-side atomic
+precondition keep the residual last-write-wins race between recheck and write.
+
 Backends mix freely: `logseq.graphs`, `keep.sources`, and `sqlite.sources`
 merge into one run, ordered Logseq-first, then Keep, then SQLite. Canonical
 Time Maps still come from the first source; cross-source dependencies and
