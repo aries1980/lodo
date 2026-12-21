@@ -223,13 +223,15 @@ func toRaw(t *testing.T, v any) map[string]json.RawMessage {
 func newTestClient(t *testing.T, fk *fakeKeep, label string) *Client {
 	t.Helper()
 	srv := httptest.NewTestServer(t, fk)
+	srv.Start()
 	c, err := NewClient(Options{
-		Email:       "me@gmail.com",
-		MasterToken: "master-token",
-		BaseURL:     srv.URL + "/v1",
-		AuthURL:     srv.URL + "/auth",
-		Label:       label,
-		HTTPClient:  srv.Client(),
+		Email:          "me@gmail.com",
+		MasterToken:    "master-token",
+		BaseURL:        srv.URL + "/v1",
+		AuthURL:        srv.URL + "/auth",
+		TrustedOrigins: []string{srv.URL},
+		Label:          label,
+		HTTPClient:     srv.Client(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +270,11 @@ func TestDefaultHTTPClientNegotiatesHTTP2(t *testing.T) {
 func TestAuthExchange(t *testing.T) {
 	fk := newFakeKeep()
 	srv := httptest.NewTestServer(t, fk)
-	a := newAuthClient(srv.Client(), srv.URL+"/auth", time.Now)
+	srv.Start()
+	a, err := newAuthClient(srv.Client(), srv.URL+"/auth", time.Now, []string{srv.URL})
+	if err != nil {
+		t.Fatalf("newAuthClient: %v", err)
+	}
 	master, err := a.ExchangeToken(context.Background(), "me@gmail.com", "oauth-cookie", DeviceID("me@gmail.com"))
 	if err != nil || master != "master-token" {
 		t.Fatalf("ExchangeToken = %q, %v", master, err)

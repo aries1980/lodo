@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -18,9 +17,10 @@ import (
 	"github.com/aries1980/lodo/internal/norm"
 )
 
-// MobileBase is the private mobile Keep API root. It is a constant because
-// the protocol only exists there; tests override BaseURL explicitly.
-const MobileBase = "https://www.googleapis.com/notes/v1"
+// MobileBase is the private mobile Keep API root, bound to Google's API
+// origin. Custom endpoints require explicit trust and still refuse downgrade
+// redirects.
+const MobileBase = keep.ProductionSyncOrigin + "/notes/v1"
 
 // DefaultTimeout bounds one API call, like the other adapters.
 const DefaultTimeout = 30 * time.Second
@@ -31,14 +31,15 @@ const readLimit = 64 << 20
 
 // Options configures one personal Keep client.
 type Options struct {
-	Email        string
-	MasterToken  string
-	BaseURL      string
-	AuthURL      string
-	Label        string
-	TimeMapsPage string
-	HTTPClient   *http.Client
-	Now          func() time.Time
+	Email          string
+	MasterToken    string
+	BaseURL        string
+	AuthURL        string
+	TrustedOrigins []string
+	Label          string
+	TimeMapsPage   string
+	HTTPClient     *http.Client
+	Now            func() time.Time
 }
 
 // Client is one personal-account Keep adapter. It holds the synced node
@@ -81,9 +82,8 @@ func NewClient(opts Options) (*Client, error) {
 	if base == "" {
 		base = MobileBase
 	}
-	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("keep personal: base %q: must be an absolute http(s) URL", base)
+	if _, err := keep.ValidateEndpoint(base, keep.ProductionSyncOrigin, opts.TrustedOrigins); err != nil {
+		return nil, fmt.Errorf("keep personal: base %q: %w", base, err)
 	}
 	hc := opts.HTTPClient
 	if hc == nil {
@@ -92,6 +92,10 @@ func NewClient(opts Options) (*Client, error) {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
+	}
+	auth, err := newAuthClient(hc, opts.AuthURL, now, opts.TrustedOrigins)
+	if err != nil {
+		return nil, fmt.Errorf("keep personal: %w", err)
 	}
 	deviceID := DeviceIDOf(email)
 	timeMapsPage := strings.TrimSpace(opts.TimeMapsPage)
@@ -105,8 +109,8 @@ func NewClient(opts Options) (*Client, error) {
 		baseURL:      strings.TrimRight(base, "/"),
 		label:        strings.TrimSpace(opts.Label),
 		timeMapsPage: timeMapsPage,
-		http:         hc,
-		auth:         newAuthClient(hc, opts.AuthURL, now),
+		http:         keep.GuardRedirects(hc),
+		auth:         auth,
 		now:          now,
 		session:      fmt.Sprintf("s--%d--%d", now().UnixMilli(), newSort()),
 		nodes:        map[string]*node{},

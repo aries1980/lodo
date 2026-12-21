@@ -25,6 +25,14 @@ mapping. The mobile protocol can, including writes.
 - A master token is account-wide and must be treated like a password.
   Revocation is on the Google account permissions page; the fix is to run
   `lodo auth keep` again.
+- Auth and sync are bound to Google's production origins unless a custom
+  endpoint origin is explicitly trusted outside the supplied config, in
+  `credentials.json` (`keep.trusted_origins`) or the equivalent
+  `LODO_KEEP_TRUSTED_ORIGINS` environment variable. Effective overrides from
+  the config file and environment are validated alike; remote custom
+  endpoints require HTTPS and plain HTTP stays on loopback for local tests.
+- Redirects are same-origin only: cross-origin redirects and HTTPS-to-HTTP
+  downgrades fail before any credential is sent to the redirected target.
 
 ## Sync and identifiers
 

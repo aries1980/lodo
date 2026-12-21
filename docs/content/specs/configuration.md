@@ -40,8 +40,8 @@ logseq:
   flavour: auto               # auto (default) | file (OG) | db (DB 2.x)
 
 keep:                         # Google Keep backends (keep-integration.md); omit when unused
-  # sync_url: ""              # optional test/proxy override for the mobile API root
-  # auth_url: ""              # optional test/proxy override for the token exchange
+  # sync_url: ""              # test/local proxy override; origin must be trusted in credentials
+  # auth_url: ""              # token-exchange override; origin must be trusted in credentials
   sources:                    # note sets to merge, in priority order after logseq.graphs
     - name: personal
       backend: keep-personal  # keep-personal (personal @gmail.com) | keep-workspace (not usable yet)
@@ -115,13 +115,23 @@ tui:
 - **`keep.sync_url`** — an optional override for the mobile Keep API root
   (`keep-personal` only), used by tests and local proxies. Empty means
   Google's production endpoint. Machine-bound, so file (or
-  `LODO_KEEP_SYNC_URL`) rather than a flag. The Workspace backend ignores
-  it.
+  `LODO_KEEP_SYNC_URL`) rather than a flag. The effective value from the
+  file or environment must be an absolute URL using HTTPS, or plain HTTP on
+  loopback for local tests, and its origin must be Google's production
+  endpoint or an origin explicitly trusted outside this config file via
+  `keep.trusted_origins` in `credentials.json` or
+  `LODO_KEEP_TRUSTED_ORIGINS`. The Workspace backend ignores it.
 - **`keep.auth_url`** — an optional override for the Play auth endpoint
   that exchanges a master token for an OAuth token (`keep-personal` only),
   used with `sync_url` by tests and local proxies. Empty means Google's
   production endpoint. Machine-bound, so file (or `LODO_KEEP_AUTH_URL`)
-  rather than a flag.
+  rather than a flag. It follows the same HTTPS/loopback URL validation and
+  explicit trusted-origin requirement as `sync_url`; a config file alone
+  cannot authorize a custom origin to receive credentials.
+- **Keep redirects** — auth and sync clients accept same-origin redirects
+  only. Cross-origin redirects and HTTPS-to-HTTP downgrades are refused
+  before the next request is sent, so credentials never reach the new
+  target.
 - **`sqlite.sources`** — local task databases to merge, in priority order
   after the Logseq graphs and Keep sources ([`sqlite-backend.md`](./sqlite-backend.md)).
   Each entry needs `name` (source slug, unique across graphs, Keep sources and
@@ -223,6 +233,7 @@ Per-source Keep master tokens (`keep-personal`; one account per entry):
 ```json
 {
   "keep": {
+    "trusted_origins": ["https://keep-proxy.example"],
     "sources": {
       "personal": {
         "token": "aas_et/…",
@@ -236,6 +247,15 @@ Per-source Keep master tokens (`keep-personal`; one account per entry):
   }
 }
 ```
+
+`trusted_origins` lists origins (`scheme://host[:port]`, no path, query,
+fragment or userinfo) explicitly allowed to receive personal Keep
+credentials when `keep.sync_url` or `keep.auth_url` overrides Google's
+production endpoints. Keeping this grant in `credentials.json` (or the
+environment), not `config.yaml`, means a custom or shared config cannot
+redirect the user's default credentials to another origin. Loopback plain
+HTTP is accepted for local test transports when explicitly trusted; custom
+remote endpoints must use HTTPS.
 
 Resolution per source: `LODO_KEEP_TOKEN_<SOURCE>` wins (e.g.
 `LODO_KEEP_TOKEN_PERSONAL`), then the per-source file entry
@@ -266,6 +286,7 @@ ignored.
 | `LODO_KEEP_EMAIL_<SOURCE>` | `keep.sources.<name>.email` |
 | `LODO_KEEP_SYNC_URL` | `keep.sync_url` |
 | `LODO_KEEP_AUTH_URL` | `keep.auth_url` |
+| `LODO_KEEP_TRUSTED_ORIGINS` | `keep.trusted_origins` (comma-separated origins) |
 | `LODO_GOOGLE_CLIENT_ID` | `google.client_id` |
 | `LODO_GOOGLE_CLIENT_SECRET` | `google.client_secret` |
 | `LODO_GOOGLE_REFRESH_TOKEN` | `google.refresh_token` |

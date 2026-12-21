@@ -23,9 +23,9 @@ import (
 	"github.com/aries1980/lodo/internal/norm"
 )
 
-// KeepBase is the official Keep API root. Production points at Google;
-// tests point it at an httptest fake.
-const KeepBase = "https://keep.googleapis.com"
+// KeepBase is the official Keep API root, bound to Google's Keep origin.
+// Production points at Google; tests point it at an httptest fake.
+const KeepBase = keep.ProductionWorkspaceOrigin
 
 // DefaultTimeout bounds one API call, like the other adapters: a call
 // that sits for half a minute has stopped answering.
@@ -59,13 +59,13 @@ func NewClient(hc *http.Client, base, label string) (*Client, error) {
 	if strings.TrimSpace(base) == "" {
 		base = KeepBase
 	}
-	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("keep client: base %q: must be an absolute http(s) URL", base)
+	if err := keep.ValidateEndpointURL(base); err != nil {
+		return nil, fmt.Errorf("keep client: base %q: %w", base, err)
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
 	}
+	hc = keep.GuardRedirects(hc)
 	return &Client{hc: hc, base: strings.TrimRight(base, "/"), filter: labelFilter{label: strings.TrimSpace(label)}}, nil
 }
 

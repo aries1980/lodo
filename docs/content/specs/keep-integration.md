@@ -318,8 +318,14 @@ keep:
       # default_time_map: deep-work
 ```
 
-`sync_url` is not required: the client talks to Google's production
-mobile endpoint. Set it only for a test or local proxy.
+Unless configured for a trusted proxy, `sync_url` is not required: the
+client talks to Google's production mobile endpoint, and auth only talks to
+Google's production Play endpoint. For a test or local proxy, configure the
+override URL(s) and explicitly trust their origin(s) in `credentials.json`
+(`keep.trusted_origins`) or `LODO_KEEP_TRUSTED_ORIGINS`; a config file alone
+cannot authorize an endpoint to receive the master or OAuth token. Remote
+overrides must use HTTPS (loopback may use HTTP for local tests), and any
+cross-origin or HTTPS-to-HTTP redirect is refused.
 
 `default_time_map` is the source-level fallback for Tasks with no
 `time-map::` line of their own. It is the closest thing Keep has to a

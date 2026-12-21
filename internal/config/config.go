@@ -107,11 +107,15 @@ type GraphSource struct {
 // merged like Logseq graphs.
 type Keep struct {
 	// SyncURL optionally overrides the mobile Keep API root for tests or
-	// a local proxy. Empty means Google's production endpoint.
+	// a local proxy. Empty means Google's production endpoint. Effective
+	// values (file or environment) must be HTTPS off loopback and an
+	// explicitly trusted origin unless they match Google's production API
+	// origin.
 	SyncURL string `yaml:"sync_url"`
 	// AuthURL optionally overrides the Play auth endpoint that exchanges
 	// a master token for an OAuth token, for tests or a local proxy.
-	// Empty means Google's production endpoint.
+	// Empty means Google's production endpoint. It follows the same
+	// trusted-origin and HTTPS rules as SyncURL.
 	AuthURL string `yaml:"auth_url"`
 	// Sources lists the Keep note sets to merge, in priority order after
 	// the Logseq graphs. Empty means no Keep backend.
@@ -264,6 +268,12 @@ func validate(cfg Config) (Config, error) {
 	cfg.Logseq.Flavour = normalizeFlavour(cfg.Logseq.Flavour)
 	cfg.Keep.SyncURL = strings.TrimSpace(cfg.Keep.SyncURL)
 	cfg.Keep.AuthURL = strings.TrimSpace(cfg.Keep.AuthURL)
+	if v := strings.TrimSpace(os.Getenv(EnvKeepSyncURL)); v != "" {
+		cfg.Keep.SyncURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvKeepAuthURL)); v != "" {
+		cfg.Keep.AuthURL = v
+	}
 	for i := range cfg.Keep.Sources {
 		s := &cfg.Keep.Sources[i]
 		s.Name = strings.TrimSpace(s.Name)
@@ -313,15 +323,15 @@ func validate(cfg Config) (Config, error) {
 		if err := validateKeepSources(cfg.Logseq.Graphs, cfg.Keep.Sources); err != nil {
 			return Config{}, err
 		}
-		if cfg.Keep.SyncURL != "" {
-			if err := checkKeepURL("sync_url", cfg.Keep.SyncURL); err != nil {
-				return Config{}, err
-			}
+	}
+	if cfg.Keep.SyncURL != "" {
+		if err := checkKeepURL("sync_url", cfg.Keep.SyncURL); err != nil {
+			return Config{}, err
 		}
-		if cfg.Keep.AuthURL != "" {
-			if err := checkKeepURL("auth_url", cfg.Keep.AuthURL); err != nil {
-				return Config{}, err
-			}
+	}
+	if cfg.Keep.AuthURL != "" {
+		if err := checkKeepURL("auth_url", cfg.Keep.AuthURL); err != nil {
+			return Config{}, err
 		}
 	}
 	if len(cfg.SQLite.Sources) > 0 {
@@ -569,11 +579,12 @@ func resolveSQLitePaths(cfg *Config, configDir string) error {
 	return nil
 }
 
-// checkKeepURL validates one absolute http(s) Keep override URL.
+// checkKeepURL validates one effective Keep override URL: an absolute URL
+// bound to HTTPS off loopback so credentials cannot cross the network in
+// clear text.
 func checkKeepURL(field, raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("keep.%s %q: must be an absolute http(s) URL", field, raw)
+	if err := keep.ValidateEndpointURL(raw); err != nil {
+		return fmt.Errorf("keep.%s %q: %w", field, raw, err)
 	}
 	return nil
 }
@@ -745,6 +756,11 @@ type KeepCredentials struct {
 	Token string `json:"token,omitempty"`
 	// Sources holds per-source tokens, keyed by source name.
 	Sources map[string]KeepSourceCredentials `json:"sources,omitempty"`
+	// TrustedOrigins lists origins explicitly accepted for custom Keep
+	// endpoint overrides. It lives in credentials.json (or
+	// LODO_KEEP_TRUSTED_ORIGINS) so a supplied config file cannot redirect
+	// the user's credentials to an origin the user did not trust.
+	TrustedOrigins []string `json:"trusted_origins,omitempty"`
 }
 
 // KeepSourceCredentials is one Keep source token and the account it belongs
@@ -792,6 +808,9 @@ const (
 	EnvKeepSyncURL = "LODO_KEEP_SYNC_URL"
 	// EnvKeepAuthURL carries the optional Play auth endpoint override.
 	EnvKeepAuthURL = "LODO_KEEP_AUTH_URL"
+	// EnvKeepTrustedOrigins carries a comma-separated list of origins
+	// explicitly trusted for custom Keep endpoint overrides.
+	EnvKeepTrustedOrigins = "LODO_KEEP_TRUSTED_ORIGINS"
 )
 
 // GraphTokenEnvVar names the per-graph token variable:
@@ -890,6 +909,31 @@ func (c Credentials) TokenForKeepSource(source string) string {
 		}
 	}
 	return strings.TrimSpace(c.Keep.Token)
+}
+
+// KeepTrustedOrigins validates and canonicalises the explicitly trusted Keep
+// origins from credentials.json/environment. Malformed entries are refused
+// rather than silently ignored.
+func (c Credentials) KeepTrustedOrigins() ([]string, error) {
+	if len(c.Keep.TrustedOrigins) == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(c.Keep.TrustedOrigins))
+	for i, raw := range c.Keep.TrustedOrigins {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		origin, err := keep.ParseTrustedOrigin(raw)
+		if err != nil {
+			return nil, fmt.Errorf("keep.trusted_origins[%d] %q: %w", i, raw, err)
+		}
+		if !seen[origin] {
+			seen[origin] = true
+			out = append(out, origin)
+		}
+	}
+	return out, nil
 }
 
 // HasAnyLogseqToken reports whether any Logseq token exists: global file,
@@ -1046,6 +1090,13 @@ func CredentialsFromEnv() Credentials {
 		}
 		c.Google.RefreshToken = refresh
 	}
+	if raw := strings.TrimSpace(os.Getenv(EnvKeepTrustedOrigins)); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if entry := strings.TrimSpace(part); entry != "" {
+				c.Keep.TrustedOrigins = append(c.Keep.TrustedOrigins, entry)
+			}
+		}
+	}
 	return c
 }
 
@@ -1138,6 +1189,11 @@ func (c Credentials) withEnv() Credentials {
 	}
 	if env.Keep.Token != "" {
 		c.Keep.Token = env.Keep.Token
+	}
+	if len(env.Keep.TrustedOrigins) > 0 {
+		c.Keep.TrustedOrigins = append([]string(nil), env.Keep.TrustedOrigins...)
+	} else if len(c.Keep.TrustedOrigins) > 0 {
+		c.Keep.TrustedOrigins = append([]string(nil), c.Keep.TrustedOrigins...)
 	}
 	if len(env.Keep.Sources) > 0 {
 		merged := make(map[string]KeepSourceCredentials, len(c.Keep.Sources)+len(env.Keep.Sources))

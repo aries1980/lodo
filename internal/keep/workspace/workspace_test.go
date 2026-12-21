@@ -145,6 +145,7 @@ func li(id, text string, checked bool) wireItem {
 func testClient(t *testing.T, fk *fakeKeep, label string) *Client {
 	t.Helper()
 	srv := httptest.NewTestServer(t, fk)
+	srv.Start()
 	c, err := NewClient(srv.Client(), srv.URL, label)
 	if err != nil {
 		t.Fatal(err)
@@ -399,6 +400,7 @@ func BenchmarkTreeReads(b *testing.B) {
 			li(fmt.Sprintf("notes/1/listItems/%d", i+1), "TODO Write\nduration:: 30m", false)))
 	}
 	srv := httptest.NewTestServer(b, fk)
+	srv.Start()
 	c, err := NewClient(srv.Client(), srv.URL, "")
 	if err != nil {
 		b.Fatal(err)

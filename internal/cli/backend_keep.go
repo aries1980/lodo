@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"golang.org/x/oauth2"
@@ -72,21 +71,20 @@ func buildKeepClient(ctx context.Context, cfg config.Config, creds config.Creden
 		if email == "" {
 			return nil, "", fmt.Errorf("keep source %s: no account email; set keep.sources.%s.email, run `lodo auth keep --source %s --email <account>`, or set %s", s.Name, s.Name, s.Name, config.KeepEmailEnvVar(s.Name))
 		}
+		trustedOrigins, err := creds.KeepTrustedOrigins()
+		if err != nil {
+			return nil, "", fmt.Errorf("keep source %s: %w", s.Name, err)
+		}
 		syncURL := cfg.Keep.SyncURL
-		if v := strings.TrimSpace(os.Getenv(config.EnvKeepSyncURL)); v != "" {
-			syncURL = v
-		}
 		authURL := cfg.Keep.AuthURL
-		if v := strings.TrimSpace(os.Getenv(config.EnvKeepAuthURL)); v != "" {
-			authURL = v
-		}
 		client, err := personal.NewClient(personal.Options{
-			Email:        email,
-			MasterToken:  tok,
-			BaseURL:      syncURL,
-			AuthURL:      authURL,
-			Label:        s.Label,
-			TimeMapsPage: cfg.Logseq.PrimaryTimeMapsPage(),
+			Email:          email,
+			MasterToken:    tok,
+			BaseURL:        syncURL,
+			AuthURL:        authURL,
+			TrustedOrigins: trustedOrigins,
+			Label:          s.Label,
+			TimeMapsPage:   cfg.Logseq.PrimaryTimeMapsPage(),
 		})
 		if err != nil {
 			return nil, "", fmt.Errorf("keep source %s: %w", s.Name, err)
@@ -102,9 +100,10 @@ func buildKeepClient(ctx context.Context, cfg config.Config, creds config.Creden
 }
 
 // oauth2Client wraps an OAuth token source in an HTTP client with the
-// Keep adapter's per-call ceiling, like the Calendar client.
+// Keep adapter's per-call ceiling, like the Calendar client, and refuses
+// cross-origin or downgrade redirects.
 func oauth2Client(ctx context.Context, src oauth2.TokenSource) *http.Client {
 	hc := oauth2.NewClient(ctx, src)
 	hc.Timeout = workspace.DefaultTimeout
-	return hc
+	return keep.GuardRedirects(hc)
 }

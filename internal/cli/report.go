@@ -52,7 +52,11 @@ func loadConfig(opts *options, ov configOverrides) (config.Config, config.Creden
 	if err != nil {
 		return config.Config{}, config.Credentials{}, err
 	}
-	return cfg, creds.WithCredentialOverrides(ov.credentialOverrides()), nil
+	creds = creds.WithCredentialOverrides(ov.credentialOverrides())
+	if _, err := creds.KeepTrustedOrigins(); err != nil {
+		return config.Config{}, config.Credentials{}, err
+	}
+	return cfg, creds, nil
 }
 
 // errWriter is where prompts and operational notes go: stderr when the

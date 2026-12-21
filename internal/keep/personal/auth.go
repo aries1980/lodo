@@ -9,13 +9,14 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aries1980/lodo/internal/keep"
 )
 
 const (
-	// AuthURL is the Google Play Services auth endpoint. It is a package
-	// constant because it is not user configurable: the master-token
-	// protocol only exists there.
-	AuthURL = "https://android.clients.google.com/auth"
+	// AuthURL is Google's production auth endpoint, bound to the Play auth
+	// origin. Custom endpoints must be explicitly trusted.
+	AuthURL = keep.ProductionAuthOrigin + "/auth"
 
 	keepService   = "oauth2:https://www.googleapis.com/auth/memento https://www.googleapis.com/auth/reminders"
 	keepApp       = "com.google.android.keep"
@@ -42,27 +43,38 @@ type authClient struct {
 // ExchangeToken exchanges a browser oauth_token cookie for a master token
 // with the production auth endpoint. It is the CLI's entry point.
 func ExchangeToken(ctx context.Context, email, oauthToken, deviceID string) (string, error) {
-	return newAuthClient(nil, "", nil).ExchangeToken(ctx, email, oauthToken, deviceID)
+	a, err := newAuthClient(nil, "", nil, nil)
+	if err != nil {
+		return "", err
+	}
+	return a.ExchangeToken(ctx, email, oauthToken, deviceID)
 }
 
 // VerifyMasterToken checks that a master token still mints a Keep OAuth
 // token. It deliberately does not sync notes.
 func VerifyMasterToken(ctx context.Context, email, masterToken, deviceID string) error {
-	_, _, err := newAuthClient(nil, "", nil).OAuthToken(ctx, email, masterToken, deviceID)
+	a, err := newAuthClient(nil, "", nil, nil)
+	if err != nil {
+		return err
+	}
+	_, _, err = a.OAuthToken(ctx, email, masterToken, deviceID)
 	return err
 }
 
-func newAuthClient(hc *http.Client, endpoint string, now func() time.Time) *authClient {
+func newAuthClient(hc *http.Client, endpoint string, now func() time.Time, trustedOrigins []string) (*authClient, error) {
 	if hc == nil {
 		hc = defaultHTTPClient(30 * time.Second)
 	}
 	if strings.TrimSpace(endpoint) == "" {
 		endpoint = AuthURL
 	}
+	if _, err := keep.ValidateEndpoint(endpoint, keep.ProductionAuthOrigin, trustedOrigins); err != nil {
+		return nil, fmt.Errorf("keep auth: %w", err)
+	}
 	if now == nil {
 		now = time.Now
 	}
-	return &authClient{http: hc, url: endpoint, now: now}
+	return &authClient{http: keep.GuardRedirects(hc), url: endpoint, now: now}, nil
 }
 
 // ExchangeToken turns the browser oauth_token cookie into the long-lived

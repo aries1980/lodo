@@ -216,6 +216,7 @@ func TestKeepPersonalBlockedFromScheduleWritesButAllowedDryRun(t *testing.T) {
 			"\n  sources:\n    - name: personal-keep\n      backend: keep-personal\n      email: me@gmail.com\n",
 	})
 	t.Setenv("LODO_KEEP_TOKEN_PERSONAL_KEEP", "fake-master-token")
+	t.Setenv("LODO_KEEP_TRUSTED_ORIGINS", srv.URL)
 
 	if code, _, errOut := e.Run("schedule"); code == 0 || !strings.Contains(errOut, "keep-personal") {
 		t.Fatalf("schedule with keep-personal exit=%d stderr=%q, want gate refusal", code, errOut)

@@ -63,7 +63,8 @@ checklists so the Keep UI checkbox remains the task marker.
   and master token (`keep.sources[].email`, `LODO_KEEP_TOKEN*`), with
   `lodo auth keep` minting and storing it. The sync root defaults to
   Google's mobile endpoint; `keep.sync_url` is an optional test/proxy
-  override, never required at runtime.
+  override, never required at runtime, and requires its origin to be
+  explicitly trusted outside the config file.
 - No relation to ADR 0012: that record rejects Google *Tasks* as a
   second projection; Keep here is a task *source*, and the calendar
   remains the sole projection.
