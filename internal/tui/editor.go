@@ -21,6 +21,7 @@ type editorRequest struct {
 	create   bool
 	target   string
 	timeMaps []string
+	backend  string
 }
 
 type editorFunc func(editorRequest) (string, tea.Cmd)
@@ -51,6 +52,7 @@ type EditorRequest struct {
 	Create   bool
 	Target   string
 	TimeMaps []string
+	Backend  string
 }
 
 type EditorFunc func(EditorRequest) (string, error)
@@ -73,6 +75,7 @@ func (m Model) WithEditor(fn EditorFunc) Model {
 			Create:   req.create,
 			Target:   req.target,
 			TimeMaps: req.timeMaps,
+			Backend:  req.backend,
 		})
 		if _, err := tmp.WriteString(edited); err != nil {
 			_ = tmp.Close()
@@ -96,14 +99,22 @@ func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool,
 	return v.Content, found, nil
 }
 
-func newTaskHintLines(target string, timeMaps []string) string {
+func newTaskHintLines(target string, timeMaps []string, backends ...string) string {
+	backend := ""
+	if len(backends) > 0 {
+		backend = backends[0]
+	}
 	lines := make([]string, 0, 6)
 	if target != "" {
 		lines = append(lines, "# lodo-tui: new task in "+termtext.Line(target))
 	}
 	lines = append(lines, "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.")
 	lines = append(lines, "# lodo-tui: properties: duration:: 30m | time-map:: <slug> | priority:: A|B|C | deadline:: YYYY-MM-DD")
-	lines = append(lines, "# lodo-tui:             order:: sequential|parallel | depends:: <block-uuid> | plan-start:: YYYY-MM-DD | plan-end:: YYYY-MM-DD | scheduled:: <timestamp>")
+	if isKeepBackend(backend) {
+		lines = append(lines, "# lodo-tui:             plan-start:: YYYY-MM-DD | plan-end:: YYYY-MM-DD | scheduled:: <2026-10-20 Tue 09:00>")
+	} else {
+		lines = append(lines, "# lodo-tui:             order:: sequential|parallel | depends:: ((<block-uuid>)) | plan-start:: YYYY-MM-DD | plan-end:: YYYY-MM-DD | scheduled:: <2026-10-20 Tue 09:00>")
+	}
 	maps := "(none configured)"
 	if len(timeMaps) > 0 {
 		escaped := make([]string, len(timeMaps))
@@ -125,7 +136,7 @@ func editorCmdFor(req editorRequest) (string, tea.Cmd) {
 	}
 	hint := "# lodo-tui: edit full block, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.\n"
 	if req.create {
-		hint = newTaskHintLines(req.target, req.timeMaps)
+		hint = newTaskHintLines(req.target, req.timeMaps, req.backend)
 	}
 	if _, err := tmp.WriteString(req.content + "\n\n" + hint); err != nil {
 		_ = tmp.Close()

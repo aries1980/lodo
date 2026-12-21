@@ -15,17 +15,6 @@ import (
 // (key:: value) attach to the current block and are also parsed into
 // PropsText so the resolver reads them unchanged.
 
-func firstField(s string) string {
-	if i := strings.IndexAny(s, " \t"); i >= 0 {
-		return s[:i]
-	}
-	return s
-}
-
-func isHintLine(line string) bool {
-	return strings.HasPrefix(strings.TrimSpace(line), "# lodo-tui:")
-}
-
 // isPropLine mirrors the resolver's property-line rule: a short key plus
 // "::" with whitespace (or nothing) after the value separator.
 func isPropLine(line string) bool {

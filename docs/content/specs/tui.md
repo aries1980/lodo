@@ -156,13 +156,18 @@ the destination is known.
    `duration::` template (or `tui.new_task_template` from the config when set)
    and `# lodo-tui:` hint lines: the destination
    (`# lodo-tui: new task in <source> / <page>`), a short property guide
-   (duration, time-map, priority, deadline, order, depends, plan-start,
-   plan-end, scheduled), and the graph's resolved Time Map slugs. Indented
-   `# lodo-tui:` hint lines are stripped on return and never saved; the editor
-   session still passes through the same validation gate before any write.
-   Destination and Time Map metadata in the hint is escaped to one line, so a
-   name containing line breaks or control characters cannot add draft
-   properties.
+   naming the supported fields and their concrete syntax
+   (`duration:: 30m`, `time-map:: <slug>`, `priority:: A|B|C`,
+   `deadline:: YYYY-MM-DD`, `order:: sequential|parallel`,
+   `depends:: ((<block-uuid>))`, `plan-start:: YYYY-MM-DD`,
+   `plan-end:: YYYY-MM-DD`, `scheduled:: <2026-10-20 Tue 09:00>`), and the
+   graph's resolved Time Map slugs. The guide omits fields the destination
+   backend does not support, such as `depends::` and `order::` for Keep.
+   Indented `# lodo-tui:` hint lines are stripped on return and never saved;
+   the editor session still passes through the same validation gate before
+   any write. Destination and Time Map metadata in the hint is escaped to one
+   line, so a name containing line breaks or control characters cannot add
+   draft properties.
 4. The new block is validated before any write with the same in-graph overlay
    and `resolve` rerun as an edit: it must remain a `TODO`/`DOING` Task with
    a non-empty Task title (new-task path only; existing graph tasks keep
@@ -254,11 +259,13 @@ or backend I/O.
    recheck and the write (last write wins). Keep writes stage their node
    changes until the sync API acknowledges them and resync after an uncertain
    failure.
-5. A blocked edit stays in the TUI with the issues listed: `e` re-edits,
-   `t` fixes `time-map::` from a dropdown of resolved slugs when a
-   `unknown-time-map` issue is present (`(default)` clears the line), `esc`
-   discards. The stale-write guard also runs before time-map fix saves and
-   edit retries; new-task creation has no existing block to compare.
+5. A blocked edit stays in the TUI with the issues listed and the first
+   actionable validation error repeated above the draft, so a long draft
+   cannot hide it. `e` re-edits, `t` fixes `time-map::` from a dropdown of
+   resolved slugs when a `unknown-time-map` issue is present (`(default)`
+   clears the line), `esc` discards. The stale-write guard also runs before
+   time-map fix saves and edit retries; new-task creation has no existing
+   block to compare.
 
 ## Complete (`c`)
 
@@ -322,7 +329,33 @@ and reruns `resolve` — the same logic `check` uses. The save is blocked on
 any issue referencing that Task or block, except `unknown-property` (left
 alone by design). Demoting a Task (removing `duration::`, unmarking
 `TODO`/`DOING`) does not validate in `$EDITOR`: v0.1 edits keep the block a
-Task; completing it is the explicit `c` action.
+Task; completing it is the explicit `c` action. An explicit positive
+`duration::` remains required, and malformed or non-positive values still
+block the save.
+
+Validation and backend reads share the same parsing rules: property lines use
+the backend parser (first occurrence wins, keys normalized), and raw-text
+task markers must appear on the first content line — a marker placed after a
+property line or blank line is read as ordinary text and does not validate.
+Duplicate known scheduling property lines (`duration::`, `time-map::`,
+`priority::`, `deadline::`, `plan-start::`, `plan-end::`, `scheduled::`,
+`depends::`, `order::`, compared case- and camelCase-insensitively) are
+ambiguous and block validation before any write; duplicate unknown custom
+properties stay advisory and are left in place.
+
+Existing blocks keep native metadata where the backend owns it. On Keep an
+unchecked checklist item's native marker is `TODO` even when its text has no
+`TODO` prefix, so a markerless unchecked item validates and reloads as a
+`TODO` Task; text edits that would change the native checkbox marker (writing
+`DONE`, `CANCELLED`, or unsupported `DOING`) are blocked with an explanation
+before writing. On Logseq DB graphs, native `Status` and block properties
+are preserved: editing the title keeps the native `TODO`/`DOING` marker and
+native `duration::` etc. when the text omits them, content property lines may
+add properties that are not already native, and a content line that tries to
+change an existing native property to a different value is refused with an
+explanation instead of silently keeping the old value. Unknown custom
+properties remain advisory whether they come from content or native
+properties.
 
 `time-map::` slugs must resolve against the graph's Time Maps; `duration::`,
 `priority::`, `order::`, `depends::`, `deadline::`, `plan-start::`,

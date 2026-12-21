@@ -327,7 +327,8 @@ func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	template := m.newTaskTemplate()
 	m.editedContent = template
 	target := m.destinationLabel()
-	return m.launchEditor(editorRequest{content: template, create: true, target: target, timeMaps: TimeMapSlugs(&m.data)}, stateList)
+	backend := backendForSource(&m.data, m.newSource)
+	return m.launchEditor(editorRequest{content: template, create: true, target: target, timeMaps: TimeMapSlugs(&m.data), backend: backend}, stateList)
 }
 
 func (m Model) newTaskTemplate() string {

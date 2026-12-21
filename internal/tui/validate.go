@@ -3,12 +3,16 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/keep"
+	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/model"
+	"github.com/aries1980/lodo/internal/parse"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/set"
@@ -26,61 +30,21 @@ func stripHintLines(content string) string {
 }
 
 func isPropLine(line string) bool {
-	trimmed := strings.TrimLeft(line, " \t")
-	idx := strings.Index(trimmed, "::")
-	if idx <= 0 || idx > 64 {
-		return false
-	}
-	key := trimmed[:idx]
-	after := trimmed[idx+2:]
-	if len(key) > 0 && strings.ContainsAny(key, ":\"'()") {
-		return false
-	}
-	return after == "" || strings.HasPrefix(after, " ") || strings.HasPrefix(after, "\t")
+	return parse.IsPropLine(line)
 }
 
 func parsePropLines(content string) map[string]string {
 	out := map[string]string{}
-	for line := range strings.SplitSeq(content, "\n") {
-		if !isPropLine(line) {
-			continue
+	for key, value := range parse.PropsFromContent(content) {
+		if text, ok := value.(string); ok {
+			out[key] = text
 		}
-		trimmed := strings.TrimLeft(line, " \t")
-		idx := strings.Index(trimmed, "::")
-		if idx <= 0 {
-			continue
-		}
-		key := strings.TrimSpace(trimmed[:idx])
-		val := strings.TrimSpace(trimmed[idx+2:])
-		if key == "" {
-			continue
-		}
-		out[key] = val
 	}
 	return out
 }
 
 func inferMarker(content string) string {
-	for line := range strings.SplitSeq(content, "\n") {
-		t := strings.TrimSpace(line)
-		if t == "" {
-			continue
-		}
-		if isPropLine(t) {
-			continue
-		}
-		if strings.HasPrefix(t, "# lodo-tui:") {
-			continue
-		}
-		first := strings.Fields(t)[0]
-		switch strings.ToUpper(first) {
-		case "TODO", "DOING", "DONE", "CANCELLED":
-			return strings.ToUpper(first)
-		default:
-			return ""
-		}
-	}
-	return ""
+	return parse.MarkerFromContent(content)
 }
 
 func deepCopyBlock(b *graph.Block) *graph.Block {
@@ -173,6 +137,241 @@ func isBlockIDRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("_/#-", r)
 }
 
+func backendForSource(data *Data, sourceName string) string {
+	if source, ok := findSource(*data, sourceName); ok {
+		return strings.TrimSpace(source.Backend)
+	}
+	if len(data.Sources) == 1 {
+		return strings.TrimSpace(data.Sources[0].Backend)
+	}
+	return ""
+}
+
+func backendForBlock(data *Data, uuid string) string {
+	return backendForSource(data, data.GraphOf[uuid])
+}
+
+func isKeepBackend(backend string) bool {
+	return backend == keep.BackendPersonal || backend == keep.BackendWorkspace
+}
+
+func isLogseqDBBackend(backend string) bool {
+	return backend == logseq.BackendDB
+}
+
+func duplicateSchedulingIssues(content, context string) []resolve.Issue {
+	keys := parse.DuplicateSchedulingProps(content)
+	if len(keys) == 0 {
+		return nil
+	}
+	issues := make([]resolve.Issue, 0, len(keys))
+	for _, key := range keys {
+		issues = append(issues, resolve.Issue{
+			Kind:    resolve.IssueBadProperty,
+			Context: context,
+			Detail:  fmt.Sprintf("duplicate %s:: property line is ambiguous; keep one %s:: value", key, key),
+		})
+	}
+	return issues
+}
+
+func markerRequirementDetail(marker, subject string) string {
+	if marker == string(model.MarkerDONE) || marker == string(model.MarkerCANCELLED) {
+		return fmt.Sprintf("keep %s marked TODO or DOING; completing a Task is the explicit c action", subject)
+	}
+	return fmt.Sprintf("keep %s marked TODO or DOING on its first line; markers placed after property lines or a blank line are read as text", subject)
+}
+
+func keepCheckboxMarker(content string) (string, string) {
+	marker := keep.MarkerForText(content)
+	if keep.CheckedFor(content) {
+		label := marker
+		if label == "" {
+			label = "DONE/CANCELLED"
+		}
+		return "", fmt.Sprintf("Keep uses the native checkbox: a %s marker would check the item (DONE); keep it unchecked as TODO or use c to complete the Task", label)
+	}
+	if marker == string(model.MarkerDOING) {
+		return "", "Keep uses the native checkbox: DOING is not supported; unchecked items are TODO and checked items are DONE"
+	}
+	return string(model.MarkerTODO), ""
+}
+
+func cloneAnyMap(in map[string]any) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	return maps.Clone(in)
+}
+
+func setPropsText(target *graph.Block, props map[string]any) {
+	if len(props) == 0 {
+		target.PropsText = nil
+		return
+	}
+	target.PropsText = props
+}
+
+func dbNativeMarker(target *graph.Block) string {
+	if marker := strings.ToUpper(strings.TrimSpace(target.Marker)); marker != "" {
+		return marker
+	}
+	for _, props := range []map[string]any{target.Properties, target.PropsText} {
+		for key, value := range props {
+			if parse.CanonicalPropKey(key) != "status" {
+				continue
+			}
+			text, ok := parse.PropValueText(value)
+			if !ok {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(text)) {
+			case "todo":
+				return string(model.MarkerTODO)
+			case "doing":
+				return string(model.MarkerDOING)
+			case "done":
+				return string(model.MarkerDONE)
+			case "cancelled", "canceled":
+				return string(model.MarkerCANCELLED)
+			}
+		}
+	}
+	return canonicalMarker(target)
+}
+
+func applyLogseqDBEdit(context string, target *graph.Block, clean string, contentProps map[string]any) []resolve.Issue {
+	nativeMarker := dbNativeMarker(target)
+	contentMarker := parse.MarkerFromContent(clean)
+	marker := nativeMarker
+	if contentMarker != "" {
+		marker = contentMarker
+	}
+	if marker != string(model.MarkerTODO) && marker != string(model.MarkerDOING) {
+		detail := markerRequirementDetail(marker, "the block")
+		if contentMarker == string(model.MarkerDONE) || contentMarker == string(model.MarkerCANCELLED) {
+			detail = "keep the block marked TODO or DOING; DONE/CANCELLED would sync the Logseq DB Status as complete — use c to complete the Task"
+		}
+		return []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: context, Detail: detail}}
+	}
+
+	type nativeProp struct {
+		value any
+	}
+	native := map[string]nativeProp{}
+	addNative := func(key string, value any) {
+		canon := parse.CanonicalPropKey(key)
+		if canon == "" {
+			return
+		}
+		native[canon] = nativeProp{value: value}
+	}
+	for k, v := range target.PropsText {
+		addNative(k, v)
+	}
+	for k, v := range target.Properties {
+		addNative(k, v)
+	}
+
+	contentKeys := make([]string, 0, len(contentProps))
+	for key := range contentProps {
+		contentKeys = append(contentKeys, key)
+	}
+	slices.Sort(contentKeys)
+	var issues []resolve.Issue
+	for _, key := range contentKeys {
+		canon := parse.CanonicalPropKey(key)
+		if canon == "" {
+			continue
+		}
+		existing, ok := native[canon]
+		if !ok {
+			continue
+		}
+		contentText, contentOK := contentProps[key].(string)
+		nativeText, nativeOK := parse.PropValueText(existing.value)
+		if contentOK && nativeOK && strings.TrimSpace(contentText) == strings.TrimSpace(nativeText) {
+			continue
+		}
+		display := fmt.Sprint(existing.value)
+		if nativeOK {
+			display = nativeText
+		}
+		issues = append(issues, resolve.Issue{
+			Kind:    resolve.IssueBadProperty,
+			Context: context,
+			Detail: fmt.Sprintf(
+				"%s:: conflicts with the native Logseq DB property (%s); editing it in content is unsupported — keep the native value or edit it in Logseq",
+				key, display),
+		})
+	}
+	if len(issues) > 0 {
+		return issues
+	}
+
+	props := cloneAnyMap(target.Properties)
+	propsText := cloneAnyMap(target.PropsText)
+	seen := map[string]bool{}
+	for k := range propsText {
+		if canon := parse.CanonicalPropKey(k); canon != "" {
+			seen[canon] = true
+		}
+	}
+	for k := range props {
+		if canon := parse.CanonicalPropKey(k); canon != "" {
+			seen[canon] = true
+		}
+	}
+	for _, key := range contentKeys {
+		canon := parse.CanonicalPropKey(key)
+		if canon == "" || seen[canon] {
+			continue
+		}
+		if props == nil {
+			props = map[string]any{}
+		}
+		props[key] = contentProps[key]
+		seen[canon] = true
+	}
+
+	target.Content = clean
+	target.Marker = marker
+	target.Properties = props
+	target.PropsText = propsText
+	return nil
+}
+
+func applyEditedBlock(context string, target *graph.Block, clean string, contentProps map[string]any, backend string) []resolve.Issue {
+	switch {
+	case isKeepBackend(backend):
+		marker, detail := keepCheckboxMarker(clean)
+		if detail != "" {
+			return []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: context, Detail: detail}}
+		}
+		target.Content = clean
+		target.Marker = marker
+		target.Properties = nil
+		setPropsText(target, contentProps)
+		return nil
+	case isLogseqDBBackend(backend):
+		return applyLogseqDBEdit(context, target, clean, contentProps)
+	default:
+		marker := parse.MarkerFromContent(clean)
+		if marker != string(model.MarkerTODO) && marker != string(model.MarkerDOING) {
+			return []resolve.Issue{{
+				Kind:    resolve.IssueBadProperty,
+				Context: context,
+				Detail:  markerRequirementDetail(marker, "the block"),
+			}}
+		}
+		target.Content = clean
+		target.Marker = marker
+		target.Properties = nil
+		setPropsText(target, contentProps)
+		return nil
+	}
+}
+
 func ValidateEdited(data *Data, uuid, edited string) (model.Task, []resolve.Issue, bool) {
 	clean := stripHintLines(edited)
 	graph, exists := data.GraphOf[uuid]
@@ -188,20 +387,13 @@ func ValidateEdited(data *Data, uuid, edited string) (model.Task, []resolve.Issu
 	if target == nil {
 		return invalidEdit(uuid, "the edited block is no longer present in its graph")
 	}
-	target.Content = clean
-	target.Marker = inferMarker(clean)
-	if target.Marker != string(model.MarkerTODO) && target.Marker != string(model.MarkerDOING) {
-		return invalidEdit(uuid, "keep the block marked TODO or DOING")
+	context := fmt.Sprintf("block %s", uuid)
+	if issues := duplicateSchedulingIssues(clean, context); len(issues) > 0 {
+		return model.Task{}, issues, false
 	}
-	target.Properties = nil
-	props := parsePropLines(clean)
-	if len(props) == 0 {
-		target.PropsText = nil
-	} else {
-		target.PropsText = make(map[string]any, len(props))
-		for k, v := range props {
-			target.PropsText[k] = v
-		}
+	contentProps := parse.PropsFromContent(clean)
+	if issues := applyEditedBlock(context, target, clean, contentProps, backendForBlock(data, uuid)); len(issues) > 0 {
+		return model.Task{}, issues, false
 	}
 	res, err := resolve.Resolve(input)
 	if err != nil {
@@ -330,9 +522,22 @@ func ValidateNewWithWarnings(data *Data, sourceName, page, edited string) (model
 		return nil
 	})
 	clean := cleanNewContent(edited)
-	marker := inferMarker(clean)
-	if marker != string(model.MarkerTODO) && marker != string(model.MarkerDOING) {
-		return invalidNewResult(page, "keep the new block marked TODO or DOING")
+	if issues := duplicateSchedulingIssues(clean, newBlockContext(page)); len(issues) > 0 {
+		return model.Task{}, issues, nil, false
+	}
+	backend := backendForSource(data, sourceName)
+	var marker string
+	if isKeepBackend(backend) {
+		var detail string
+		marker, detail = keepCheckboxMarker(clean)
+		if detail != "" {
+			return invalidNewResult(page, detail)
+		}
+	} else {
+		marker = parse.MarkerFromContent(clean)
+		if marker != string(model.MarkerTODO) && marker != string(model.MarkerDOING) {
+			return invalidNewResult(page, markerRequirementDetail(marker, "the new block"))
+		}
 	}
 	if strings.TrimSpace(taskTitleFromContent(clean)) == "" {
 		return invalidNewResult(page, "the new block needs a non-empty task title")
@@ -342,12 +547,8 @@ func ValidateNewWithWarnings(data *Data, sourceName, page, edited string) (model
 		Content: clean,
 		Marker:  marker,
 	}
-	props := parsePropLines(clean)
-	if len(props) > 0 {
-		block.PropsText = make(map[string]any, len(props))
-		for k, v := range props {
-			block.PropsText[k] = v
-		}
+	if props := parse.PropsFromContent(clean); len(props) > 0 {
+		block.PropsText = props
 	}
 	input.Trees[page] = append(input.Trees[page], block)
 	res, err := resolve.Resolve(input)
@@ -384,12 +585,19 @@ func invalidNewResult(page, detail string) (model.Task, []resolve.Issue, []strin
 	task, issues, ok := invalidNew(page, detail)
 	return task, issues, nil, ok
 }
-func invalidNew(page, detail string) (model.Task, []resolve.Issue, bool) {
-	context := "new block"
+func newBlockContext(page string) string {
 	if page != "" {
-		context = fmt.Sprintf("new block on page %q", page)
+		return fmt.Sprintf("new block on page %q", page)
 	}
-	return model.Task{}, []resolve.Issue{{Kind: resolve.IssueBadProperty, Context: context, Detail: detail}}, false
+	return "new block"
+}
+
+func invalidNew(page, detail string) (model.Task, []resolve.Issue, bool) {
+	return model.Task{}, []resolve.Issue{{
+		Kind:    resolve.IssueBadProperty,
+		Context: newBlockContext(page),
+		Detail:  detail,
+	}}, false
 }
 
 func PatchTimeMap(content, slug string, clear bool) string {

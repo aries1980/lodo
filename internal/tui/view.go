@@ -631,6 +631,9 @@ func (m Model) screenPrefixLines() []string {
 	case stateInvalid:
 		lines := m.breadcrumbLines()
 		lines = append(lines, m.st.err.Render(fitWidth("Validation failed — save blocked", width)))
+		if issue, ok := firstActionableIssue(m.issues); ok {
+			lines = appendWrappedLines(lines, m.st.err, issueLine(issue), width)
+		}
 		return lines
 	case stateDuplicateConfirm:
 		lines := m.breadcrumbLines()

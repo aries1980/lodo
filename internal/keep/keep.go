@@ -25,6 +25,8 @@ package keep
 
 import (
 	"strings"
+
+	"github.com/aries1980/lodo/internal/parse"
 )
 
 // Backend names the Keep adapters for diagnostics, config validation and
@@ -104,6 +106,10 @@ func MarkerFor(checked bool) string {
 	return "TODO"
 }
 
+func isHintLine(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), "# lodo-tui:")
+}
+
 // CheckedFor maps edited block text back to a checklist state: a leading
 // DONE/CANCELLED marker checks the item, anything else unchecks it. The
 // text itself is kept verbatim so the marker stays visible in Keep.
@@ -123,13 +129,7 @@ func MarkerForText(content string) string {
 		if t == "" || isPropLine(t) || isHintLine(t) {
 			continue
 		}
-		first := strings.ToUpper(firstField(t))
-		switch first {
-		case "TODO", "DOING", "DONE", "CANCELLED":
-			return first
-		default:
-			return ""
-		}
+		return parse.MarkerInLine(t)
 	}
 	return ""
 }

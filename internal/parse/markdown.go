@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -9,7 +10,12 @@ import (
 // content line, for backends that store the marker in raw markdown.
 func MarkerFromContent(content string) string {
 	first, _, _ := strings.Cut(content, "\n")
-	first = strings.TrimSpace(first)
+	return MarkerInLine(first)
+}
+
+// MarkerInLine reads a task marker prefix from one line.
+func MarkerInLine(line string) string {
+	first := strings.TrimSpace(line)
 	for _, m := range []string{"TODO", "DOING", "DONE", "CANCELLED"} {
 		if len(first) > len(m) && strings.EqualFold(first[:len(m)], m) {
 			rest := first[len(m):]
@@ -33,6 +39,22 @@ func NormalizePropKey(k string) string {
 		k = k[i+1:]
 	}
 	return strings.TrimSpace(k)
+}
+
+// CanonicalPropKey normalizes a property key the way the resolver compares
+// them: namespace stripped, camelCase folded to kebab-case, lowercased.
+func CanonicalPropKey(k string) string {
+	k = NormalizePropKey(k)
+	var b strings.Builder
+	for i, r := range k {
+		if i > 0 && r >= 'A' && r <= 'Z' {
+			if p := k[i-1]; (p >= 'a' && p <= 'z') || (p >= '0' && p <= '9') {
+				b.WriteByte('-')
+			}
+		}
+		b.WriteRune(r)
+	}
+	return strings.ToLower(b.String())
 }
 
 // CutPropLine splits one property line, mirroring the resolver's rule: a
@@ -61,10 +83,16 @@ func IsPropLine(line string) bool {
 	return ok
 }
 
-// PropsFromContent parses inline property lines (key:: value) out of raw
-// block content. Keys are normalized and the first occurrence wins.
-func PropsFromContent(content string) map[string]any {
-	var out map[string]any
+// PropLine is one property line parsed from raw block content.
+type PropLine struct {
+	Key   string
+	Value string
+}
+
+// PropLinesFromContent parses inline property lines in content order with
+// normalized base keys.
+func PropLinesFromContent(content string) []PropLine {
+	var out []PropLine
 	for line := range strings.SplitSeq(content, "\n") {
 		key, value, ok := CutPropLine(line)
 		if !ok {
@@ -74,13 +102,55 @@ func PropsFromContent(content string) map[string]any {
 		if key == "" {
 			continue
 		}
+		out = append(out, PropLine{Key: key, Value: value})
+	}
+	return out
+}
+
+// PropsFromContent parses inline property lines (key:: value) out of raw
+// block content. Keys are normalized and the first occurrence wins.
+func PropsFromContent(content string) map[string]any {
+	var out map[string]any
+	for _, prop := range PropLinesFromContent(content) {
 		if out == nil {
 			out = map[string]any{}
 		}
-		if _, dup := out[key]; !dup {
-			out[key] = value
+		if _, dup := out[prop.Key]; !dup {
+			out[prop.Key] = prop.Value
 		}
 	}
+	return out
+}
+
+var schedulingPropKeys = map[string]bool{
+	"duration":   true,
+	"time-map":   true,
+	"priority":   true,
+	"deadline":   true,
+	"plan-start": true,
+	"plan-end":   true,
+	"scheduled":  true,
+	"depends":    true,
+	"order":      true,
+}
+
+// DuplicateSchedulingProps returns the canonical names of scheduling
+// property keys that appear more than once in content, sorted.
+func DuplicateSchedulingProps(content string) []string {
+	counts := map[string]int{}
+	for _, prop := range PropLinesFromContent(content) {
+		key := CanonicalPropKey(prop.Key)
+		if schedulingPropKeys[key] {
+			counts[key]++
+		}
+	}
+	var out []string
+	for key, count := range counts {
+		if count > 1 {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

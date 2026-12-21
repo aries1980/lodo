@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/parse"
 	"github.com/aries1980/lodo/internal/set"
 )
 
@@ -21,20 +22,11 @@ var knownKeys = set.New("duration", "time-map", "priority", "deadline", "plan-st
 var inheritableKeys = set.New("time-map", "priority", "plan-start", "plan-end", "order")
 
 // normKey compares a property key permissively: case-insensitive, trimmed,
-// with the app's camelCase normalisation folded back to the kebab-case the
-// specs use (a time-map:: line arrives as timeMap in parsed properties).
+// with namespaces stripped and the app's camelCase normalisation folded back
+// to the kebab-case the specs use (a time-map:: line arrives as timeMap in
+// parsed properties).
 func normKey(k string) string {
-	k = strings.TrimSpace(k)
-	var b strings.Builder
-	for i, r := range k {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			if p := k[i-1]; (p >= 'a' && p <= 'z') || (p >= '0' && p <= '9') {
-				b.WriteByte('-')
-			}
-		}
-		b.WriteRune(r)
-	}
-	return strings.ToLower(b.String())
+	return parse.CanonicalPropKey(k)
 }
 
 // blockProps collects a block's properties into one permissive map: parsed

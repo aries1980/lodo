@@ -793,7 +793,13 @@ func (m *Model) discardDraft() (tea.Model, tea.Cmd) {
 
 func (m Model) editorRequestForDraft() editorRequest {
 	if m.creating {
-		return editorRequest{content: m.editedContent, create: true, target: m.destinationLabel(), timeMaps: TimeMapSlugs(&m.data)}
+		return editorRequest{
+			content:  m.editedContent,
+			create:   true,
+			target:   m.destinationLabel(),
+			timeMaps: TimeMapSlugs(&m.data),
+			backend:  backendForSource(&m.data, m.newSource),
+		}
 	}
 	return editorRequest{id: m.selectedID, content: m.editedContent}
 }

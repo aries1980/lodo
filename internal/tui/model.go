@@ -549,6 +549,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func issueLine(is resolve.Issue) string {
+	return fmt.Sprintf("[%s] %s: %s", termtext.Line(is.Kind), termtext.Line(is.Context), termtext.Line(is.Detail))
+}
+
+func firstActionableIssue(issues []resolve.Issue) (resolve.Issue, bool) {
+	for _, is := range issues {
+		if is.Kind == resolve.IssueUnknownProperty {
+			continue
+		}
+		return is, true
+	}
+	return resolve.Issue{}, false
+}
+
 func issuesText(issues []resolve.Issue, st styles) string {
 	if len(issues) == 0 {
 		return st.ok.Render("valid.")
@@ -557,7 +571,7 @@ func issuesText(issues []resolve.Issue, st styles) string {
 	sb.WriteString(st.err.Render(fmt.Sprintf("%d problem(s) — save blocked:", len(issues))))
 	sb.WriteByte('\n')
 	for _, is := range issues {
-		fmt.Fprintf(&sb, "  [%s] %s: %s\n", termtext.Line(is.Kind), termtext.Line(is.Context), termtext.Line(is.Detail))
+		sb.WriteString("  " + issueLine(is) + "\n")
 	}
 	sb.WriteString(st.dim.Render(validationHints(issues)))
 	return sb.String()
