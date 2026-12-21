@@ -186,17 +186,6 @@ func (m Model) terminalHeight() int {
 	return m.height
 }
 
-func clipLines(s string, maxLines int) string {
-	if maxLines <= 0 || s == "" {
-		return s
-	}
-	lines := strings.Split(s, "\n")
-	if len(lines) <= maxLines {
-		return s
-	}
-	return strings.Join(lines[:maxLines], "\n")
-}
-
 func clampViewHeight(view string, height int) string {
 	if height <= 0 || view == "" {
 		return view
@@ -212,6 +201,65 @@ func clampViewHeight(view string, height int) string {
 	out = append(out, lines[:height-1]...)
 	out = append(out, lines[len(lines)-1])
 	return strings.Join(out, "\n")
+}
+
+func textLineCount(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
+
+func appendWrappedLines(dst []string, style lipgloss.Style, text string, width int) []string {
+	if text == "" {
+		return dst
+	}
+	for _, line := range wrapLine(text, width) {
+		dst = append(dst, style.Render(line))
+	}
+	return dst
+}
+
+func (m Model) viewportBudget(prefixLines, suffixLines int) (int, bool) {
+	avail := m.terminalHeight() - prefixLines - suffixLines
+	return avail, avail >= 1
+}
+
+func (m Model) resizePromptView(detail, cancel string) string {
+	width := m.lineWidth()
+	height := m.terminalHeight()
+	lines := appendWrappedLines(nil, m.st.title, "Resize terminal", width)
+	if detail != "" {
+		lines = appendWrappedLines(lines, m.st.dim, detail, width)
+	}
+	if cancel != "" {
+		lines = appendWrappedLines(lines, m.st.dim, cancel, width)
+	}
+	return clampRenderedLines(lines, height)
+}
+
+func clampRenderedLines(lines []string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(lines) > max {
+		if max == 1 {
+			lines = lines[len(lines)-1:]
+		} else {
+			out := append([]string{}, lines[:max-1]...)
+			out = append(out, lines[len(lines)-1])
+			lines = out
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func joinRendered(prefix, body, suffix []string) string {
+	lines := make([]string, 0, len(prefix)+len(body)+len(suffix))
+	lines = append(lines, prefix...)
+	lines = append(lines, body...)
+	lines = append(lines, suffix...)
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) statusStyle() lipgloss.Style {
@@ -375,6 +423,11 @@ func (m Model) emptyListText() string {
 
 func (m Model) viewList() string {
 	width := m.lineWidth()
+	height := m.terminalHeight()
+	if !m.listCanFit() {
+		return m.resizePromptView(fmt.Sprintf("Need at least 5 rows; have %d", height), "q: quit")
+	}
+	m.syncTableHeight()
 	tableBody := m.table.View()
 	if len(m.visibleTasks()) == 0 {
 		tableBody = m.st.dim.Render(fitWidth(m.emptyListText(), width))
@@ -413,45 +466,35 @@ func (m Model) issuesBody() string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+func (m Model) issuesViewportHeight() int {
+	return m.terminalHeight() - 2
+}
+
 func (m Model) viewIssues() string {
 	width := m.lineWidth()
 	m.resizeOverlays()
-	m.issuesViewport.SetContent(m.issuesBody())
 	title := fmt.Sprintf("Issues  %s", countLabel(len(m.data.Issues), "issue", "issues"))
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(fitWidth(title, width)) + "\n")
-	sb.WriteString(m.issuesViewport.View() + "\n")
-	sb.WriteString(m.actionsFooter())
-	return clipLines(sb.String(), m.terminalHeight())
+	prefix := []string{m.st.title.Render(fitWidth(title, width))}
+	suffix := []string{m.actionsFooter()}
+	height, ok := m.viewportBudget(len(prefix), len(suffix))
+	if !ok {
+		return m.resizePromptView(fmt.Sprintf("Need 3 rows; have %d", m.terminalHeight()), "esc: back to list")
+	}
+	m.issuesViewport.SetWidth(width)
+	m.issuesViewport.SetHeight(height)
+	m.issuesViewport.SetContent(m.issuesBody())
+	return joinRendered(prefix, strings.Split(m.issuesViewport.View(), "\n"), suffix)
 }
 
-func (m Model) taskResolvedLines() int {
-	footer := m.resolvedFooter()
-	if footer == "" {
-		return 0
-	}
-	return strings.Count(footer, "\n")
-}
-
-func (m Model) taskViewportHeight() int {
-	reserved := 3
-	reserved += m.taskResolvedLines()
-	if m.status != "" {
-		reserved++
-	}
-	height := m.terminalHeight() - reserved
-	if height < 1 {
-		height = 1
-	}
-	return height
-}
-
-func (m Model) viewTask() string {
+func (m Model) taskHeaderLines() []string {
 	width := m.lineWidth()
 	header := "Task"
 	page, graph := "—", "—"
 	if t, ok := m.taskByID(m.selectedID); ok {
 		header = "Task: " + t.Text
+		if t.Container {
+			header = "Task [container]: " + t.Text
+		}
 		if page == "—" && m.data.PageOf[m.selectedID] != "" {
 			page = m.data.PageOf[m.selectedID]
 		}
@@ -471,48 +514,56 @@ func (m Model) viewTask() string {
 			graph = g
 		}
 	}
-	m.viewport.SetHeight(m.taskViewportHeight())
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(fitWidth(header, width)) + "\n")
-	sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("page: %s  graph: %s", page, graph), width)) + "\n")
-	sb.WriteString(m.viewport.View() + "\n")
-	sb.WriteString(m.resolvedFooter())
+	return []string{
+		m.st.title.Render(fitWidth(header, width)),
+		m.st.dim.Render(fitWidth(fmt.Sprintf("page: %s  graph: %s", page, graph), width)),
+	}
+}
+
+func (m Model) taskSuffixLines() []string {
+	width := m.lineWidth()
+	lines := make([]string, 0, 3)
+	if summary := compactSummaryFor(m.selectedID, &m.data); summary != "" {
+		lines = append(lines, m.st.dim.Render(fitWidth(summary, width)))
+	}
 	if line := m.statusLine(); line != "" {
-		sb.WriteString(line + "\n")
+		lines = append(lines, line)
 	}
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	lines = append(lines, m.actionsFooter())
+	return lines
 }
 
-func (m Model) resolvedFooter() string {
-	footer := footerFor(m.selectedID, &m.data)
-	if footer == "" {
-		return ""
+func (m Model) taskViewportHeight() int {
+	height := m.terminalHeight() - len(m.taskHeaderLines()) - len(m.taskSuffixLines())
+	if height < 1 {
+		height = 1
 	}
-	var sb strings.Builder
-	for line := range strings.SplitSeq(strings.TrimSpace(footer), "\n") {
-		if line == "" {
-			continue
-		}
-		sb.WriteString(fitWidth(line, m.lineWidth()) + "\n")
-	}
-	return sb.String()
+	return height
 }
 
-func (m Model) breadcrumbLine() string {
+func (m Model) viewTask() string {
+	width := m.lineWidth()
+	prefix := m.taskHeaderLines()
+	suffix := m.taskSuffixLines()
+	height, ok := m.viewportBudget(len(prefix), len(suffix))
+	if !ok {
+		return m.resizePromptView(fmt.Sprintf("Need %d rows; have %d", len(prefix)+len(suffix)+1, m.terminalHeight()), "esc: back to list")
+	}
+	m.viewport.SetWidth(width)
+	m.viewport.SetHeight(height)
+	return joinRendered(prefix, strings.Split(m.viewport.View(), "\n"), suffix)
+}
+
+func (m Model) breadcrumbLines() []string {
 	crumb := m.newTaskBreadcrumb()
 	if crumb == "" {
-		return ""
+		return nil
 	}
-	var sb strings.Builder
-	writeWrapped(&sb, m.st.dim, crumb, m.lineWidth())
-	return sb.String()
-}
-
-func writeWrapped(sb *strings.Builder, style lipgloss.Style, text string, width int) {
-	for _, line := range wrapLine(text, width) {
-		sb.WriteString(style.Render(line) + "\n")
+	lines := make([]string, 0, 2)
+	for _, line := range wrapLine(crumb, m.lineWidth()) {
+		lines = append(lines, m.st.dim.Render(line))
 	}
+	return lines
 }
 
 func (m Model) pickerBreadcrumb() string {
@@ -545,84 +596,126 @@ func (m Model) pickerBreadcrumb() string {
 	}
 }
 
+func (m Model) saveFailedPrefixLines() []string {
+	width := m.lineWidth()
+	lines := m.breadcrumbLines()
+	lines = appendWrappedLines(lines, m.st.err, "Save failed", width)
+	if m.status != "" {
+		lines = appendWrappedLines(lines, lipgloss.NewStyle(), m.status, width)
+	}
+	return lines
+}
+
+func (m Model) savePartialPrefixLines() []string {
+	rec := m.recovery
+	if rec == nil {
+		return m.saveFailedPrefixLines()
+	}
+	width := m.lineWidth()
+	title := rec.title()
+	lines := appendWrappedLines(nil, m.st.err, title, width)
+	if m.status != "" && m.status != title {
+		lines = appendWrappedLines(lines, lipgloss.NewStyle(), m.status, width)
+	} else if rec.err != nil {
+		lines = appendWrappedLines(lines, lipgloss.NewStyle(), rec.err.Error(), width)
+	}
+	if rec.id != "" {
+		lines = appendWrappedLines(lines, m.st.dim, "block: "+rec.id, width)
+	}
+	return lines
+}
+
+func (m Model) screenPrefixLines() []string {
+	width := m.lineWidth()
+	switch m.state {
+	case stateInvalid:
+		lines := m.breadcrumbLines()
+		lines = append(lines, m.st.err.Render(fitWidth("Validation failed — save blocked", width)))
+		return lines
+	case stateDuplicateConfirm:
+		lines := m.breadcrumbLines()
+		lines = appendWrappedLines(lines, m.st.title, "Duplicate task text — confirm save", width)
+		lines = appendWrappedLines(lines, m.st.select_, "Warning: "+m.duplicateWarning, width)
+		return lines
+	case stateEditorFailed:
+		lines := m.breadcrumbLines()
+		lines = appendWrappedLines(lines, m.st.err, "Editor failed", width)
+		if m.status != "" {
+			lines = appendWrappedLines(lines, lipgloss.NewStyle(), m.status, width)
+		}
+		return lines
+	case stateSaveFailed:
+		return m.saveFailedPrefixLines()
+	case stateSavePartial:
+		return m.savePartialPrefixLines()
+	case stateSaveUncertain:
+		lines := appendWrappedLines(nil, m.st.err, "Save outcome unknown", width)
+		if m.status != "" {
+			lines = appendWrappedLines(lines, lipgloss.NewStyle(), m.status, width)
+		}
+		return lines
+	}
+	return nil
+}
+
+func (m Model) screenViewportHeight() int {
+	height := m.terminalHeight() - len(m.screenPrefixLines()) - 1
+	if height < 1 {
+		height = 1
+	}
+	return height
+}
+
+func (m Model) renderScreenWithViewport(content, cancelHint string) string {
+	width := m.lineWidth()
+	prefix := m.screenPrefixLines()
+	suffix := []string{m.actionsFooter()}
+	height, ok := m.viewportBudget(len(prefix), len(suffix))
+	if !ok {
+		return m.resizePromptView(fmt.Sprintf("Need %d rows; have %d", len(prefix)+len(suffix)+1, m.terminalHeight()), cancelHint)
+	}
+	m.viewport.SetWidth(width)
+	m.viewport.SetHeight(height)
+	if content != "" {
+		m.viewport.SetContent(content)
+	}
+	return joinRendered(prefix, strings.Split(m.viewport.View(), "\n"), suffix)
+}
+
 func (m Model) viewInvalid() string {
-	var sb strings.Builder
-	sb.WriteString(m.breadcrumbLine())
-	sb.WriteString(m.st.err.Render(fitWidth("Validation failed — save blocked", m.lineWidth())) + "\n")
-	sb.WriteString(m.viewport.View() + "\n")
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return m.renderScreenWithViewport("", "esc: discard  e: re-edit")
 }
 
 func (m Model) viewDuplicateConfirm() string {
-	width := m.lineWidth()
-	var sb strings.Builder
-	sb.WriteString(m.breadcrumbLine())
-	writeWrapped(&sb, m.st.title, "Duplicate task text — confirm save", width)
-	writeWrapped(&sb, m.st.select_, "Warning: "+m.duplicateWarning, width)
-	sb.WriteString(m.viewport.View() + "\n")
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	if !m.confirmationFits() {
+		return m.confirmationResizePrompt("esc: discard")
+	}
+	return m.renderScreenWithViewport("", "esc: discard")
 }
 
 func (m Model) viewEditorFailed() string {
-	var sb strings.Builder
-	sb.WriteString(m.breadcrumbLine())
-	writeWrapped(&sb, m.st.err, "Editor failed", m.lineWidth())
-	if m.status != "" {
-		writeWrapped(&sb, lipgloss.NewStyle(), m.status, m.lineWidth())
-	}
-	sb.WriteString(m.viewport.View() + "\n")
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return m.renderScreenWithViewport("", "esc: discard  e: re-edit")
 }
 
 func (m Model) viewSaveFailed() string {
-	var sb strings.Builder
-	sb.WriteString(m.breadcrumbLine())
-	writeWrapped(&sb, m.st.err, "Save failed", m.lineWidth())
-	if m.status != "" {
-		writeWrapped(&sb, lipgloss.NewStyle(), m.status, m.lineWidth())
-	}
-	sb.WriteString(m.viewport.View() + "\n")
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return m.renderScreenWithViewport("", "esc: discard  s: retry save")
 }
 
 func (m Model) viewSavePartial() string {
 	rec := m.recovery
 	if rec == nil {
+		m.state = stateSaveFailed
 		return m.viewSaveFailed()
 	}
-	width := m.lineWidth()
-	title := rec.title()
-	var sb strings.Builder
-	writeWrapped(&sb, m.st.err, title, width)
-	if m.status != "" && m.status != title {
-		writeWrapped(&sb, lipgloss.NewStyle(), m.status, width)
-	} else if rec.err != nil {
-		writeWrapped(&sb, lipgloss.NewStyle(), rec.err.Error(), width)
-	}
-	if rec.id != "" {
-		writeWrapped(&sb, m.st.dim, "block: "+rec.id, width)
-	}
-	sb.WriteString(Highlight(rec.content, m.th) + "\n")
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return m.renderScreenWithViewport(Highlight(rec.content, m.th), "esc: dismiss  s: repair")
 }
 
 func (m Model) viewSaveUncertain() string {
-	width := m.lineWidth()
-	var sb strings.Builder
-	writeWrapped(&sb, m.st.err, "Save outcome unknown", width)
-	if m.status != "" {
-		writeWrapped(&sb, lipgloss.NewStyle(), m.status, width)
+	content := Highlight(m.editedContent, m.th)
+	if len(m.issues) > 0 {
+		content = Highlight(m.editedContent, m.th) + "\n\n" + issuesText(m.issues, m.st)
 	}
-	if m.editedContent != "" {
-		sb.WriteString(Highlight(m.editedContent, m.th) + "\n")
-	}
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return m.renderScreenWithViewport(content, "esc: discard draft  r: reload")
 }
 
 func (m Model) completeWarningLines() []string {
@@ -716,9 +809,7 @@ func (m *Model) prepareConflictViewport() {
 	m.conflictViewport.GotoTop()
 }
 
-func (m Model) viewConflict() string {
-	m.resizeOverlays()
-	m.syncConflictViewport()
+func (m Model) conflictHeaderLines() []string {
 	width := m.lineWidth()
 	title := "Remote content changed — save blocked"
 	switch m.conflictAction {
@@ -727,16 +818,36 @@ func (m Model) viewConflict() string {
 	case actionDelete:
 		title = "Remote content changed — delete blocked"
 	}
-	var sb strings.Builder
-	sb.WriteString(m.st.err.Render(fitWidth(title, width)) + "\n")
+	subtitle := "The task block was changed by another writer since the TUI loaded it."
 	if m.conflictMissing {
-		sb.WriteString(fitWidth("The task block no longer exists in its backend.", width) + "\n")
-	} else {
-		sb.WriteString(fitWidth("The task block was changed by another writer since the TUI loaded it.", width) + "\n")
+		subtitle = "The task block no longer exists in its backend."
 	}
-	sb.WriteString(m.conflictViewport.View() + "\n")
-	sb.WriteString(m.actionsFooter())
-	return clipLines(sb.String(), m.terminalHeight())
+	return []string{
+		m.st.err.Render(fitWidth(title, width)),
+		fitWidth(subtitle, width),
+	}
+}
+
+func (m Model) conflictViewportHeight() int {
+	height := m.terminalHeight() - len(m.conflictHeaderLines()) - 1
+	if height < 1 {
+		height = 1
+	}
+	return height
+}
+
+func (m Model) viewConflict() string {
+	width := m.lineWidth()
+	prefix := m.conflictHeaderLines()
+	suffix := []string{m.actionsFooter()}
+	height, ok := m.viewportBudget(len(prefix), len(suffix))
+	if !ok {
+		return m.resizePromptView(fmt.Sprintf("Need 4 rows; have %d", m.terminalHeight()), "esc: cancel")
+	}
+	m.conflictViewport.SetWidth(width)
+	m.conflictViewport.SetHeight(height)
+	m.conflictViewport.SetContent(m.conflictBody())
+	return joinRendered(prefix, strings.Split(m.conflictViewport.View(), "\n"), suffix)
 }
 
 func (m Model) viewSaving() string {
@@ -786,30 +897,30 @@ func (m Model) taskSourceLabel(id, fallback string) string {
 	return "default"
 }
 
-func (m Model) viewCompleteConfirm() string {
+const confirmationResizeStatus = "resize terminal to confirm"
+
+func (m Model) completeConfirmBodyLines() []string {
 	width := m.lineWidth()
-	var sb strings.Builder
-	writeWrapped(&sb, m.st.title, "Complete task — confirmation", width)
-	writeWrapped(&sb, lipgloss.NewStyle(), fmt.Sprintf("Complete %q?", m.actionText), width)
+	lines := appendWrappedLines(nil, m.st.title, "Complete task — confirmation", width)
+	lines = appendWrappedLines(lines, lipgloss.NewStyle(), fmt.Sprintf("Complete %q?", m.actionText), width)
 	page := m.data.PageOf[m.selectedID]
 	if page == "" {
 		page = "—"
 	}
 	source := m.taskSourceLabel(m.selectedID, "")
-	writeWrapped(&sb, m.st.dim, fmt.Sprintf("Source: %s  Page: %s", source, page), width)
-	writeWrapped(&sb, m.st.dim, "This marks the block DONE and removes it from the Task list.", width)
+	lines = appendWrappedLines(lines, m.st.dim, fmt.Sprintf("Source: %s  Page: %s", source, page), width)
+	lines = appendWrappedLines(lines, m.st.dim, "This marks the block DONE and removes it from the Task list.", width)
 	for i, line := range m.completeWarningLines() {
 		style := m.st.dim
 		if i == 0 {
 			style = m.st.select_
 		}
-		writeWrapped(&sb, style, line, width)
+		lines = appendWrappedLines(lines, style, line, width)
 	}
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return lines
 }
 
-func (m Model) viewDeleteConfirm() string {
+func (m Model) deleteConfirmBodyLines() []string {
 	width := m.lineWidth()
 	scope := m.deleteScope
 	title := m.deleteText
@@ -834,20 +945,64 @@ func (m Model) viewDeleteConfirm() string {
 	if page == "" {
 		page = "—"
 	}
-	var sb strings.Builder
-	writeWrapped(&sb, m.st.err, "Delete task — confirmation", width)
-	writeWrapped(&sb, lipgloss.NewStyle(), fmt.Sprintf("Delete %q?", title), width)
-	writeWrapped(&sb, m.st.dim, fmt.Sprintf("Source: %s  Page: %s", source, page), width)
-	writeWrapped(&sb, m.st.dim, "This removes the block and every affected descendant from its backend.", width)
+	lines := appendWrappedLines(nil, m.st.err, "Delete task — confirmation", width)
+	lines = appendWrappedLines(lines, lipgloss.NewStyle(), fmt.Sprintf("Delete %q?", title), width)
+	lines = appendWrappedLines(lines, m.st.dim, fmt.Sprintf("Source: %s  Page: %s", source, page), width)
+	lines = appendWrappedLines(lines, m.st.dim, "This removes the block and every affected descendant from its backend.", width)
 	for _, line := range m.deleteScopeLines(scope) {
 		style := m.st.dim
 		if strings.HasPrefix(line, "Affected descendants: unknown") || strings.HasPrefix(line, "Broken references") {
 			style = m.st.err
 		}
-		writeWrapped(&sb, style, line, width)
+		lines = appendWrappedLines(lines, style, line, width)
 	}
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	return lines
+}
+
+func (m Model) confirmationRequiredLines() int {
+	switch m.state {
+	case stateCompleteConfirm:
+		return len(m.completeConfirmBodyLines()) + 1
+	case stateDeleteConfirm:
+		return len(m.deleteConfirmBodyLines()) + 1
+	case stateDuplicateConfirm:
+		return len(m.screenPrefixLines()) + 2
+	default:
+		return 0
+	}
+}
+
+func (m Model) confirmationFits() bool {
+	switch m.state {
+	case stateCompleteConfirm, stateDeleteConfirm, stateDuplicateConfirm:
+		return m.confirmationRequiredLines() <= m.terminalHeight()
+	default:
+		return true
+	}
+}
+
+func (m Model) confirmationResizePrompt(cancel string) string {
+	detail := fmt.Sprintf("Need %d rows; have %d", m.confirmationRequiredLines(), m.terminalHeight())
+	if m.statusPersistent && m.status == confirmationResizeStatus {
+		detail = m.status
+	}
+	return m.resizePromptView(detail, cancel)
+}
+
+func (m Model) viewCompleteConfirm() string {
+	if !m.confirmationFits() {
+		return m.confirmationResizePrompt("esc/n: cancel")
+	}
+	lines := append(m.completeConfirmBodyLines(), m.actionsFooter())
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) viewDeleteConfirm() string {
+	if !m.confirmationFits() {
+		return m.confirmationResizePrompt("esc/n: cancel")
+	}
+	lines := append(m.deleteConfirmBodyLines(), m.actionsFooter())
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) helpContent() (string, []string) {
@@ -874,14 +1029,21 @@ func (m Model) helpBody() string {
 	return strings.Join(out, "\n")
 }
 
+func (m Model) helpViewportHeight() int {
+	return m.terminalHeight() - 2
+}
+
 func (m Model) viewHelp() string {
 	title, _ := m.helpContent()
-	m.resizeOverlays()
 	width := m.lineWidth()
+	prefix := []string{m.st.title.Render(fitWidth(title, width))}
+	suffix := []string{m.footerLine([]string{"j/k: scroll", "esc: close", "?: close"})}
+	height, ok := m.viewportBudget(len(prefix), len(suffix))
+	if !ok {
+		return m.resizePromptView(fmt.Sprintf("Need 3 rows; have %d", m.terminalHeight()), "esc: close")
+	}
+	m.helpViewport.SetWidth(width)
+	m.helpViewport.SetHeight(height)
 	m.helpViewport.SetContent(m.helpBody())
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(fitWidth(title, width)) + "\n")
-	sb.WriteString(m.helpViewport.View() + "\n")
-	sb.WriteString(m.footerLine([]string{"j/k: scroll", "esc: close", "?: close"}))
-	return clipLines(sb.String(), m.terminalHeight())
+	return joinRendered(prefix, strings.Split(m.helpViewport.View(), "\n"), suffix)
 }

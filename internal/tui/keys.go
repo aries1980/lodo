@@ -91,6 +91,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.selectedID = id
+			m.propertiesExpanded = false
 			m.state = stateView
 			m.refreshTaskView()
 			m.viewport.GotoTop()
@@ -133,6 +134,17 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "esc", "q":
 			m.clearStatus()
 			m.state = stateList
+			return m, nil
+		case "tab":
+			m.propertiesExpanded = !m.propertiesExpanded
+			m.refreshTaskView()
+			m.viewport.GotoTop()
+			return m, nil
+		case "home", "g":
+			m.viewport.GotoTop()
+			return m, nil
+		case "end", "G":
+			m.viewport.GotoBottom()
 			return m, nil
 		case "e":
 			return m, m.launchEditor(editorRequest{id: m.selectedID, content: m.rawContent(m.selectedID)}, stateView)
@@ -196,6 +208,10 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.startDestinationChange()
 			return m, nil
 		case "y", "Y":
+			if !m.confirmationFits() {
+				m.setPersistentStatus(confirmationResizeStatus)
+				return m, nil
+			}
 			m.duplicateWarning = ""
 			m.issues = nil
 			m.state = stateSaving
@@ -211,6 +227,10 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateCompleteConfirm:
 		switch key {
 		case "y", "Y":
+			if !m.confirmationFits() {
+				m.setPersistentStatus(confirmationResizeStatus)
+				return m, nil
+			}
 			return m.confirmComplete()
 		case "esc", "n", "N":
 			return m.cancelAction()
@@ -221,6 +241,10 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateDeleteConfirm:
 		switch key {
 		case "y", "Y":
+			if !m.confirmationFits() {
+				m.setPersistentStatus(confirmationResizeStatus)
+				return m, nil
+			}
 			return m.confirmDelete()
 		case "esc", "n", "N":
 			return m.cancelDelete()

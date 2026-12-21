@@ -210,36 +210,45 @@ func (p pickerState) newPageName() string {
 	return termtext.Line(strings.TrimSpace(p.query))
 }
 
-func (m Model) pickerBaseLines() int {
-	lines := 2 // title and footer
-	if m.pickerBreadcrumb() != "" {
-		lines++
+func (m Model) pickerFixedLines(entries []pickerEntry) []string {
+	width := m.lineWidth()
+	lines := []string{m.st.title.Render(fitWidth(m.picker.title, width))}
+	if crumb := m.pickerBreadcrumb(); crumb != "" {
+		lines = append(lines, m.st.dim.Render(fitWidth(crumb, width)))
 	}
 	if m.picker.query != "" || m.picker.literal {
-		lines++
+		label := "Filter"
+		if m.picker.literal {
+			label = "Filter (literal)"
+		}
+		lines = append(lines, m.st.dim.Render(fitWidth(fmt.Sprintf("%s: %s  (%d of %d)", label, m.picker.query, len(entries), len(m.picker.options)), width)))
 	}
-	if feedback, _ := m.picker.feedback(); feedback != "" {
-		lines++
+	if feedback, isErr := m.picker.feedback(); feedback != "" {
+		style := m.st.dim
+		if isErr {
+			style = m.st.err
+		}
+		lines = append(lines, style.Render(fitWidth(feedback, width)))
+	}
+	if len(entries) == 0 && m.picker.query != "" {
+		lines = append(lines, m.st.dim.Render(fitWidth("  no matches", width)))
 	}
 	return lines
 }
 
-func (m Model) pickerWindowSize() int {
-	height := m.height
-	if height <= 0 {
-		height = 24
+func (m Model) pickWindowFor(entries []pickerEntry) (start, end int, moreAbove, moreBelow bool, available int, ok bool) {
+	n := len(entries)
+	fixed := m.pickerFixedLines(entries)
+	footer := m.actionsFooter()
+	available = m.terminalHeight() - len(fixed) - textLineCount(footer)
+	if available < 0 {
+		return 0, 0, false, false, available, false
 	}
-	avail := height - m.pickerBaseLines()
-	if avail < 1 {
-		avail = 1
-	}
-	return avail
-}
-
-func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
-	n := len(m.picker.filtered())
 	if n == 0 {
-		return 0, 0, false, false
+		return 0, 0, false, false, available, true
+	}
+	if available < 1 {
+		return 0, 0, false, false, available, false
 	}
 	cursor := m.picker.cursor
 	if cursor < 0 {
@@ -248,16 +257,15 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 	if cursor >= n {
 		cursor = n - 1
 	}
-	avail := m.pickerWindowSize()
-	if n <= avail {
-		return 0, n, false, false
+	if n <= available {
+		return 0, n, false, false, available, true
 	}
-	canIndicate := avail >= 3
+	canIndicate := available >= 3
 	indicatorLines := 0
 	if canIndicate {
 		indicatorLines = 2
 	}
-	win := avail - indicatorLines
+	win := available - indicatorLines
 	if win < 1 {
 		win = 1
 	}
@@ -273,58 +281,60 @@ func (m Model) pickWindow() (start, end int, moreAbove, moreBelow bool) {
 		end = n
 	}
 	if !canIndicate {
-		return start, end, false, false
+		return start, end, false, false, available, true
 	}
-	return start, end, start > 0, end < n
+	return start, end, start > 0, end < n, available, true
+}
+
+func (m Model) pickerWindowSize() int {
+	entries := m.picker.filtered()
+	start, end, _, _, _, _ := m.pickWindowFor(entries)
+	if end > start {
+		return end - start
+	}
+	return 1
 }
 
 func (m Model) pickerView() string {
 	entries := m.picker.filtered()
-	start, end, moreAbove, moreBelow := m.pickWindow()
-	width := m.width
-	if width <= 0 {
-		width = 80
-	}
-	var sb strings.Builder
-	sb.WriteString(m.st.title.Render(fitWidth(m.picker.title, width)) + "\n")
-	if crumb := m.pickerBreadcrumb(); crumb != "" {
-		sb.WriteString(m.st.dim.Render(fitWidth(crumb, width)) + "\n")
-	}
-	if m.picker.query != "" || m.picker.literal {
-		label := "Filter"
-		if m.picker.literal {
-			label = "Filter (literal)"
-		}
-		sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("%s: %s  (%d of %d)", label, m.picker.query, len(entries), len(m.picker.options)), width)) + "\n")
-	}
-	if feedback, isErr := m.picker.feedback(); feedback != "" {
-		style := m.st.dim
-		if isErr {
-			style = m.st.err
-		}
-		sb.WriteString(style.Render(fitWidth(feedback, width)) + "\n")
+	width := m.lineWidth()
+	start, end, moreAbove, moreBelow, _, ok := m.pickWindowFor(entries)
+	lines := m.pickerFixedLines(entries)
+	footer := m.actionsFooter()
+	if !ok {
+		required := len(lines) + textLineCount(footer) + 1
+		return m.resizePromptView(fmt.Sprintf("Need %d rows; have %d", required, m.terminalHeight()), "esc: back")
 	}
 	if moreAbove {
-		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
+		lines = append(lines, m.st.dim.Render(fitWidth(fmt.Sprintf("  ↑ %d more", start), width)))
 	}
-	if len(entries) == 0 && m.picker.query != "" {
-		sb.WriteString(m.st.dim.Render("  no matches") + "\n")
+	prefixWidth := 0
+	if width >= 2 {
+		prefixWidth = 2
 	}
-	maxLabel := width - 2
+	maxLabel := width - prefixWidth
 	if maxLabel < 1 {
 		maxLabel = 1
 	}
 	for i := start; i < end; i++ {
 		opt := fitWidth(entries[i].label, maxLabel)
 		if i == m.picker.cursor {
-			sb.WriteString(m.st.select_.Render("> ") + m.st.select_.Render(opt) + "\n")
+			if prefixWidth > 0 {
+				lines = append(lines, m.st.select_.Render("> ")+m.st.select_.Render(opt))
+			} else {
+				lines = append(lines, m.st.select_.Render(opt))
+			}
 			continue
 		}
-		sb.WriteString("  " + opt + "\n")
+		if prefixWidth > 0 {
+			lines = append(lines, "  "+opt)
+		} else {
+			lines = append(lines, opt)
+		}
 	}
 	if moreBelow {
-		sb.WriteString(m.st.dim.Render(fmt.Sprintf("  ↓ %d more", len(entries)-end)) + "\n")
+		lines = append(lines, m.st.dim.Render(fitWidth(fmt.Sprintf("  ↓ %d more", len(entries)-end), width)))
 	}
-	sb.WriteString(m.actionsFooter())
-	return sb.String()
+	lines = append(lines, footer)
+	return strings.Join(lines, "\n")
 }

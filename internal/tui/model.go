@@ -149,6 +149,7 @@ type Model struct {
 	status                 string
 	statusPersistent       bool
 	helpOpen               bool
+	propertiesExpanded     bool
 	listFilter             string
 	filtering              bool
 	sortMode               sortMode
@@ -243,30 +244,14 @@ func (m Model) Init() tea.Cmd {
 
 func (m *Model) resizeOverlays() {
 	width := m.lineWidth()
-	height := m.height
-	if height <= 0 {
-		height = 24
-	}
 	m.helpViewport.SetWidth(width)
-	helpHeight := height - 2
-	if helpHeight < 1 {
-		helpHeight = 1
-	}
-	m.helpViewport.SetHeight(helpHeight)
+	m.helpViewport.SetHeight(max(m.helpViewportHeight(), 1))
 	m.helpViewport.SetYOffset(m.helpViewport.YOffset())
 	m.conflictViewport.SetWidth(width)
-	conflictHeight := height - 3
-	if conflictHeight < 1 {
-		conflictHeight = 1
-	}
-	m.conflictViewport.SetHeight(conflictHeight)
+	m.conflictViewport.SetHeight(max(m.conflictViewportHeight(), 1))
 	m.conflictViewport.SetYOffset(m.conflictViewport.YOffset())
 	m.issuesViewport.SetWidth(width)
-	issuesHeight := height - 2
-	if issuesHeight < 1 {
-		issuesHeight = 1
-	}
-	m.issuesViewport.SetHeight(issuesHeight)
+	m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
 	m.issuesViewport.SetYOffset(m.issuesViewport.YOffset())
 }
 
@@ -287,40 +272,122 @@ func (m Model) rawContent(id string) string {
 	return ""
 }
 
-func footerFor(id string, data *Data) string {
-	var sb strings.Builder
+func findTaskInData(data *Data, id string) (model.Task, bool) {
 	for _, t := range data.Tasks {
-		if t.ID != id {
-			continue
-		}
-		sb.WriteString("\n-- resolved --\n")
-		sb.WriteString("duration: " + formatDuration(t.Duration) + "\n")
-		maps := "(global default)"
-		if len(t.TimeMaps) > 0 {
-			parts := make([]string, len(t.TimeMaps))
-			for i, slug := range t.TimeMaps {
-				parts[i] = termtext.Line(slug)
-			}
-			maps = strings.Join(parts, ", ")
-		}
-		sb.WriteString("time-map: " + maps + "\n")
-		if t.Priority != "" {
-			sb.WriteString("priority: " + termtext.Line(string(t.Priority)) + "\n")
-		}
-		if t.Deadline != nil {
-			sb.WriteString("deadline: " + t.Deadline.String() + "\n")
-		}
-		if p, ok := data.Provenance[id]; ok {
-			for _, pp := range p.Properties {
-				if pp.Inherited {
-					fmt.Fprintf(&sb, "%s: %s (inherited %s %s)\n",
-						termtext.Line(pp.Property), termtext.Line(pp.Value),
-						termtext.Line(pp.Source), termtext.Line(pp.SourceID))
-				}
-			}
+		if t.ID == id {
+			return t, true
 		}
 	}
-	return sb.String()
+	return model.Task{}, false
+}
+
+func timeMapsLabel(maps []string) string {
+	if len(maps) == 0 {
+		return "(global default)"
+	}
+	parts := make([]string, len(maps))
+	for i, slug := range maps {
+		parts[i] = termtext.Line(slug)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func priorityLabel(priority model.Priority) string {
+	if priority == "" {
+		return "—"
+	}
+	return termtext.Line(string(priority))
+}
+
+func civilDateLabel(date *model.CivilDate) string {
+	if date == nil {
+		return "—"
+	}
+	return date.String()
+}
+
+func pinLabel(pin *time.Time) string {
+	if pin == nil {
+		return "—"
+	}
+	return pin.Format("2006-01-02 15:04 MST")
+}
+
+func dependsLabel(depends []string) string {
+	if len(depends) == 0 {
+		return "—"
+	}
+	parts := make([]string, len(depends))
+	for i, dep := range depends {
+		parts[i] = termtext.Line(dep)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func orderLabel(order model.OrderMode) string {
+	if order == "" {
+		return string(model.OrderParallel)
+	}
+	return termtext.Line(string(order))
+}
+
+func compactSummaryFor(id string, data *Data) string {
+	t, ok := findTaskInData(data, id)
+	if !ok {
+		return ""
+	}
+	parts := make([]string, 0, 5)
+	if t.Container {
+		parts = append(parts, "[container]")
+	}
+	parts = append(parts, "duration: "+formatDuration(t.Duration))
+	parts = append(parts, "time-map: "+timeMapsLabel(t.TimeMaps))
+	if t.Priority != "" {
+		parts = append(parts, "priority: "+priorityLabel(t.Priority))
+	}
+	if t.Deadline != nil {
+		parts = append(parts, "deadline: "+civilDateLabel(t.Deadline))
+	}
+	return strings.Join(parts, "  ")
+}
+
+func footerFor(id string, data *Data) string {
+	t, ok := findTaskInData(data, id)
+	if !ok {
+		return ""
+	}
+	lines := []string{
+		"duration: " + formatDuration(t.Duration),
+		"time-map: " + timeMapsLabel(t.TimeMaps),
+		"priority: " + priorityLabel(t.Priority),
+		"deadline: " + civilDateLabel(t.Deadline),
+		"plan-start: " + civilDateLabel(t.PlanStart),
+		"plan-end: " + civilDateLabel(t.PlanEnd),
+		"pin: " + pinLabel(t.Pin),
+		"depends: " + dependsLabel(t.Depends),
+		"order: " + orderLabel(t.Order),
+		"container: " + map[bool]string{true: "yes", false: "no"}[t.Container],
+	}
+	if t.ParentID != "" {
+		lines = append(lines, "parent: "+termtext.Line(t.ParentID))
+	}
+	if p, ok := data.Provenance[id]; ok {
+		for _, pp := range p.Properties {
+			if !pp.Inherited {
+				continue
+			}
+			origin := termtext.Line(pp.Source)
+			if sourceID := termtext.Line(pp.SourceID); sourceID != "" {
+				origin += " " + sourceID
+			}
+			lines = append(lines, fmt.Sprintf("%s: %s (inherited %s)",
+				termtext.Line(pp.Property), termtext.Line(pp.Value), origin))
+		}
+	}
+	for i, line := range lines {
+		lines[i] = termtext.Line(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func normalizeEditorText(content string) string {
@@ -371,19 +438,32 @@ func (m Model) taskExists(id string) bool {
 
 func (m *Model) refreshTaskView() {
 	m.syncViewportHeight()
+	if m.propertiesExpanded && m.taskExists(m.selectedID) {
+		m.viewport.SetContent(footerFor(m.selectedID, &m.data))
+		return
+	}
 	m.viewport.SetContent(Highlight(m.rawContent(m.selectedID), m.th))
 }
 
 func (m *Model) syncViewportHeight() {
-	if m.state == stateView {
+	switch m.state {
+	case stateList:
+		m.syncTableHeight()
+	case stateView:
 		m.viewport.SetHeight(m.taskViewportHeight())
-		return
+	case stateIssues:
+		m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
+	case stateConflict:
+		m.conflictViewport.SetHeight(max(m.conflictViewportHeight(), 1))
+	case stateInvalid, stateEditorFailed, stateSaveFailed, stateSavePartial, stateSaveUncertain, stateDuplicateConfirm:
+		m.viewport.SetHeight(max(m.screenViewportHeight(), 1))
+	default:
+		height := m.terminalHeight() - 6
+		if height < 5 {
+			height = 5
+		}
+		m.viewport.SetHeight(height)
 	}
-	height := m.terminalHeight() - 6
-	if height < 5 {
-		height = 5
-	}
-	m.viewport.SetHeight(height)
 }
 
 func (m *Model) restoreOrigin(origin state) {
@@ -400,14 +480,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		viewOffset := m.viewport.YOffset()
+		issuesOffset := m.issuesViewport.YOffset()
+		conflictOffset := m.conflictViewport.YOffset()
+		helpOffset := m.helpViewport.YOffset()
 		m.applyTableLayout()
 		m.viewport.SetWidth(msg.Width)
-		m.syncViewportHeight()
 		m.resizeOverlays()
+		m.syncViewportHeight()
 		if m.state == stateView && m.selectedID != "" {
-			offset := m.viewport.YOffset()
 			m.refreshTaskView()
-			m.viewport.SetYOffset(offset)
+		}
+		m.viewport.SetYOffset(viewOffset)
+		m.issuesViewport.SetYOffset(issuesOffset)
+		m.conflictViewport.SetYOffset(conflictOffset)
+		m.helpViewport.SetYOffset(helpOffset)
+		if m.statusPersistent && m.status == confirmationResizeStatus && m.confirmationFits() {
+			m.clearStatus()
 		}
 		return m, nil
 	case editorFinishedMsg:

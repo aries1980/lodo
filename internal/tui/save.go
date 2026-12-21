@@ -461,6 +461,8 @@ func (m Model) handlePartialSave(msg saveFinishedMsg) (tea.Model, tea.Cmd) {
 	m.reloadRecovery = false
 	if m.reload == nil {
 		m.state = stateSavePartial
+		m.viewport.SetContent(Highlight(rec.content, m.th))
+		m.viewport.GotoTop()
 		m.setPersistentStatus(rec.title())
 		return m, nil
 	}
@@ -547,6 +549,8 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 			}
 			m.state = stateSavePartial
 			m.editedContent = rec.content
+			m.viewport.SetContent(Highlight(rec.content, m.th))
+			m.viewport.GotoTop()
 			if rec.err != nil {
 				m.issues = []resolve.Issue{{Kind: "write-partial", Context: rec.sourceLabel, Detail: rec.err.Error()}}
 			} else {
@@ -703,6 +707,8 @@ func (m Model) handleRepairFinished(msg repairFinishedMsg) (tea.Model, tea.Cmd) 
 	}
 	if msg.err != nil {
 		m.state = stateSavePartial
+		m.viewport.SetContent(Highlight(rec.content, m.th))
+		m.viewport.GotoTop()
 		m.setPersistentStatus("repair failed: " + msg.err.Error())
 		return m, nil
 	}

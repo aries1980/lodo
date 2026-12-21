@@ -50,7 +50,9 @@ no unavailable actions; a filter with no matches offers `Esc: clear filter`.
 The selected row stays visible in concrete themes via reverse video.
 
 The rows are the `forecast`/`check` Task set in outline order by default; graph
-issues are counted, not listed inline (see `lodo check`). The list header shows
+issues are counted, not listed inline (see `lodo check`). Containers are marked
+`[container]` in the Task cell and in the Task view header and properties. The
+list header shows
 the title, the filtered count when a filter is active, the active query (`/…`),
 the sort label, and the issue shortcut (`i N issues`) when issues exist.
 `i` opens a scrollable, read-only list of the loaded graph issues (kind,
@@ -60,9 +62,20 @@ reserved before spacing or padding the header, narrow terminals use compact
 labels (`2/18`, `by pri`), and secondary metadata is dropped before the query
 is hidden. The title and active keys are emphasised while sort labels and
 counts are dim; durations are right-aligned; horizontal cell padding is reduced
-before the Task column shrinks below its readable minimum; and the table header's
-bottom border is the only rule. Concrete themes remain plain text with reverse
-video for the selected row.
+before the Task column shrinks below its readable minimum (and at very narrow
+widths Task keeps the remaining cells rather than being crowded out by metadata
+columns); and the table header's bottom border is the only rule. Concrete
+themes remain plain text with reverse video for the selected row.
+
+All screens budget their height from the header, status, metadata and footer
+rows they actually render, giving the remaining rows to scrollable content. The
+compact Task summary is always one row; variable inherited properties live in
+the expanded view. At 20x6 the list still shows a selectable row, the Task view
+keeps its back action and the picker keeps its selected option; when a screen
+cannot fit its required rows it shows a bounded resize prompt instead of
+overflowing. Terminal cell widths are measured with `lipgloss.Width` and
+truncation splits whole graphemes, so wide and combining characters never break
+cells or leave partial clusters.
 
 Keys: `enter` opens the view, `e` edits the full block, `c` completes the
 selected Task after confirmation, `d` deletes it after confirmation, `n` adds
@@ -195,13 +208,20 @@ the destination is known.
 `enter` shows the selected block's full raw `Content` in a scrollable
 viewport with syntax highlighting layered on, never transformed: `**bold**`,
 `` `code` ``, `[[links]]`, `((uuid))` block refs and `key:: value` property
-lines stay verbatim, only colorized. A header shows the Task title, canonical
-page, and graph; the viewport rewraps and re-renders on terminal resize. A
-footer shows the resolved effective properties (duration, Time Maps, priority,
-deadline) and marks inherited values with their source. Reload/save status is
-shown here too. Keys: `e` edits, `c` completes the Task, `d` deletes it after
-confirmation, `n` starts a new Task, `r` reloads, `?` shows help, `q`/`esc`
-returns to the list. Viewing is read-only: no calendar, store, or backend I/O.
+lines stay verbatim, only colorized. A header shows the Task title (marked
+`[container]` for containers), canonical page, and graph; the viewport rewraps
+and re-renders on terminal resize and keeps its scroll position where possible.
+A one-line sticky summary shows duration, Time Maps, priority and deadline
+without letting variable inherited fields consume the viewport. `Tab` toggles a
+scrollable expanded properties view with the full resolved properties:
+duration, Time Maps, priority, reference deadline, plan bounds (`plan-start`,
+`plan-end`), pin (`scheduled`), dependencies (`depends`), order, container and
+parent, plus inherited values with their source and source id. Containers show
+`container: yes`. Reload/save status is shown here too. Keys: `tab` toggles
+block content and expanded properties, `e` edits, `c` completes the Task, `d`
+deletes it after confirmation, `n` starts a new Task, `r` reloads, `?` shows
+help, `q`/`esc` returns to the list. Viewing is read-only: no calendar, store,
+or backend I/O.
 
 ## Edit (`e`)
 
@@ -326,9 +346,12 @@ height and wrap to its width.
 
 Confirmations name the action verb, source and consequences, and wrap long Task
 titles and destination metadata across lines (using terminal cell widths and
-whole graphemes) instead of hiding them behind an ellipsis. Failure and
-destructive confirmation views reserve the error colour; ordinary list rows,
-titles, counts, and sort labels stay quiet.
+whole graphemes) instead of hiding them behind an ellipsis. If a confirmation
+cannot show its target and consequences within the terminal height (for
+example at 20x6), it shows a bounded resize prompt, keeps `esc`/`n` cancellation
+available and refuses `y` until the terminal is resized enough to review the
+full confirmation. Failure and destructive confirmation views reserve the
+error colour; ordinary list rows, titles, counts, and sort labels stay quiet.
 
 ## What the TUI never does
 

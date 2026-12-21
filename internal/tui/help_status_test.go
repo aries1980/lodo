@@ -139,27 +139,51 @@ func TestResolvedPropertiesStayInStickyViewFooter(t *testing.T) {
 	view := m.View().Content
 	assertViewFits(t, view, 80, 10)
 	for _, want := range []string{
-		"-- resolved --",
 		"duration: 45m",
 		"time-map: deep-work",
 		"priority: A",
 		"deadline: 2026-12-31",
-		"time-map: deep-work (inherited page 2026-01-01)",
+		"tab: properties",
 	} {
 		if !strings.Contains(view, want) {
-			t.Fatalf("sticky resolved footer missing %q:\n%s", want, view)
+			t.Fatalf("compact summary missing %q:\n%s", want, view)
 		}
 	}
-	if strings.Contains(m.viewport.View(), "-- resolved --") {
-		t.Fatalf("resolved properties are inside scrollable viewport:\n%s", m.viewport.View())
+	if strings.Contains(view, "-- resolved --") || strings.Contains(view, "inherited page") {
+		t.Fatalf("compact summary unexpectedly expanded:\n%s", view)
+	}
+	if strings.Contains(m.viewport.View(), "duration: 45m") {
+		t.Fatalf("resolved summary is inside scrollable viewport:\n%s", m.viewport.View())
 	}
 
 	m.viewport.GotoBottom()
 	view = m.View().Content
-	if !strings.Contains(view, "-- resolved --") || !strings.Contains(view, "deadline: 2026-12-31") {
-		t.Fatalf("resolved footer scrolled away:\n%s", view)
+	if !strings.Contains(view, "duration: 45m") || !strings.Contains(view, "deadline: 2026-12-31") {
+		t.Fatalf("compact summary scrolled away:\n%s", view)
 	}
 	assertViewFits(t, view, 80, 10)
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	expanded := next.(Model)
+	expandedView := expanded.View().Content
+	assertViewFits(t, expandedView, 80, 10)
+	for _, want := range []string{"plan-start: —", "plan-end: —"} {
+		if !strings.Contains(expandedView, want) {
+			t.Fatalf("expanded view missing %q:\n%s", want, expandedView)
+		}
+	}
+	next, _ = expanded.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	scrolled := next.(Model).View().Content
+	assertViewFits(t, scrolled, 80, 10)
+	for _, want := range []string{
+		"time-map: deep-work (inherited page 2026-01-01)",
+		"pin: —",
+		"depends: —",
+	} {
+		if !strings.Contains(scrolled, want) {
+			t.Fatalf("scrolled expanded view missing %q:\n%s", want, scrolled)
+		}
+	}
 }
 
 func TestFooterForShowsInheritedProvenanceLines(t *testing.T) {
@@ -174,14 +198,21 @@ func TestFooterForShowsInheritedProvenanceLines(t *testing.T) {
 			{Property: "duration", Value: "1h", Source: "direct", Inherited: false},
 		},
 	}
-	want := "\n-- resolved --\n" +
-		"duration: 1h\n" +
-		"time-map: (global default)\n" +
-		"priority: A\n" +
-		"deadline: 2026-01-15\n" +
-		"time-map: deep-work (inherited page Home)\n" +
-		"priority: A (inherited ancestor parent-1)\n" +
-		"order: sequential (inherited page Home)\n"
+	want := strings.Join([]string{
+		"duration: 1h",
+		"time-map: (global default)",
+		"priority: A",
+		"deadline: 2026-01-15",
+		"plan-start: —",
+		"plan-end: —",
+		"pin: —",
+		"depends: —",
+		"order: parallel",
+		"container: no",
+		"time-map: deep-work (inherited page Home)",
+		"priority: A (inherited ancestor parent-1)",
+		"order: sequential (inherited page Home)",
+	}, "\n")
 	if got := footerFor("t2", &data); got != want {
 		t.Fatalf("footerFor(t2) =\n%q\nwant:\n%q", got, want)
 	}

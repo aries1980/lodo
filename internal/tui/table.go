@@ -139,44 +139,82 @@ func layoutTable(width int, multiSource bool) tableLayout {
 		flexIdx = n - 1
 	}
 	taskMin := specs[flexIdx].min
-	nonFlexBudget := budget - taskMin
-	if nonFlexBudget < minNonFlex {
-		nonFlexBudget = minNonFlex
-	}
-	extra := nonFlexBudget - minNonFlex
-	if maxExtra := prefNonFlex - minNonFlex; extra > maxExtra {
-		extra = maxExtra
-	}
-	if extra < 0 {
-		extra = 0
-	}
-	for extra > 0 {
-		progress := false
-		for i, s := range specs {
-			if s.flexible {
+	if budget < minNonFlex+taskMin {
+		taskWidth := budget - (n - 1)
+		if taskWidth > taskMin {
+			taskWidth = taskMin
+		}
+		if taskWidth < 1 {
+			taskWidth = 1
+		}
+		remaining := budget - taskWidth
+		for i := range specs {
+			if i == flexIdx {
 				continue
 			}
-			if widths[i] < s.pref {
-				widths[i]++
-				extra--
-				progress = true
-				if extra == 0 {
-					break
+			widths[i] = 1
+			remaining--
+		}
+		for remaining > 0 {
+			progress := false
+			for i, s := range specs {
+				if i == flexIdx || remaining == 0 {
+					continue
+				}
+				if widths[i] < s.min {
+					widths[i]++
+					remaining--
+					progress = true
 				}
 			}
+			if !progress {
+				break
+			}
 		}
-		if !progress {
-			break
+		if remaining > 0 {
+			taskWidth += remaining
 		}
+		widths[flexIdx] = taskWidth
+	} else {
+		nonFlexBudget := budget - taskMin
+		if nonFlexBudget < minNonFlex {
+			nonFlexBudget = minNonFlex
+		}
+		extra := nonFlexBudget - minNonFlex
+		if maxExtra := prefNonFlex - minNonFlex; extra > maxExtra {
+			extra = maxExtra
+		}
+		if extra < 0 {
+			extra = 0
+		}
+		for extra > 0 {
+			progress := false
+			for i, s := range specs {
+				if s.flexible {
+					continue
+				}
+				if widths[i] < s.pref {
+					widths[i]++
+					extra--
+					progress = true
+					if extra == 0 {
+						break
+					}
+				}
+			}
+			if !progress {
+				break
+			}
+		}
+		nonFlexTotal := 0
+		for i, s := range specs {
+			if !s.flexible {
+				nonFlexTotal += widths[i]
+			}
+		}
+		widths[flexIdx] = budget - nonFlexTotal
+		widths[flexIdx] = max(widths[flexIdx], 1)
 	}
-	nonFlexTotal := 0
-	for i, s := range specs {
-		if !s.flexible {
-			nonFlexTotal += widths[i]
-		}
-	}
-	widths[flexIdx] = budget - nonFlexTotal
-	widths[flexIdx] = max(widths[flexIdx], 1)
 
 	total := 0
 	for _, w := range widths {
@@ -229,6 +267,9 @@ func cellValue(key columnKey, t model.Task, data *Data) string {
 	switch key {
 	case colTask:
 		value = t.Text
+		if t.Container {
+			value = "[container] " + value
+		}
 	case colPage:
 		if page := data.PageOf[t.ID]; page != "" {
 			value = page
@@ -309,6 +350,29 @@ func tableStyles(th theme.Theme, pad int) table.Styles {
 	return s
 }
 
+func (m Model) listTableHeight() int {
+	status := 0
+	if m.status != "" {
+		status = 1
+	}
+	return m.terminalHeight() - 1 - status - 1
+}
+
+func (m Model) listCanFit() bool {
+	return m.listTableHeight() >= 3
+}
+
+func (m *Model) syncTableHeight() {
+	h := m.listTableHeight()
+	if h < 3 {
+		h = 3
+	}
+	m.table.SetHeight(h)
+	if len(m.table.Rows()) > 0 {
+		m.table.SetCursor(m.table.Cursor())
+	}
+}
+
 func (m *Model) applyTableLayout() {
 	layout := layoutTable(m.width, multiSourceData(m.data))
 	m.tableCols = layout.columns
@@ -316,10 +380,7 @@ func (m *Model) applyTableLayout() {
 	m.table.SetColumns(tableColumns(layout.columns))
 	m.table.SetStyles(tableStyles(m.th, layout.padding))
 	m.table.SetWidth(m.width)
-	h := m.height - 6
-	if h < 5 {
-		h = 5
-	}
-	m.table.SetHeight(h)
+	m.table.SetHeight(max(m.listTableHeight(), 3))
 	m.table.SetRows(m.taskRows(m.visibleTasks()))
+	m.syncTableHeight()
 }

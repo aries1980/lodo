@@ -91,9 +91,17 @@ func TestTUIViewEscapesControlsButKeepsAuthoredMarkdown(t *testing.T) {
 	view := m.viewContent()
 
 	assertNoRawControlExceptNewline(t, view)
-	for _, want := range []string{"**bold**", "`code`", "[[link]]", "café 🚀", `\x1b[2J`, `\r`, `\t`, `\nInjectedPage`, `\nInjectedValue`} {
+	for _, want := range []string{"**bold**", "`code`", "[[link]]", "café 🚀", `\x1b[2J`, `\r`, `\t`, `\nInjectedPage`} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view output missing %q:\n%s", want, view)
+		}
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	expanded := next.(Model).viewContent()
+	assertNoRawControlExceptNewline(t, expanded)
+	for _, want := range []string{`\nInjectedValue`, `\x1b[2J`, `id\t1`} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded properties output missing escaped value %q:\n%s", want, expanded)
 		}
 	}
 	if data.Blocks["task-1"].Content != content {

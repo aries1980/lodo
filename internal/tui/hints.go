@@ -88,14 +88,20 @@ func (m Model) stateActions() []hintAction {
 			footerAction("?", "help", "help"),
 		}
 	case stateView:
+		tabDesc, tabHelp := "properties", "show expanded properties"
+		if m.propertiesExpanded {
+			tabDesc, tabHelp = "block content", "show block content"
+		}
 		return []hintAction{
 			footerAction("esc/q", "back to list", "back to list"),
+			footerAction("tab", tabDesc, tabHelp),
 			footerAction("e", "edit", "edit in $EDITOR"),
 			footerAction("n", "new", "new task"),
 			footerAction("r", "reload", "reload"),
 			footerAction("c", "complete", "complete task"),
 			footerAction("d", "delete", "delete task"),
 			helpAction("up/down/j/k", "scroll"),
+			helpAction("home/end/g/G", "first/last"),
 			helpAction("pgup/pgdn", "page"),
 			footerAction("?", "help", "help"),
 		}
@@ -285,6 +291,9 @@ func (m Model) footerSegments() []string {
 			continue
 		}
 		if segment := action.footerSegment(); segment != "" {
+			if m.lineWidth() < 24 && action.key == "esc/q" && action.footerDesc == "back to list" {
+				segment = action.key + ": back"
+			}
 			segments = append(segments, segment)
 		}
 	}

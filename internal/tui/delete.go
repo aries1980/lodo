@@ -95,7 +95,7 @@ func deleteImpactUnknown(source run.Source, sourceFound, adapterUsed, adapterOK 
 		return true, "the adapter could not report descendants not shown in the loaded block tree"
 	}
 	if !sourceFound || source.Client == nil {
-		return true, "the source adapter is unavailable, so its deletion scope cannot be verified"
+		return true, "source adapter unavailable"
 	}
 	if strings.TrimSpace(source.Backend) == keep.BackendPersonal {
 		return true, "this Keep source may delete nested checklist items not shown in the loaded block tree"
