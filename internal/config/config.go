@@ -8,6 +8,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -66,10 +67,15 @@ type Logseq struct {
 	APIURL string `yaml:"api_url"`
 	// TimeMapsPage names the page holding the Time Maps; default "Time Maps".
 	TimeMapsPage string `yaml:"time_maps_page"`
-	// Insecure skips TLS verification for an app serving a self-signed
-	// certificate. It is machine-bound, so it lives in the file (ADR 0005),
-	// never as a flag: whoever wrote the config accepted that certificate.
+	// Insecure is retained only to reject the removed blanket TLS bypass
+	// with migration guidance. TLS verification is always on; trust a
+	// private or self-signed CA with CAFile instead.
 	Insecure bool `yaml:"insecure"`
+	// CAFile is an optional PEM file of extra CA certificates trusted in
+	// addition to the system trust store for this graph's HTTPS endpoint.
+	// Relative paths resolve against the config file directory; empty uses
+	// the system roots. A per-graph CAFile overrides this global value.
+	CAFile string `yaml:"ca_file"`
 	// Flavour selects the graph API: auto (detect response shapes), file
 	// (file-based graph), or db (DB graph). Auto refuses writes until it
 	// has identified the graph. Empty means auto.
@@ -86,8 +92,12 @@ type GraphSource struct {
 	// Name is the graph slug (work, family, personal). It fills
 	// Task.Graph, check/forecast output and the calendar graph field.
 	Name string `yaml:"name"`
-	// APIURL is this graph HTTP API endpoint.
+	// APIURL is this graph HTTP API endpoint. Plain http is accepted only
+	// on loopback; remote endpoints require HTTPS with verified TLS.
 	APIURL string `yaml:"api_url"`
+	// CAFile optionally overrides logseq.ca_file for this graph's HTTPS
+	// endpoint. Empty means the global ca_file.
+	CAFile string `yaml:"ca_file"`
 	// Flavour optionally pins this graph's API: auto, file, or db.
 	// Empty means the global flavour.
 	Flavour string `yaml:"flavour"`
@@ -244,6 +254,9 @@ func Load(path string) (Config, error) {
 	if err := resolveSQLitePaths(&cfg, filepath.Dir(path)); err != nil {
 		return Config{}, err
 	}
+	if err := resolveLogseqCAFiles(&cfg, filepath.Dir(path)); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -265,6 +278,7 @@ const (
 func validate(cfg Config) (Config, error) {
 	cfg.Logseq.APIURL = strings.TrimSpace(cfg.Logseq.APIURL)
 	cfg.Logseq.TimeMapsPage = strings.TrimSpace(cfg.Logseq.TimeMapsPage)
+	cfg.Logseq.CAFile = strings.TrimSpace(cfg.Logseq.CAFile)
 	cfg.Logseq.Flavour = normalizeFlavour(cfg.Logseq.Flavour)
 	cfg.Keep.SyncURL = strings.TrimSpace(cfg.Keep.SyncURL)
 	cfg.Keep.AuthURL = strings.TrimSpace(cfg.Keep.AuthURL)
@@ -286,6 +300,7 @@ func validate(cfg Config) (Config, error) {
 		g := &cfg.Logseq.Graphs[i]
 		g.Name = strings.TrimSpace(g.Name)
 		g.APIURL = strings.TrimSpace(g.APIURL)
+		g.CAFile = strings.TrimSpace(g.CAFile)
 		g.Flavour = strings.ToLower(strings.TrimSpace(g.Flavour))
 		g.TimeMapsPage = strings.TrimSpace(g.TimeMapsPage)
 		g.DefaultTimeMap = strings.TrimSpace(g.DefaultTimeMap)
@@ -303,11 +318,14 @@ func validate(cfg Config) (Config, error) {
 	cfg.UI.Theme = strings.TrimSpace(cfg.UI.Theme)
 	cfg.TUI.NewTaskTemplate = strings.TrimSpace(cfg.TUI.NewTaskTemplate)
 
+	if cfg.Logseq.Insecure {
+		return Config{}, ErrLogseqInsecure
+	}
 	if len(cfg.Logseq.Graphs) == 0 && cfg.Logseq.APIURL == "" && len(cfg.Keep.Sources) == 0 && len(cfg.SQLite.Sources) == 0 {
 		return Config{}, fmt.Errorf("no task source configured: set logseq.api_url, logseq.graphs, keep.sources, or sqlite.sources")
 	}
 	if cfg.Logseq.APIURL != "" {
-		if err := checkAPIURL(cfg.Logseq.APIURL); err != nil {
+		if err := checkAPIURL("logseq.api_url", cfg.Logseq.APIURL); err != nil {
 			return Config{}, err
 		}
 		if err := checkFlavour("logseq.flavour", cfg.Logseq.Flavour); err != nil {
@@ -381,11 +399,22 @@ func validate(cfg Config) (Config, error) {
 	return cfg, nil
 }
 
-// checkAPIURL validates one absolute http(s) URL.
-func checkAPIURL(raw string) error {
+// ErrLogseqInsecure is returned when a config still asks for the removed
+// logseq.insecure blanket TLS bypass.
+var ErrLogseqInsecure = errors.New("logseq.insecure is no longer supported because TLS verification is always on; remove logseq.insecure and set logseq.ca_file (or logseq.graphs[].ca_file) to the PEM CA certificate, or use loopback http")
+
+// checkAPIURL validates one absolute http(s) URL. Plain http is accepted only
+// on loopback; remote endpoints require https.
+func checkAPIURL(field, raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("logseq.api_url %q: must be an absolute http(s) URL", raw)
+	if err != nil || u.Opaque != "" || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return fmt.Errorf("%s %q: must be an absolute http(s) URL", field, raw)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s %q: must not include userinfo", field, raw)
+	}
+	if u.Scheme == "http" && !norm.IsLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("%s %q: plain http is only allowed on loopback; use https with a trusted CA (logseq.ca_file or logseq.graphs[].ca_file)", field, raw)
 	}
 	return nil
 }
@@ -408,9 +437,8 @@ func validateGraphs(graphs []GraphSource) error {
 		if g.APIURL == "" {
 			return fmt.Errorf("logseq.graphs[%d].api_url: required", i)
 		}
-		u, err := url.Parse(g.APIURL)
-		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-			return fmt.Errorf("logseq.graphs[%d].api_url %q: must be an absolute http(s) URL", i, g.APIURL)
+		if err := checkAPIURL(fmt.Sprintf("logseq.graphs[%d].api_url", i), g.APIURL); err != nil {
+			return err
 		}
 		if err := checkFlavour(fmt.Sprintf("logseq.graphs[%d].flavour", i), g.Flavour); err != nil {
 			return err
@@ -464,6 +492,19 @@ func (l Logseq) FlavourForGraph(name string) string {
 		return l.Flavour
 	}
 	return FlavourAuto
+}
+
+// CAFileForGraph returns the effective CA bundle path for a graph: the
+// per-graph override when set, else the global ca_file. Empty name means
+// single-graph mode.
+func (l Logseq) CAFileForGraph(name string) string {
+	want := parse.Slugify(name)
+	for _, g := range l.Graphs {
+		if parse.Slugify(g.Name) == want && g.CAFile != "" {
+			return g.CAFile
+		}
+	}
+	return l.CAFile
 }
 
 // validateKeepSources checks Keep source names (required, slugifiable,
@@ -577,6 +618,50 @@ func resolveSQLitePaths(cfg *Config, configDir string) error {
 		s.Path = resolved
 	}
 	return nil
+}
+
+// resolveLogseqCAFiles resolves configured CA bundle paths: relative paths
+// against the config file directory and ~ against home, like SQLite paths.
+func resolveLogseqCAFiles(cfg *Config, configDir string) error {
+	if cfg.Logseq.CAFile != "" {
+		resolved, err := resolveConfigPath(cfg.Logseq.CAFile, configDir)
+		if err != nil {
+			return fmt.Errorf("logseq.ca_file %q: %w", cfg.Logseq.CAFile, err)
+		}
+		cfg.Logseq.CAFile = resolved
+	}
+	for i := range cfg.Logseq.Graphs {
+		g := &cfg.Logseq.Graphs[i]
+		if g.CAFile == "" {
+			continue
+		}
+		resolved, err := resolveConfigPath(g.CAFile, configDir)
+		if err != nil {
+			return fmt.Errorf("logseq.graphs[%d].ca_file %q: %w", i, g.CAFile, err)
+		}
+		g.CAFile = resolved
+	}
+	return nil
+}
+
+// resolveConfigPath turns a config-file-relative path into a cleaned path.
+func resolveConfigPath(raw, configDir string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	switch {
+	case raw == "~" || strings.HasPrefix(raw, "~/"):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		if raw == "~" {
+			return filepath.Clean(home), nil
+		}
+		return filepath.Clean(filepath.Join(home, strings.TrimPrefix(raw, "~/"))), nil
+	case filepath.IsAbs(raw):
+		return filepath.Clean(raw), nil
+	default:
+		return filepath.Clean(filepath.Join(configDir, raw)), nil
+	}
 }
 
 // checkKeepURL validates one effective Keep override URL: an absolute URL

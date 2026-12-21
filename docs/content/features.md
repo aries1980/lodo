@@ -135,7 +135,9 @@ logseq:
 ```
 
 Each graph needs its own Logseq window on its own HTTP port (one endpoint =
-current graph only). SQLite task databases can be mixed in after graphs and
+current graph only). Remote graphs require HTTPS; private or self-signed CAs
+are trusted through `ca_file` globally or per graph, never by disabling
+verification. SQLite task databases can be mixed in after graphs and
 Keep sources with `sqlite.sources`. The canonical `Time Maps` page is read
 from the first source; each source names a `default_time_map`, and any explicit
 `time-map::` on a Task, parent block, or page overrides it. `depends::` and

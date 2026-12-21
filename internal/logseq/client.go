@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -15,10 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"encoding/json/jsontext"
-
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/jsonx"
+	"github.com/aries1980/lodo/internal/norm"
 	"github.com/aries1980/lodo/internal/parse"
 )
 
@@ -52,11 +52,14 @@ func NewClient(apiURL, token string, hc *http.Client) (*apiClient, error) {
 // either read shape and detects an unambiguous response before writing.
 func NewClientForFlavour(apiURL, token string, hc *http.Client, flavour string) (*apiClient, error) {
 	u, err := url.Parse(apiURL)
-	if err != nil {
-		return nil, fmt.Errorf("logseq client: %w", err)
+	if err == nil {
+		u.Scheme = strings.ToLower(u.Scheme)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Opaque != "" || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" || u.User != nil {
 		return nil, fmt.Errorf("logseq client: %q: must be an absolute http(s) URL", apiURL)
+	}
+	if u.Scheme == "http" && !norm.IsLoopbackHost(u.Hostname()) {
+		return nil, fmt.Errorf("logseq client: %q: plain http is only allowed on loopback; use https with logseq.ca_file for a private CA", apiURL)
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
@@ -238,10 +241,11 @@ func errorCause(err error) error {
 // tlsHint names the fix when the handshake failed on trust: the stock app
 // serves plain HTTP, so an https api_url against a self-signed or
 // private-CA endpoint fails here with x509 unknown authority. The hint
-// points at the scheme first, then the two ways to trust the endpoint.
+// points at the scheme first, then the ways to trust the endpoint.
 func tlsHint(err error) string {
 	const hint = "check logseq.api_url scheme (Logseq defaults to http://127.0.0.1:12315/api); " +
-		"for self-signed TLS set logseq.insecure: true, or install the CA in the system store"
+		"for a self-signed or private-CA endpoint set logseq.ca_file (or logseq.graphs[].ca_file) to its PEM certificate, " +
+		"or install the CA in the system trust store"
 	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
 		return hint
 	}

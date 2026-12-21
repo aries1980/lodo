@@ -164,8 +164,10 @@ runs is never clobbered.
 * **Logseq unreachable** — `check`/`forecast`/`schedule`/`explain` probe first and fail
   fast (2s → 4s → 8s, 3 attempts; each retry noted on stderr). Logseq must be running
   with the API server on; check `logseq.api_url` scheme (`http://127.0.0.1:12315/api`
-  by default) and token. 401/403 fails immediately without retry — fix the token
-  (`LODO_LOGSEQ_TOKEN`, `--logseq-token`, per-graph `--logseq-graph-token`).
+  by default) and token. Remote URLs require HTTPS; for a self-signed or private-CA
+  certificate set `logseq.ca_file` (or per graph `logseq.graphs[].ca_file`) instead
+  of the removed `logseq.insecure`. 401/403 fails immediately without retry — fix
+  the token (`LODO_LOGSEQ_TOKEN`, `--logseq-token`, per-graph `--logseq-graph-token`).
 * **Calendar auth failed** — HTTP 401 or `invalid_grant` names the calendar
   (`write calendar "primary"`, `read calendar "…"`) and means the grant is expired or
   revoked: re-run `auth google` with the account whose calendar `calendar.id` names;

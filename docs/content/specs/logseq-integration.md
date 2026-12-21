@@ -46,6 +46,13 @@ and DB graphs share the `graph` seam; the adapter normalizes both shapes).
 The API URL comes from `config.yaml`; the token from `credentials.json`.
 See [`configuration.md`](./configuration.md).
 
+Plain `http://` URLs are accepted only on loopback, which covers the stock
+Logseq desktop app (`http://127.0.0.1:12315/api`). Remote endpoints must use
+HTTPS with normal certificate verification. Trust a self-hosted or private CA
+with `logseq.ca_file`, or per graph with `logseq.graphs[].ca_file`; the former
+`logseq.insecure` verification bypass is rejected. Migration steps are in
+[`configuration.md`](./configuration.md#migrating-from-logseqinsecure).
+
 One endpoint always serves its **current graph only**: every `Editor.*` call
 resolves against `(state/get-current-repo)` with no repo argument, and
 `App.getCurrentGraph` is read-only. Multi-graph therefore means N clients

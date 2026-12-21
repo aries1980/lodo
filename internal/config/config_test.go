@@ -99,7 +99,7 @@ calendar:
 	}
 }
 
-func TestInsecureApplies(t *testing.T) {
+func TestInsecureRejectedWithMigration(t *testing.T) {
 	body := `
 logseq:
   api_url: https://logseq.example/api
@@ -113,15 +113,14 @@ calendar:
 ui:
   theme: monokai
 `
-	cfg, err := config.Load(write(t, body))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	_, err := config.Load(write(t, body))
+	if err == nil {
+		t.Fatal("Load accepted logseq.insecure: true")
 	}
-	if !cfg.Logseq.Insecure {
-		t.Fatal("logseq.insecure: true must reach the config")
-	}
-	if cfg.UI.Theme != "monokai" {
-		t.Fatalf("UI.Theme = %q, want monokai", cfg.UI.Theme)
+	for _, want := range []string{"logseq.insecure", "logseq.ca_file", "TLS verification"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load error = %q, want it to contain %q", err.Error(), want)
+		}
 	}
 }
 

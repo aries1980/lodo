@@ -17,10 +17,11 @@ const documented = `
 logseq:
   api_url: http://127.0.0.1:12315/api
   time_maps_page: Time Maps
-  insecure: true
+  ca_file: /etc/ssl/certs/logseq-ca.pem
   graphs:
     - name: work
       api_url: http://127.0.0.1:12316/api
+      ca_file: /etc/ssl/certs/work-ca.pem
       time_maps_page: Work Maps
       default_time_map: deep-work
 scheduling:
@@ -50,11 +51,12 @@ func TestDocumentedKeysDecode(t *testing.T) {
 		Logseq: config.Logseq{
 			APIURL:       "http://127.0.0.1:12315/api",
 			TimeMapsPage: "Time Maps",
-			Insecure:     true,
+			CAFile:       "/etc/ssl/certs/logseq-ca.pem",
 			Flavour:      config.FlavourAuto,
 			Graphs: []config.GraphSource{{
 				Name:           "work",
 				APIURL:         "http://127.0.0.1:12316/api",
+				CAFile:         "/etc/ssl/certs/work-ca.pem",
 				TimeMapsPage:   "Work Maps",
 				DefaultTimeMap: "deep-work",
 			}},
@@ -84,9 +86,11 @@ func TestStringsAreTrimmed(t *testing.T) {
 logseq:
   api_url: "  http://127.0.0.1:12315/api  "
   time_maps_page: "  Time Maps  "
+  ca_file: "  /etc/ssl/certs/logseq-ca.pem  "
   graphs:
     - name: "  work  "
       api_url: "  http://127.0.0.1:12316/api  "
+      ca_file: "  /etc/ssl/certs/work-ca.pem  "
       time_maps_page: "  Work Maps  "
       default_time_map: "  deep-work  "
 scheduling:
@@ -107,10 +111,12 @@ ui:
 		Logseq: config.Logseq{
 			APIURL:       "http://127.0.0.1:12315/api",
 			TimeMapsPage: "Time Maps",
+			CAFile:       "/etc/ssl/certs/logseq-ca.pem",
 			Flavour:      config.FlavourAuto,
 			Graphs: []config.GraphSource{{
 				Name:           "work",
 				APIURL:         "http://127.0.0.1:12316/api",
+				CAFile:         "/etc/ssl/certs/work-ca.pem",
 				TimeMapsPage:   "Work Maps",
 				DefaultTimeMap: "deep-work",
 			}},

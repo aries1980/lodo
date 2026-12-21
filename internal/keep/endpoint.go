@@ -2,9 +2,10 @@ package keep
 
 import (
 	"fmt"
-	"net"
 	"net/url"
 	"strings"
+
+	"github.com/aries1980/lodo/internal/norm"
 )
 
 // Production origins the official and personal Keep transports speak to.
@@ -75,12 +76,7 @@ func ParseTrustedOrigin(raw string) (string, error) {
 
 // IsLoopbackHost reports whether host names the local machine.
 func IsLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
-	if h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
+	return norm.IsLoopbackHost(host)
 }
 
 func parseEndpoint(raw string) (*url.URL, string, error) {

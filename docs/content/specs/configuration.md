@@ -36,7 +36,7 @@ all; a credentials file that is present must still be `0600` and valid JSON.
 logseq:
   api_url: http://127.0.0.1:12315/api
   time_maps_page: Time Maps   # configurable so `lodo/time-maps` is a one-line change
-  insecure: false             # true for an app serving a self-signed certificate
+  # ca_file: ~/.config/lodo/logseq-ca.pem  # optional extra CA bundle for HTTPS
   flavour: auto               # auto (default) | file (OG) | db (DB 2.x)
 
 keep:                         # Google Keep backends (keep-integration.md); omit when unused
@@ -98,9 +98,17 @@ tui:
   calendar whose summary contains one (case-insensitive) is free. Timed events are
   never matched. Unused when `ignore_read_all_day` is true. Entries are trimmed,
   lowercased, and de-duplicated.
-- **`logseq.insecure`** — skip TLS verification for an app serving a self-signed
-  certificate. It is machine-bound, so it lives in this file rather than a flag: writing
-  `true` here is the acceptance of that one certificate.
+- **`logseq.api_url`** — the Logseq HTTP API endpoint. Plain `http://` is accepted
+  only on loopback (`localhost`, `127.0.0.0/8`, `::1`); remote endpoints must use
+  `https://` with verified TLS.
+- **`logseq.ca_file`** — optional path to a PEM file with one or more extra CA
+  certificates trusted in addition to the system trust store for Logseq HTTPS.
+  Relative paths resolve against the config file directory and `~` expands to
+  home. This is how a self-hosted Logseq with a private CA or self-signed
+  certificate is trusted: hostname and chain verification stay on.
+- **`logseq.insecure`** — removed; `true` is now rejected because it disabled TLS
+  verification for every Logseq graph. See
+  [Migrating from `logseq.insecure`](#migrating-from-logseqinsecure).
 - **`logseq.flavour`** — which Logseq graph API to speak: `auto` (default, detects an unambiguous file or DB response and refuses writes if it cannot), `file` (Logseq OG), or `db` (Logseq DB 2.x). Scheduling meaning is identical; see [logseq-integration](./logseq-integration.md#flavours). A DB failure names the flavour, so the flavour in use is visible in probe errors.
 - **`keep.sources`** — Keep note sets to merge, in priority order after
   the Logseq graphs ([`backends.md`](./backends.md),
@@ -155,6 +163,27 @@ tui:
   guide and resolved Time Map slugs shown in the editor file) are stripped and
   never saved.
 
+### Migrating from `logseq.insecure`
+
+Existing remote or self-hosted HTTPS setups that used `logseq.insecure: true`:
+
+1. Remove `insecure: true` from the `logseq` block. Trusting TLS is no longer
+   skipped for any graph.
+2. Save the private CA certificate (or the self-signed Logseq certificate) in PEM
+   form, for example `~/.config/lodo/logseq-ca.pem`. A bundle containing the
+   issuing CA chain works too; alternatively install the CA in the operating
+   system trust store.
+3. Set `logseq.ca_file` to that file for single-graph mode, or set
+   `logseq.graphs[].ca_file` when graphs use different CAs. A per-graph entry
+   overrides `logseq.ca_file`; other graphs fall back to it.
+4. Run `lodo check`. Verification remains enabled, so a wrong certificate,
+   hostname or chain still fails.
+
+Local Logseq on `http://127.0.0.1:12315/api` needs no TLS setting at all: remove
+`insecure` and keep the loopback HTTP URL. Plain `http://` to a non-loopback host
+is rejected, and an untrusted self-signed HTTPS endpoint fails until its CA is
+configured in `ca_file` or the system trust store.
+
 ## Multiple graphs
 
 One endpoint always serves its current graph only, so each graph needs its
@@ -172,6 +201,7 @@ logseq:
       default_time_map: deep-work
     - name: family
       api_url: http://127.0.0.1:12316/api
+      # ca_file: ~/.config/lodo/family-ca.pem  # private CA for this graph
       default_time_map: weekends
 ```
 
@@ -179,7 +209,11 @@ logseq:
   stored on Managed Events as `graph`, and used for token lookup. Unique,
   case-insensitively.
 - **`api_url`** — this graph HTTP API endpoint. Required per graph; the
-  top-level `logseq.api_url` is then optional (single-graph mode uses it).
+  top-level `logseq.api_url` is then optional (single-graph mode uses it). Plain
+  `http://` is loopback-only; remote endpoints require verified HTTPS.
+- **`ca_file`** — optional per-graph CA bundle (PEM) for this graph's HTTPS
+  endpoint, overriding the global `logseq.ca_file`. Empty falls back to
+  `logseq.ca_file`, then the system trust store.
 - **`flavour`** — per-graph override: `auto`, `file`, or `db`. Empty means the
   global `logseq.flavour`. Mixed file and DB graphs work in one run.
 - **`default_time_map`** — graph-level fallback Time Map slug. Explicit
