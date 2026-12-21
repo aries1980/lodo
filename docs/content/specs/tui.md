@@ -202,15 +202,22 @@ selected Task `DONE` on the backend and reloads; the completed Task drops out
 of the Task list because `DONE` blocks are not scheduled. The block's full
 content is preserved except for the leading marker (or a `DONE ` prefix is
 added when the backend carries the marker out of band, as Keep checkboxes do).
+Completing a container whose block tree has pending `TODO`/`DOING` descendants
+warns in the confirmation and conflict views before applying and names the
+descendants that `DONE` suppression will hide; subtrees already under `DONE`
+or `CANCELLED` are not counted.
 The stale-write guard compares the loaded and live block versions (content,
 marker, native properties and target identity) first; if any changed or the
 block disappeared, completion is blocked by the conflict view (`o` completes
-anyway after rechecking the conflict version, `r` reloads and cancels the
-action, `esc` aborts). A moved, vanished or changed-again target keeps the
-pending completion and refreshes the conflict; the overwrite option is hidden
-in keys, footer and help when the block is gone. SQLite applies the write
-conditionally inside a transaction; other adapters recheck then write and keep
-the residual last-write-wins race described under Edit. Success shows
+anyway using the latest reviewed remote content, `r` reloads and cancels the
+action, `esc` aborts). The conflict draft and overwrite always apply `DONE` to
+that reviewed remote content, preserving external edits and unrelated text; if
+the remote changes again before `o`, the pending completion is kept and the
+conflict refreshes with the new content instead of writing or rolling it back.
+The overwrite option is hidden in keys, footer and help when the block is gone
+or already `DONE`/`CANCELLED`. SQLite applies the write conditionally inside a
+transaction; other adapters recheck then write and keep the residual
+last-write-wins race described under Edit. Success shows
 `Completed "<title>".`; a backend failure keeps the Task visible and reports it
 in the status line. It never touches the calendar or the store.
 

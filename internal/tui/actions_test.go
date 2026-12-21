@@ -199,7 +199,7 @@ func TestCompleteTaskConflictOverwriteCompletesAnyway(t *testing.T) {
 		return reloaded, nil
 	})
 	m.ops.fetchBlock = func(context.Context, Data, string) (string, bool, error) {
-		return "TODO Write the note\nduration:: 60m", true, nil
+		return "TODO Write the note\nduration:: 60m\nnote:: external edit", true, nil
 	}
 	next, _ := m.Update(runeKey('c'))
 	next, cmd := next.(Model).Update(runeKey('y'))
@@ -217,8 +217,8 @@ func TestCompleteTaskConflictOverwriteCompletesAnyway(t *testing.T) {
 	if msg.err != nil || msg.action != actionComplete {
 		t.Fatalf("overwrite complete = %#v", msg)
 	}
-	if savedContent != "DONE Write the note\nduration:: 30m" {
-		t.Fatalf("overwrite content = %q", savedContent)
+	if savedContent != "DONE Write the note\nduration:: 60m\nnote:: external edit" {
+		t.Fatalf("overwrite content = %q, want DONE applied to latest reviewed content", savedContent)
 	}
 	next, reloadCmd := completing.Update(msg)
 	if reloadCmd == nil {

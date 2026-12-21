@@ -319,8 +319,35 @@ func (m Model) viewSaveUncertain() string {
 		m.failureHelp("r: reload/inspect  esc: discard draft")
 }
 
+func (m Model) completeWarningLines() []string {
+	if len(m.actionDescendants) == 0 {
+		return nil
+	}
+	lines := []string{fmt.Sprintf("Warning: completing this container hides pending descendants (%d):", len(m.actionDescendants))}
+	shown := m.actionDescendants
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	for _, title := range shown {
+		lines = append(lines, "  - "+title)
+	}
+	if remaining := len(m.actionDescendants) - len(shown); remaining > 0 {
+		lines = append(lines, fmt.Sprintf("  +%d more", remaining))
+	}
+	return lines
+}
+
 func (m Model) conflictBody() string {
 	var sb strings.Builder
+	for i, line := range m.completeWarningLines() {
+		if m.conflictAction == actionComplete {
+			if i == 0 {
+				sb.WriteString(m.st.err.Render(line) + "\n")
+			} else {
+				sb.WriteString(m.st.dim.Render(line) + "\n")
+			}
+		}
+	}
 	switch m.conflictAction {
 	case actionDelete:
 		if !m.conflictMissing {
@@ -328,10 +355,15 @@ func (m Model) conflictBody() string {
 			sb.WriteString(Highlight(m.conflictRemote, m.th))
 		}
 	case actionComplete:
-		sb.WriteString(m.st.dim.Render("Draft:") + "\n")
-		sb.WriteString(Highlight(m.actionContent, m.th))
+		if m.actionContent != "" {
+			sb.WriteString(m.st.dim.Render("Draft:") + "\n")
+			sb.WriteString(Highlight(m.actionContent, m.th))
+		}
 		if !m.conflictMissing {
-			sb.WriteString("\n" + m.st.dim.Render("Remote:") + "\n")
+			if m.actionContent != "" {
+				sb.WriteString("\n")
+			}
+			sb.WriteString(m.st.dim.Render("Remote:") + "\n")
 			sb.WriteString(Highlight(m.conflictRemote, m.th))
 		}
 	default:
@@ -371,10 +403,16 @@ func (m Model) viewConflict() string {
 	switch m.conflictAction {
 	case actionComplete:
 		title = "Remote content changed — complete blocked"
-		hints = "o: complete anyway  r: reload/discard  esc: cancel"
+		hints = "r: reload/discard  esc: cancel"
+		if m.conflictOverwriteAllowed() {
+			hints = "o: complete anyway  " + hints
+		}
 	case actionDelete:
 		title = "Remote content changed — delete blocked"
-		hints = "o: delete anyway  r: reload/discard  esc: cancel"
+		hints = "r: reload/discard  esc: cancel"
+		if m.conflictOverwriteAllowed() {
+			hints = "o: delete anyway  " + hints
+		}
 	}
 	if m.conflictMissing && m.conflictAction != actionNone {
 		hints = "r: reload/discard  esc: cancel"
@@ -430,6 +468,13 @@ func (m Model) viewCompleteConfirm() string {
 		detail = fmt.Sprintf("Page: %s  %s", page, detail)
 	}
 	sb.WriteString(m.st.dim.Render(fitWidth(detail, width)) + "\n")
+	for i, line := range m.completeWarningLines() {
+		if i == 0 {
+			sb.WriteString(m.st.err.Render(fitWidth(line, width)) + "\n")
+		} else {
+			sb.WriteString(m.st.dim.Render(fitWidth(line, width)) + "\n")
+		}
+	}
 	sb.WriteString(m.failureHelp("y: complete  esc/n: cancel"))
 	return sb.String()
 }
@@ -561,6 +606,9 @@ func (m Model) helpContent() (string, []string) {
 		)
 	case stateCompleteConfirm:
 		title = "Help — Complete task"
+		if len(m.actionDescendants) > 0 {
+			lines = append(lines, "warning: completing this container hides pending descendants")
+		}
 		lines = append(lines,
 			"y: complete task",
 			"esc/n: cancel",
@@ -579,7 +627,7 @@ func (m Model) helpContent() (string, []string) {
 		title = "Help — Remote content changed"
 		switch m.conflictAction {
 		case actionComplete:
-			if !m.conflictMissing {
+			if m.conflictOverwriteAllowed() {
 				lines = append(lines, "o: complete anyway")
 			}
 			lines = append(lines,
@@ -591,7 +639,7 @@ func (m Model) helpContent() (string, []string) {
 				"q/ctrl+c: quit",
 			)
 		case actionDelete:
-			if !m.conflictMissing {
+			if m.conflictOverwriteAllowed() {
 				lines = append(lines, "o: delete anyway")
 			}
 			lines = append(lines,
@@ -603,7 +651,7 @@ func (m Model) helpContent() (string, []string) {
 				"q/ctrl+c: quit",
 			)
 		default:
-			if !m.conflictMissing {
+			if m.conflictOverwriteAllowed() {
 				lines = append(lines, "o: overwrite with draft")
 			}
 			lines = append(lines,

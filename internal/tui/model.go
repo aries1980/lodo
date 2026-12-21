@@ -177,6 +177,7 @@ type Model struct {
 	recovery              *saveRecovery
 	actionOrigin          state
 	actionText            string
+	actionDescendants     []string
 	deleteID              string
 	deleteText            string
 	reloadAction          taskAction

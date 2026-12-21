@@ -71,4 +71,8 @@ and keep the Task visible with an error when the write fails. They are explicit
 user actions, like the editor save, and still never touch the calendar or the
 store. Completion supersedes the v0.1 edit rule that `$EDITOR` saves cannot
 demote a Task: `$EDITOR` still refuses to demote, while `c` is the deliberate
-completion path.
+completion path. Completing a container warns about pending `TODO`/`DOING`
+descendants that become hidden once the block is `DONE`. On a conflict, the
+completion draft and overwrite recompute `DONE` over the latest reviewed remote
+content, preserving external edits and unrelated text; a second concurrent
+change refreshes the conflict without writing.

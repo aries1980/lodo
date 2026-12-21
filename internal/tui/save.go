@@ -590,6 +590,7 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 		m.reloadActionText = ""
 		m.actionText = ""
 		m.actionContent = ""
+		m.actionDescendants = nil
 		m.actionOrigin = stateList
 		m.deleteID = ""
 		m.deleteText = ""

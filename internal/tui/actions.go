@@ -118,6 +118,61 @@ func completeTaskContent(content string) (string, bool) {
 	return "", false
 }
 
+func completionFromVersion(v blockVersion, found bool) (string, bool) {
+	if !found {
+		return "", false
+	}
+	marker := strings.ToUpper(strings.TrimSpace(v.Marker))
+	if marker == string(model.MarkerDONE) || marker == string(model.MarkerCANCELLED) {
+		return "", false
+	}
+	return completeTaskContent(v.Content)
+}
+
+func pendingDescendantTitles(data Data, id string) []string {
+	if id == "" {
+		return nil
+	}
+	var target *graph.Block
+	if input, ok := data.Inputs[data.GraphOf[id]]; ok {
+		target = findBlock(input.Trees, id)
+	}
+	if target == nil {
+		target = data.Blocks[id]
+	}
+	if target == nil {
+		return nil
+	}
+	var titles []string
+	seen := map[*graph.Block]bool{}
+	var walk func([]*graph.Block)
+	walk = func(blocks []*graph.Block) {
+		for _, block := range blocks {
+			if block == nil || seen[block] {
+				continue
+			}
+			seen[block] = true
+			marker := strings.ToUpper(strings.TrimSpace(canonicalMarker(block)))
+			if marker == string(model.MarkerDONE) || marker == string(model.MarkerCANCELLED) {
+				continue
+			}
+			if marker == string(model.MarkerTODO) || marker == string(model.MarkerDOING) {
+				title := taskTitleFromContent(block.Content)
+				if title == "" {
+					title = block.UUID
+				}
+				if title == "" {
+					title = "untitled"
+				}
+				titles = append(titles, title)
+			}
+			walk(block.Children)
+		}
+	}
+	walk(target.Children)
+	return titles
+}
+
 func deleteBlockFromSource(ctx context.Context, data Data, id string) error {
 	graphName := data.GraphOf[id]
 	source, found := findSource(data, graphName)
@@ -165,6 +220,7 @@ func (m *Model) beginComplete() (tea.Model, tea.Cmd) {
 	m.actionOrigin = m.state
 	m.actionText = task.Text
 	m.actionContent = completed
+	m.actionDescendants = pendingDescendantTitles(m.data, task.ID)
 	m.state = stateCompleteConfirm
 	return *m, nil
 }
@@ -199,6 +255,7 @@ func (m *Model) startDelete() {
 	m.deleteID = task.ID
 	m.deleteText = task.Text
 	m.actionContent = ""
+	m.actionDescendants = nil
 	m.state = stateDeleteConfirm
 	m.clearStatus()
 }
@@ -213,6 +270,7 @@ func (m *Model) cancelAction() (tea.Model, tea.Cmd) {
 	m.actionOrigin = stateList
 	m.actionText = ""
 	m.actionContent = ""
+	m.actionDescendants = nil
 	m.deleteID = ""
 	m.deleteText = ""
 	m.clearStatus()
@@ -273,9 +331,10 @@ func (m *Model) guardedCompleteCmd(id, loaded, completed string) tea.Cmd {
 			return taskActionMsg{id: id, action: actionComplete, text: text, err: err}
 		}
 		if !found || !versionEqual(current, expected) {
+			latest, _ := completionFromVersion(current, found)
 			return actionStaleMsg{
 				id: id, action: actionComplete, text: text, loaded: expected.Content,
-				remote: current.Content, found: found, completed: completed,
+				remote: current.Content, found: found, completed: latest,
 				loadedVersion: expected, remoteVersion: current, hasVersion: true,
 			}
 		}
@@ -317,9 +376,13 @@ func (m *Model) refreshActionWriteConflict(ctx context.Context, data Data, id st
 	if err != nil {
 		return msg
 	}
+	completedForConflict := completed
+	if action == actionComplete {
+		completedForConflict, _ = completionFromVersion(current, found)
+	}
 	return actionStaleMsg{
 		id: id, action: action, text: text, loaded: expected.Content,
-		remote: current.Content, found: found, completed: completed,
+		remote: current.Content, found: found, completed: completedForConflict,
 		loadedVersion: expected, remoteVersion: current, hasVersion: true,
 	}
 }
@@ -334,9 +397,13 @@ func (m *Model) overrideActionCmd(action taskAction, id, text, completed string,
 			return taskActionMsg{id: id, action: action, text: text, err: err}
 		}
 		if !found || !versionEqual(current, expected) {
+			completedForConflict := completed
+			if action == actionComplete {
+				completedForConflict, _ = completionFromVersion(current, found)
+			}
 			return actionStaleMsg{
 				id: id, action: action, text: text, loaded: expected.Content,
-				remote: current.Content, found: found, completed: completed,
+				remote: current.Content, found: found, completed: completedForConflict,
 				loadedVersion: expected, remoteVersion: current, hasVersion: true,
 			}
 		}
@@ -344,7 +411,11 @@ func (m *Model) overrideActionCmd(action taskAction, id, text, completed string,
 		var msg tea.Msg
 		switch action {
 		case actionComplete:
-			msg = completeTaskCmd(ctx, writeData, ops, id, completed, text)()
+			latest, ok := completionFromVersion(expected, true)
+			if !ok {
+				return taskActionMsg{id: id, action: action, text: text, err: errors.New("task is not marked TODO or DOING")}
+			}
+			msg = completeTaskCmd(ctx, writeData, ops, id, latest, text)()
 		case actionDelete:
 			msg = deleteTaskCmd(ctx, writeData, ops, id, text)()
 		default:
@@ -354,15 +425,33 @@ func (m *Model) overrideActionCmd(action taskAction, id, text, completed string,
 	}
 }
 
+func (m Model) conflictOverwriteAllowed() bool {
+	if m.conflictMissing {
+		return false
+	}
+	if m.conflictAction == actionComplete {
+		_, ok := completionFromVersion(m.conflictVersion(), true)
+		return ok
+	}
+	return true
+}
+
 func (m *Model) overwriteActionConflict() (tea.Model, tea.Cmd) {
 	action := m.conflictAction
-	if action == actionNone || m.conflictMissing {
+	if action == actionNone || !m.conflictOverwriteAllowed() {
 		return *m, nil
 	}
 	id := m.selectedID
 	text := m.actionText
 	completed := m.actionContent
 	expected := m.conflictVersion()
+	if action == actionComplete {
+		latest, ok := completionFromVersion(expected, true)
+		if !ok {
+			return *m, nil
+		}
+		completed = latest
+	}
 	m.clearConflict()
 	m.state = stateSaving
 	switch action {
@@ -385,6 +474,7 @@ func (m *Model) reloadActionConflict() (tea.Model, tea.Cmd) {
 	m.actionOrigin = stateList
 	m.actionText = ""
 	m.actionContent = ""
+	m.actionDescendants = nil
 	m.deleteID = ""
 	m.deleteText = ""
 	m.reloadOrigin = origin
@@ -401,6 +491,7 @@ func (m Model) handleTaskAction(msg taskActionMsg) (tea.Model, tea.Cmd) {
 		m.actionOrigin = stateList
 		m.actionText = ""
 		m.actionContent = ""
+		m.actionDescendants = nil
 		m.deleteID = ""
 		m.deleteText = ""
 		m.restoreOrigin(origin)
@@ -414,6 +505,7 @@ func (m Model) handleTaskAction(msg taskActionMsg) (tea.Model, tea.Cmd) {
 	m.actionOrigin = stateList
 	m.actionText = ""
 	m.actionContent = ""
+	m.actionDescendants = nil
 	m.deleteID = ""
 	m.deleteText = ""
 	m.state = stateSaving
@@ -426,6 +518,20 @@ func (m Model) handleActionStale(msg actionStaleMsg) (tea.Model, tea.Cmd) {
 	m.selectedID = msg.id
 	m.actionText = msg.text
 	m.actionContent = msg.completed
+	if msg.action == actionComplete {
+		if msg.hasVersion {
+			if latest, ok := completionFromVersion(msg.remoteVersion, msg.found); ok {
+				m.actionContent = latest
+			} else {
+				m.actionContent = ""
+			}
+		} else if latest, ok := completionFromVersion(blockVersion{Content: msg.remote}, msg.found); ok {
+			m.actionContent = latest
+		} else {
+			m.actionContent = ""
+		}
+		m.actionDescendants = pendingDescendantTitles(m.data, msg.id)
+	}
 	m.conflictLoaded = msg.loaded
 	m.conflictRemote = msg.remote
 	loadedVersion := msg.loadedVersion

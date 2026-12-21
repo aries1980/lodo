@@ -222,7 +222,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "o":
-			if m.conflictMissing {
+			if !m.conflictOverwriteAllowed() {
 				return m, nil
 			}
 			if m.conflictAction == actionNone {
