@@ -59,7 +59,8 @@ checklists so the Keep UI checkbox remains the task marker.
   id `Pages` returned, no adapter title lookup checks page reads anymore,
   so `run.LoadGraph` refuses duplicate page names once, for every backend.
 - Credentials: official Keep reuses the Google grant (the `keep` scope
-  joins the `auth google` flow); personal Keep uses a per-account email
+  joins the `auth google` flow only with `--keep-scope`); personal Keep
+  uses a per-account email
   and master token (`keep.sources[].email`, `LODO_KEEP_TOKEN*`), with
   `lodo auth keep` minting and storing it. The sync root defaults to
   Google's mobile endpoint; `keep.sync_url` is an optional test/proxy

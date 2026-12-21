@@ -387,7 +387,8 @@ The intended setup, once the adapter is reworked, is:
 
 1. Enable the Keep API in the Google Cloud project that owns the OAuth
    client.
-2. Re-run `lodo auth google` so the `keep` scope is consented.
+2. Re-run `lodo auth google --keep-scope` so the `keep` scope is consented
+   (the default `auth google` grant requests Calendar access only).
 3. Configure `backend: keep-workspace` sources.
 
 Do not rely on this flavour yet; use `keep-personal` or Logseq.

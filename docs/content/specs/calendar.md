@@ -15,7 +15,11 @@ time; Time Maps are not calendars.
 
 - **Loopback OAuth** as the user, one-time, via `lodo auth google`. The refresh token is
   written to `credentials.json` (`0600`), never into the graph.
-- Scope: `https://www.googleapis.com/auth/calendar.events` (read and write events).
+- Scope: `https://www.googleapis.com/auth/calendar.events` (read and write events)
+  plus `https://www.googleapis.com/auth/calendar.calendars.readonly` (resolve
+  calendar aliases). `lodo auth google --keep-scope` opts in to also request the
+  official Keep scope for the experimental `keep-workspace` backend; it is not
+  requested by default.
 - The write calendar is `calendar.id` from `config.yaml` (default `primary`).
 - Shared calendars listed in `calendar.read_calendars` are busy-time input only.
   Lodo never writes to them, even if the Google share grants write access. Each

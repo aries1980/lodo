@@ -43,8 +43,9 @@ const CalendarMetaScope = "https://www.googleapis.com/auth/calendar.calendars.re
 const KeepScope = "https://www.googleapis.com/auth/keep"
 
 // KeepReadOnlyScope is the read-only twin. Lodo writes Time Maps pages
-// and TUI saves, so the full scope is the default; the constant names
-// the least-privilege alternative for read-only deployments.
+// and TUI saves, so the full scope is only requested when a user opts in
+// for the official Workspace Keep backend; the constant names the
+// least-privilege alternative for read-only deployments.
 const KeepReadOnlyScope = "https://www.googleapis.com/auth/keep.readonly"
 
 // Endpoint is Google's OAuth endpoints. The client secret goes in the POST
@@ -100,6 +101,10 @@ type Inputs struct {
 	// line at a time. In paste mode it is required (production passes the
 	// process's stdin); in the browser mode it is never read.
 	Lines io.Reader
+	// KeepScope opts in to the official Keep scope alongside the Calendar
+	// scopes. It is off by default so authorization only asks for what the
+	// Calendar needs unless the Workspace Keep backend is requested.
+	KeepScope bool
 }
 
 // Run executes the loopback flow, RFC 8252 style: bind a TLS-free listener
@@ -163,11 +168,15 @@ func Run(ctx context.Context, in Inputs) (Result, error) {
 		return Result{}, err
 	}
 
+	scopes := []string{Scope, CalendarMetaScope}
+	if in.KeepScope {
+		scopes = append(scopes, KeepScope)
+	}
 	conf := &oauth2.Config{
 		ClientID:     in.Client.ClientID,
 		ClientSecret: in.Client.ClientSecret,
 		Endpoint:     in.Endpoint,
-		Scopes:       []string{Scope, CalendarMetaScope, KeepScope},
+		Scopes:       scopes,
 		RedirectURL:  redirect,
 	}
 	authURL := conf.AuthCodeURL(state,
@@ -268,17 +277,16 @@ func redirect(conn net.Conn, state string) (code string, done bool, err error) {
 		answer(conn, http.StatusNotFound, "This port exists for the `lodo auth google` redirect; the rest passes through unanswered.")
 		return "", false, nil
 	}
-
+	if !stateMatches(q, state) {
+		answer(conn, http.StatusBadRequest, "The redirect does not belong to this `lodo auth google` run. Close this page and start the command again.")
+		return "", true, fmt.Errorf("google auth: the redirect's state does not match this run — start `lodo auth google` again")
+	}
 	if e := q.Get("error"); e != "" {
 		answer(conn, http.StatusBadRequest, "Lodo did not receive authorization. Close this page and run `lodo auth google` again.")
 		if code := redact.OAuthCode(e); code != "" {
 			return "", true, fmt.Errorf("google auth: Google reported %s", code)
 		}
 		return "", true, fmt.Errorf("google auth: Google reported an authorization error")
-	}
-	if q.Get("state") != state {
-		answer(conn, http.StatusBadRequest, "The redirect does not belong to this `lodo auth google` run. Close this page and start the command again.")
-		return "", true, fmt.Errorf("google auth: the redirect's state does not match this run — start `lodo auth google` again")
 	}
 
 	code = q.Get("code")
@@ -303,9 +311,10 @@ func answer(conn net.Conn, status int, text string) {
 // one carries the code — a full redirect address (the address Google sends
 // the browser to still shows in the address bar even though it fails to
 // load off its origin, which is exactly what the flow wants copied) or the
-// bare code. The state on a full address must match this run; empty lines
-// and anything else pass on to the next. Reaching the end without a usable
-// code is the error, as is a denied pasted grant.
+// bare code. The state on a full address must be present and match this
+// run before its success or error fields are used; the bare code has no
+// state. Empty lines and anything else pass on to the next. Reaching the
+// end without a usable code is the error, as is a denied pasted grant.
 func pastedCode(r io.Reader, state string) (string, error) {
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
@@ -331,8 +340,9 @@ func pastedCode(r io.Reader, state string) (string, error) {
 // absolute URL, whose code and state carry the grant) or a code-shaped bare
 // token. Prose and unparseable addresses are not usable and let the reader
 // wait for the next line. usable says whether the line produced a decision;
-// err is a failed wait — a denied grant or a mismatched state — the same
-// conditions the listener reports, with the same messages.
+// err is a failed wait — a denied grant or a missing/mismatched state, the
+// same conditions the listener reports, with the same messages. A full
+// address is checked for the exact state before any callback field is used.
 func pasted(line, state string) (code string, usable bool, err error) {
 	if !strings.HasPrefix(line, "http://") && !strings.HasPrefix(line, "https://") {
 		if isBareCode(line) {
@@ -345,17 +355,27 @@ func pasted(line, state string) (code string, usable bool, err error) {
 		return "", false, nil // unparseable; try the next line
 	}
 	q := u.Query()
+	if !q.Has("state") {
+		return "", true, fmt.Errorf("google auth: the pasted address has no state for this run — start `lodo auth google` again")
+	}
+	if !stateMatches(q, state) {
+		return "", true, fmt.Errorf("google auth: the pasted address's state does not match this run — start `lodo auth google` again")
+	}
 	if e := q.Get("error"); e != "" {
 		if code := redact.OAuthCode(e); code != "" {
 			return "", true, fmt.Errorf("google auth: Google reported %s", code)
 		}
 		return "", true, fmt.Errorf("google auth: Google reported an authorization error")
 	}
-	if s := q.Get("state"); s != "" && s != state {
-		return "", true, fmt.Errorf("google auth: the pasted address's state does not match this run — start `lodo auth google` again")
-	}
 	code = q.Get("code")
 	return code, code != "", nil
+}
+
+// stateMatches reports whether the callback carries exactly one state
+// parameter equal to this run's state.
+func stateMatches(q url.Values, state string) bool {
+	states := q["state"]
+	return len(states) == 1 && states[0] == state
 }
 
 // isBareCode reports whether a non-URL line looks like Google's opaque

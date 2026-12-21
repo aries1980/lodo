@@ -61,6 +61,7 @@ pipes, CI, or `--json` runs.
 | `--now RFC3339` | all | **Hidden testing aid.** Pin the scheduling clock (also `LODO_NOW`): the window, the busy mask, and store timestamps derive from one instant. Not for scheduled runs. |
 | `--disable-colors` | all | Disable colors in human-readable output. Also off with `NO_COLOR`, `TERM=dumb`, or non-TTY. |
 | `--no-launch-browser` | `auth google` | Headless machines: finish the grant on another device, paste the redirect back. |
+| `--keep-scope` | `auth google` | Opt in to the official Google Keep scope alongside Calendar access for the experimental `keep-workspace` backend. |
 | `--window-days N`, `--timezone TZ`, … | `schedule`, `forecast` | One-run overrides of config. Not persisted. |
 | `--read-calendar ID` | `schedule`, `forecast`, `refresh` | Repeatable: replaces `calendar.read_calendars` for one run when given at least once. Not persisted. |
 | `--logseq-token TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | One-run Logseq token (overrides file and `LODO_LOGSEQ_TOKEN`). Not persisted. |

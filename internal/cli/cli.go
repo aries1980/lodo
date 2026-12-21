@@ -272,6 +272,7 @@ func newExplainCmd(opts *options) *cobra.Command {
 func newAuthCmd(opts *options) *cobra.Command {
 	var (
 		noBrowser  bool
+		keepScope  bool
 		overrides  configOverrides
 		keepSource string
 		keepEmail  string
@@ -291,11 +292,13 @@ func newAuthCmd(opts *options) *cobra.Command {
 		RunE: func(c *cobra.Command, _ []string) error {
 			opts.out = c.OutOrStdout()
 			opts.errOut = c.ErrOrStderr()
-			return runAuthGoogle(c.Context(), opts, overrides, noBrowser)
+			return runAuthGoogle(c.Context(), opts, overrides, noBrowser, keepScope)
 		},
 	}
 	cmd.Flags().BoolVar(&noBrowser, "no-launch-browser", false,
 		i18n.T("headless machines: finish the grant on another device and paste the redirect back here"))
+	cmd.Flags().BoolVar(&keepScope, "keep-scope", false,
+		i18n.T("also request the Google Keep scope for the experimental keep-workspace backend"))
 	cmd.Flags().StringVar(&overrides.googleClientID, "google-client-id", "", i18n.T("Google OAuth client_id for one run (overrides file and env)"))
 	cmd.Flags().StringVar(&overrides.googleClientSecret, "google-client-secret", "", i18n.T("Google OAuth client_secret for one run (overrides file and env)"))
 	cmd.Flags().StringVar(&overrides.googleRefreshToken, "google-refresh-token", "", i18n.T("store this refresh token directly without running the browser flow"))
@@ -459,6 +462,12 @@ The flow binds a loopback listener, raises the authorization URL
 refresh token that survives a revocation) and accepts exactly one
 redirect. On a machine that opens a browser, xdg-open takes the URL and
 the flow waits; print the URL instead with --verbose.
+
+The grant asks only for Calendar access by default. The experimental
+keep-workspace backend needs the official Keep scope too: pass
+--keep-scope when authorizing to add it (the callback's state must match
+this run for success and error redirects; a bare authorization code
+still works for headless paste-back).
 
 Google's login is one system for personal Gmail and Google Workspace
 accounts: approve with the account whose calendar Lodo should use, and

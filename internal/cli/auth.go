@@ -31,7 +31,7 @@ var googleEndpoint = gauth.Endpoint
 // flag-supplied refresh token directly or run the loopback flow to mint one.
 // Missing pieces exit 1 with the hint; the flow never asks a question of a
 // user who cannot answer it.
-func runAuthGoogle(ctx context.Context, opts *options, ov configOverrides, noBrowser bool) error {
+func runAuthGoogle(ctx context.Context, opts *options, ov configOverrides, noBrowser, keepScope bool) error {
 	start := logRunStart(opts, "auth")
 	path, err := config.DefaultCredentialsPath()
 	if err != nil {
@@ -71,6 +71,7 @@ func runAuthGoogle(ctx context.Context, opts *options, ov configOverrides, noBro
 		Raise:     raise(opts, noBrowser),
 		NoBrowser: noBrowser,
 		Lines:     stdin(),
+		KeepScope: keepScope,
 	})
 	if err != nil {
 		return fail(err)
