@@ -1,9 +1,10 @@
 # Lodo — agent/developer map
 
-Local-first CLI that reads schedulable Tasks from a Logseq graph, computes a Schedule, and
-projects it to **one** Google Calendar. Intent is authored in Logseq or in the TUI
-(ADR 0017); a TUI save writes the block into the graph, and scheduling reads it
-from there. The CLI renders commands and output; `internal/planner` decides placements.
+Local-first CLI that reads schedulable Tasks from a Logseq graph, Google Keep, or
+SQLite task lists, computes a Schedule, and projects it to **one** Google Calendar.
+Intent is authored in a task backend or in the TUI (ADR 0017); a TUI save writes the
+block into its backend, and scheduling reads it from there. Bare `lodo` on a TTY opens
+the TUI; the CLI renders commands and output; `internal/planner` decides placements.
 
 ## Core pipeline
 
@@ -67,6 +68,15 @@ not resolve the graph or recompute the Schedule.
   needs rows. Backend packages stay Cobra-free. Read-only commands stay off the
   calendar and the store commit. New commands map their payload in `wire.go` and
   their text in `views.go`; SQLite maintenance commands live in `sqlite.go`.
+- `internal/tui`: Bubble Tea TUI over the same resolved Tasks as the CLI, opened by
+  bare `lodo` on an interactive TTY (ADR 0017). `Load` reads every configured source
+  through `run.LoadGraph` (Tasks, Time Maps, issues, blocks, inputs), `validate.go`
+  overlays an edited or new block on an in-memory copy and reruns `resolve` before any
+  write, and existing-block writes use a stale-write guard with a conflict screen.
+  Only explicit `$EDITOR` saves, completion, or confirmed delete write through the
+  source client (`UpdateBlock`/`AppendBlock`/`CreatePage`/`DeleteBlock`); it never
+  plans and never touches the calendar or store. Entry wiring, reload, and theme/color
+  policy live in `internal/cli/tui.go`.
 - `internal/run`: the command loop. `Forecast`/`ForecastSources` read, resolve, and
   plan. `Schedule` and `Check` reconcile, then plan. `Refresh` folds calendar edits
   without recomputing. `LoadGraph` fetches page trees with a bounded,
@@ -121,6 +131,10 @@ not resolve the graph or recompute the Schedule.
   rows in `internal/cli/backends.go`. That declaration is the single answer to what
   config, graph, calendar, and store I/O a command touches. Map its payload in
   `wire.go` and its text in `views.go`.
+- TUI screens, keys, validation gate, or backend block edits: `internal/tui/*`
+  (ADR 0017); entry wiring, reload, and theme/color policy live in
+  `internal/cli/tui.go`. The TUI reads task sources through `tui.Load` and does not
+  plan or touch the calendar or store.
 - A JSON result field: the type and version in `internal/wire`, the mapping in
   `internal/cli/wire.go`, and `docs/content/specs/cli.md`, in one commit.
 - Task, Time Map, dependency, or provenance resolution: `internal/resolve/*`, with
@@ -149,7 +163,8 @@ not resolve the graph or recompute the Schedule.
 
 - Glossary/specs: [`docs/content/specs/`](docs/content/specs/) (start at
   [`glossary.md`](docs/content/specs/glossary.md), [`overview.md`](docs/content/specs/overview.md),
-  [`cli.md`](docs/content/specs/cli.md), [`scheduling.md`](docs/content/specs/scheduling.md),
+  [`backends.md`](docs/content/specs/backends.md), [`cli.md`](docs/content/specs/cli.md),
+  [`tui.md`](docs/content/specs/tui.md), [`scheduling.md`](docs/content/specs/scheduling.md),
   [`calendar.md`](docs/content/specs/calendar.md)).
 - Decisions/ADRs: [`docs/content/ADRs/`](docs/content/ADRs/) (cite stable IDs like ADR 0001,
   ADR 0007, ADR 0009 in code when choices are non-obvious).

@@ -1,29 +1,32 @@
 # Lodo
 
-A personal, local-first scheduler for a Logseq TODO list. Lodo reads Tasks from a Logseq
-graph, decides *when* to work on them, and projects the resulting schedule onto Google
-Calendar.
-
-> Status: **early implementation.** The Go binary is under construction from the
-> specification in [`docs/`](docs/).
+A personal, local-first scheduler for your TODO lists. Lodo reads Tasks from a Logseq
+graph, Google Keep Personal, or local SQLite task lists, decides *when* to work on
+them, and projects the resulting schedule onto Google Calendar. Bare `lodo` on an
+interactive terminal opens a TUI for browsing, editing, completing, and adding Tasks.
 
 ## How it fits together
 
-Tasks and Time Maps are authored in Logseq, in Lodo's TUI, or in a personal
-Google Keep account. A TUI save writes the block back to its backend, which is
-what a later schedule reads. Lodo computes a schedule and writes it to one
-Google Calendar. Local SQLite state (bound to the resolved write-calendar
-identity; inspect, verify, and bind with `lodo state show|verify|bind`) is the
-source of truth for the schedule; the calendar is a projection of it.
+Tasks and Time Maps are authored in Logseq, in a personal Google Keep account, in
+local SQLite task lists, or in Lodo's TUI. A TUI save writes the block back to its
+backend, which is what a later schedule reads. Bare `lodo` opens the TUI on an
+interactive terminal; subcommands and `--json` stay on the CLI path. Lodo computes a
+schedule and writes it to one Google Calendar. Local SQLite state (bound to the
+resolved write-calendar identity; inspect, verify, and bind with
+`lodo state show|verify|bind`) is the source of truth for the schedule; the calendar
+is a projection of it.
 
 ```mermaid
 flowchart LR
-    LS[("Logseq graph<br/>Tasks, Time Maps")]
+    TB[("Task backends<br/>Logseq graph, Keep Personal,<br/>SQLite task lists<br/>Tasks, Time Maps")]
     CFG[/"config.yaml + credentials"/]
     CAL[("Google Calendar")]
+    TUI{{"Lodo TUI<br/>bare lodo"}}
     LODO{{"Lodo CLI"}}
-    DB[("SQLite")]
-    LS <-->|authored blocks| LODO
+    DB[("SQLite state<br/>lodo.db")]
+    TB <-->|authored blocks| TUI
+    TB <-->|read + Time Maps bootstrap| LODO
+    CFG --> TUI
     CFG --> LODO
     CAL -->|busy time + user edits| LODO
     LODO -->|Managed Events| CAL
@@ -130,14 +133,17 @@ demand. The pages:
 - [`docs/content/specs/glossary.md`](docs/content/specs/glossary.md) — the language. Start here.
 - [`docs/content/specs/overview.md`](docs/content/specs/overview.md) — concept map and pipeline.
 - [`docs/content/specs/scope.md`](docs/content/specs/scope.md) — what's in v0.1 and what's deferred.
+- [`docs/content/specs/backends.md`](docs/content/specs/backends.md) — Logseq, Keep, and SQLite behind one seam.
 - [`docs/content/specs/tasks.md`](docs/content/specs/tasks.md) — what a Task is and how it's written in Logseq.
 - [`docs/content/specs/time-maps.md`](docs/content/specs/time-maps.md) — preferred hours, in the graph.
 - [`docs/content/specs/scheduling.md`](docs/content/specs/scheduling.md) — ordering, objective, infeasibility.
 - [`docs/content/specs/calendar.md`](docs/content/specs/calendar.md) — Google Calendar integration.
 - [`docs/content/specs/logseq-integration.md`](docs/content/specs/logseq-integration.md) — reading the graph.
 - [`docs/content/specs/keep-integration.md`](docs/content/specs/keep-integration.md) — Google Keep mapping, labels, and setup.
+- [`docs/content/specs/sqlite-backend.md`](docs/content/specs/sqlite-backend.md) — SQLite task lists, schema, and maintenance commands.
 - [`docs/content/specs/configuration.md`](docs/content/specs/configuration.md) — config and secrets.
 - [`docs/content/specs/cli.md`](docs/content/specs/cli.md) — commands and flags.
+- [`docs/content/specs/tui.md`](docs/content/specs/tui.md) — the terminal UI: list, view, edit, complete, delete.
 - [`docs/content/guides/entering-tasks.md`](docs/content/guides/entering-tasks.md) — writing Tasks in Logseq.
 - [`docs/content/guides/entering-tasks-keep.md`](docs/content/guides/entering-tasks-keep.md) — writing Tasks in Keep.
 - [`docs/content/ADRs/`](docs/content/ADRs/) — the decisions worth remembering, with reasons.
