@@ -45,6 +45,49 @@ func defaultIOOps() ioOps {
 	}
 }
 
+type EditorRequest struct {
+	ID       string
+	Content  string
+	Create   bool
+	Target   string
+	TimeMaps []string
+}
+
+type EditorFunc func(EditorRequest) (string, error)
+
+func (m Model) WithEditor(fn EditorFunc) Model {
+	if fn == nil {
+		return m
+	}
+	m.ops.editor = func(req editorRequest) (string, tea.Cmd) {
+		tmp, err := os.CreateTemp("", "lodo-*.md")
+		if err != nil {
+			return "", func() tea.Msg {
+				return editorFinishedMsg{id: req.id, err: err, create: req.create}
+			}
+		}
+		path := tmp.Name()
+		edited, editErr := fn(EditorRequest{
+			ID:       req.id,
+			Content:  req.content,
+			Create:   req.create,
+			Target:   req.target,
+			TimeMaps: req.timeMaps,
+		})
+		if _, err := tmp.WriteString(edited); err != nil {
+			_ = tmp.Close()
+			return path, func() tea.Msg {
+				return editorFinishedMsg{id: req.id, path: path, err: err, create: req.create}
+			}
+		}
+		_ = tmp.Close()
+		return path, func() tea.Msg {
+			return editorFinishedMsg{id: req.id, path: path, err: editErr, create: req.create}
+		}
+	}
+	return m
+}
+
 func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool, error) {
 	graphName := data.GraphOf[id]
 	var source run.Source

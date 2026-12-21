@@ -19,6 +19,7 @@ type modelTestClient struct {
 	appendBlock func(context.Context, string, string) (*graph.Block, error)
 	createPage  func(context.Context, string) (*graph.Page, error)
 	page        func(context.Context, string, string) (*graph.Page, error)
+	tree        func(context.Context, string, string) ([]*graph.Block, error)
 }
 
 func (c *modelTestClient) Ping(context.Context) error { return nil }
@@ -32,7 +33,10 @@ func (c *modelTestClient) Page(ctx context.Context, uuid, name string) (*graph.P
 	return nil, nil
 }
 
-func (c *modelTestClient) Tree(context.Context, string, string) ([]*graph.Block, error) {
+func (c *modelTestClient) Tree(ctx context.Context, uuid, name string) ([]*graph.Block, error) {
+	if c.tree != nil {
+		return c.tree(ctx, uuid, name)
+	}
 	return nil, nil
 }
 

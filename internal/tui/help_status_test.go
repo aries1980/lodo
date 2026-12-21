@@ -165,6 +165,61 @@ func TestResolvedPropertiesStayInStickyViewFooter(t *testing.T) {
 	}
 }
 
+func TestFooterForShowsInheritedProvenanceLines(t *testing.T) {
+	data := listTestData()
+	data.Provenance = map[string]resolve.TaskProvenance{}
+	data.Provenance["t2"] = resolve.TaskProvenance{
+		TaskID: "t2",
+		Properties: []resolve.PropertyProvenance{
+			{Property: "time-map", Value: "deep-work", Source: "page", SourceID: "Home", Inherited: true},
+			{Property: "priority", Value: "A", Source: "ancestor", SourceID: "parent-1", Inherited: true},
+			{Property: "order", Value: "sequential", Source: "page", SourceID: "Home", Inherited: true},
+			{Property: "duration", Value: "1h", Source: "direct", Inherited: false},
+		},
+	}
+	want := "\n-- resolved --\n" +
+		"duration: 1h\n" +
+		"time-map: (global default)\n" +
+		"priority: A\n" +
+		"deadline: 2026-01-15\n" +
+		"time-map: deep-work (inherited page Home)\n" +
+		"priority: A (inherited ancestor parent-1)\n" +
+		"order: sequential (inherited page Home)\n"
+	if got := footerFor("t2", &data); got != want {
+		t.Fatalf("footerFor(t2) =\n%q\nwant:\n%q", got, want)
+	}
+	if got := footerFor("missing", &data); got != "" {
+		t.Fatalf("footerFor(missing) = %q, want empty", got)
+	}
+}
+
+func TestListShowsGraphIssueCountOnlyWhenPresent(t *testing.T) {
+	data := listTestData()
+	m := modelForTest(context.Background(), data, nil)
+	if strings.Contains(m.View().Content, "graph issues:") {
+		t.Fatalf("clean list rendered a graph issue count:\n%s", m.View().Content)
+	}
+	data.Issues = []resolve.Issue{
+		{Kind: resolve.IssueUnknownTimeMap, Context: "task t2", Detail: "time-map:: nope"},
+		{Kind: resolve.IssueUnknownProperty, Context: "task t2", Detail: "custom:: value"},
+	}
+	m = modelForTest(context.Background(), data, nil)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 20})
+	m = next.(Model)
+	view := m.View().Content
+	if !strings.Contains(view, "graph issues: 2 (see lodo") {
+		t.Fatalf("list missing graph issue count:\n%s", view)
+	}
+	if strings.Contains(view, resolve.IssueUnknownTimeMap) || strings.Contains(view, resolve.IssueUnknownProperty) {
+		t.Fatalf("list must count issues, not list them:\n%s", view)
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > 30 {
+			t.Fatalf("issue count line width %d > 30: %q", w, line)
+		}
+	}
+}
+
 func TestViewHeaderShowsTitlePageGraphAndStatus(t *testing.T) {
 	data := testData()
 	data.Tasks = []model.Task{{ID: "task-1", Text: "Write the note", Graph: "work", Duration: 30 * time.Minute}}

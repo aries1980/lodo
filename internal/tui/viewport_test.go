@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -62,6 +63,30 @@ func TestConflictViewClipsLongDraftAndScrolls(t *testing.T) {
 	assertViewFits(t, bottom, 40, 8)
 	if !strings.Contains(bottom, "REMOTE_MARKER") {
 		t.Fatalf("scrolled conflict view missing remote tail:\n%s", bottom)
+	}
+}
+
+func TestConflictAndHelpViewsNeverOverflowVeryShortTerminals(t *testing.T) {
+	for _, height := range []int{1, 2, 3, 4, 5, 6} {
+		t.Run(fmt.Sprintf("height %d", height), func(t *testing.T) {
+			data := editOriginTestData()
+			m := modelForTest(context.Background(), data, nil)
+			next, _ := m.Update(tea.WindowSizeMsg{Width: 20, Height: height})
+			m = next.(Model)
+			next, _ = m.Update(runeKey('?'))
+			assertViewFits(t, next.(Model).View().Content, 20, height)
+
+			longDraft := "TODO View task\nduration:: 45m\n" + strings.Repeat("draft words ", 8)
+			longRemote := strings.Repeat("remote words ", 8)
+			next, _ = m.Update(staleWriteMsg{
+				id:      "task-1",
+				content: longDraft,
+				loaded:  data.Blocks["task-1"].Content,
+				remote:  longRemote,
+				found:   true,
+			})
+			assertViewFits(t, next.(Model).View().Content, 20, height)
+		})
 	}
 }
 

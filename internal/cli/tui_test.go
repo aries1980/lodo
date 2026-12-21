@@ -79,12 +79,16 @@ func TestTUIThemeHonorsColorDisablePolicy(t *testing.T) {
 	if got := tuiTheme(false, th); got.Concrete || got.Name != th.Name {
 		t.Fatalf("TTY theme = %+v, want %q", got, th.Name)
 	}
-	if got := tuiTheme(true, th); !got.Concrete {
-		t.Fatalf("--disable-colors theme = %+v, want concrete", got)
+	plain := theme.For(theme.Concrete)
+	if got := tuiTheme(false, plain); !got.Concrete || got.Name != theme.Concrete {
+		t.Fatalf("concrete TUI theme changed: %+v", got)
+	}
+	if got := tuiTheme(true, th); !got.Concrete || got.Palette != (theme.Palette{}) || got.Bold != "" || got.Red != "" {
+		t.Fatalf("--disable-colors theme = %+v, want plain concrete", got)
 	}
 	t.Setenv("NO_COLOR", "1")
-	if got := tuiTheme(false, th); !got.Concrete {
-		t.Fatalf("NO_COLOR theme = %+v, want concrete", got)
+	if got := tuiTheme(false, th); !got.Concrete || got.Palette != (theme.Palette{}) {
+		t.Fatalf("NO_COLOR theme = %+v, want plain concrete", got)
 	}
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "dumb")

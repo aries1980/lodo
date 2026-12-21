@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/aries1980/lodo/internal/logseq"
+	"github.com/aries1980/lodo/internal/parse"
 )
 
 // e2eLondon is the scheduling timezone every end-to-end fixture pins. A
@@ -304,19 +305,24 @@ func pointGoogle(t testing.TB, endpoint oauth2.Endpoint, base string) {
 }
 
 // logseqFake is the Logseq HTTP API the read side and the TUI use: one
-// journal page, the Time Maps page, and update_block writes recorded in call
-// order.
+// journal page, the Time Maps page, and graph writes recorded in call order.
+// Task writes update the in-memory graph so reloads see the backend state.
 type logseqFake struct {
-	mu     sync.Mutex
-	writes []string
-	srv    *httptest.Server
+	mu                sync.Mutex
+	writes            []string
+	tasks             []*logseq.Block
+	maps              []*logseq.Block
+	nextID            int
+	lastAppendContent string
+	srv               *httptest.Server
 }
 
 func newLogseqFake(t testing.TB, tasks, maps []*logseq.Block) *logseqFake {
 	t.Helper()
-	f := &logseqFake{}
-	taskRaw, _ := json.Marshal(tasks)
-	mapRaw, _ := json.Marshal(maps)
+	f := &logseqFake{
+		tasks: append([]*logseq.Block(nil), tasks...),
+		maps:  append([]*logseq.Block(nil), maps...),
+	}
 	// NewTestServer owns the shutdown; Start() keeps a loopback URL, because
 	// the CLI builds its own client from the config that carries it.
 	f.srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -333,30 +339,117 @@ func newLogseqFake(t testing.TB, tasks, maps []*logseq.Block) *logseqFake {
 			http.Error(w, "bad stub request", http.StatusBadRequest)
 			return
 		}
-		name := ""
-		if len(req.Args) > 0 {
-			name, _ = req.Args[0].(string)
-		}
+		name := fakeArgString(req.Args, 0)
 		switch req.Method {
 		case "logseq.Editor.get_all_pages":
 			_, _ = fmt.Fprintf(w, `[{"name":%q,"uuid":"d"},{"name":"Time Maps","uuid":"tm"}]`, e2eDay(0))
 		case "logseq.Editor.get_page_blocks_tree":
+			f.mu.Lock()
+			var raw []byte
 			if name == "Time Maps" {
-				_, _ = w.Write(mapRaw)
-				return
+				raw, _ = json.Marshal(f.maps)
+			} else {
+				raw, _ = json.Marshal(f.tasks)
 			}
-			_, _ = w.Write(taskRaw)
+			f.mu.Unlock()
+			_, _ = w.Write(raw)
 		case "logseq.Editor.get_page":
 			_, _ = fmt.Fprintf(w, `{"name":%q,"uuid":"x","properties":null}`, name)
 		case "logseq.Editor.update_block":
+			f.updateTask(name, fakeArgString(req.Args, 1))
 			f.record("update_block " + name)
 			_, _ = w.Write([]byte(`{}`))
+		case "logseq.Editor.remove_block":
+			f.removeTask(name)
+			f.record("remove_block " + name)
+			_, _ = w.Write([]byte(`{}`))
+		case "logseq.Editor.append_block_in_page":
+			content := fakeArgString(req.Args, 1)
+			uuid := f.appendTask(content)
+			f.record("append_block " + name)
+			_, _ = fmt.Fprintf(w, `{"uuid":%q,"content":%q}`, uuid, content)
+		case "logseq.Editor.create_page":
+			_, _ = fmt.Fprintf(w, `{"name":%q,"uuid":"created-page"}`, name)
 		default:
 			http.Error(w, "unexpected method", http.StatusNotFound)
 		}
 	}))
 	f.srv.Start()
 	return f
+}
+
+func fakeArgString(args []any, index int) string {
+	if index >= len(args) {
+		return ""
+	}
+	value, _ := args[index].(string)
+	return value
+}
+
+func (f *logseqFake) updateTask(uuid, content string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, b := range f.tasks {
+		if b.UUID != uuid {
+			continue
+		}
+		f.tasks[i] = &logseq.Block{
+			UUID:     b.UUID,
+			Content:  content,
+			Marker:   parse.MarkerFromContent(content),
+			Children: b.Children,
+		}
+		return
+	}
+}
+
+func (f *logseqFake) removeTask(uuid string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, b := range f.tasks {
+		if b.UUID == uuid {
+			f.tasks = append(f.tasks[:i], f.tasks[i+1:]...)
+			return
+		}
+	}
+}
+
+func (f *logseqFake) appendTask(content string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	uuid := fmt.Sprintf("new-task-%d", f.nextID)
+	f.tasks = append(f.tasks, &logseq.Block{
+		UUID:       uuid,
+		Content:    content,
+		Marker:     parse.MarkerFromContent(content),
+		Properties: parse.PropsFromContent(content),
+	})
+	f.lastAppendContent = content
+	return uuid
+}
+
+// MutateTask changes a stored block without recording a write, simulating
+// another writer editing the graph between TUI load and save.
+func (f *logseqFake) MutateTask(uuid, content string) {
+	f.updateTask(uuid, content)
+}
+
+func (f *logseqFake) TaskContent(uuid string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, b := range f.tasks {
+		if b.UUID == uuid {
+			return b.Content
+		}
+	}
+	return ""
+}
+
+func (f *logseqFake) LastAppendContent() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastAppendContent
 }
 
 func (f *logseqFake) record(entry string) {

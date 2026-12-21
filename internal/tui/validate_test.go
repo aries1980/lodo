@@ -99,6 +99,45 @@ func TestValidateEditedRejectsUnknownTimeMapThenPatchFixes(t *testing.T) {
 	}
 }
 
+func TestValidateEditedAndNewAllowUnknownPropertyAsAdvisory(t *testing.T) {
+	content := "TODO Write the note\nduration:: 45m\ncustom:: keep me"
+
+	d := testData()
+	input := d.Inputs[""]
+	input.Trees = deepCopyTrees(input.Trees)
+	for _, b := range input.Trees["2026-01-01"] {
+		if b.UUID == "task-1" {
+			b.Content = content
+			b.Marker = "TODO"
+			b.PropsText = map[string]any{"duration": "45m", "custom": "keep me"}
+		}
+	}
+	res, err := resolve.Resolve(input)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	found := false
+	for _, is := range res.Issues {
+		if is.Kind == resolve.IssueUnknownProperty {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("fixture produced no unknown-property issue: %+v", res.Issues)
+	}
+
+	task, issues, ok := ValidateEdited(&d, "task-1", content)
+	if !ok || len(issues) != 0 || task.Duration != 45*time.Minute {
+		t.Fatalf("ValidateEdited unknown property = (%+v, %+v, %v), want valid advisory edit", task, issues, ok)
+	}
+
+	newContent := "TODO New task\nduration:: 30m\ncustom:: keep me"
+	task, issues, warnings, ok := ValidateNewWithWarnings(&d, "", "2026-01-01", newContent)
+	if !ok || len(issues) != 0 || len(warnings) != 0 || task.Text != "New task" {
+		t.Fatalf("ValidateNewWithWarnings unknown property = (%+v, %+v, %v, %v), want valid advisory new task", task, issues, warnings, ok)
+	}
+}
+
 func TestValidateEditedDoesNotMatchLongerBlockIDPrefix(t *testing.T) {
 	d := testData()
 	target := &logseq.Block{
