@@ -75,21 +75,21 @@ func (m *Model) resetNewItem() {
 	m.newPrefPage = ""
 	m.duplicateWarning = ""
 	m.changingDestination = false
+	m.pendingSource = ""
+	m.destinationBackup = destinationSnapshot{}
 	m.picker.reset()
 }
 
 func (m Model) selectedTaskForDestination() (model.Task, bool) {
-	if m.state == stateView || m.state == stateList {
-		if m.selectedID != "" {
-			for _, t := range m.data.Tasks {
-				if t.ID == m.selectedID {
-					return t, true
-				}
-			}
+	switch m.state {
+	case stateList:
+		if t, _, ok := m.taskAtCursor(); ok {
+			return t, true
 		}
-	}
-	if t, _, ok := m.taskAtCursor(); ok {
-		return t, true
+	case stateView:
+		if t, ok := m.taskByID(m.selectedID); ok {
+			return t, true
+		}
 	}
 	return model.Task{}, false
 }
@@ -186,6 +186,29 @@ func taskTitleFromContent(content string) string {
 	return ""
 }
 
+func (m *Model) showSourcePicker(preferredSource string) {
+	sources := writableTaskSources(m.data)
+	if len(sources) == 0 {
+		return
+	}
+	if len(sources) == 1 {
+		m.chooseSource(sources[0].Name)
+		return
+	}
+	labels := make([]string, 0, len(sources))
+	values := make([]string, 0, len(sources))
+	cursor := 0
+	for i, s := range sources {
+		labels = append(labels, sourceLabel(s))
+		values = append(values, s.Name)
+		if preferredSource != "" && s.Name == preferredSource {
+			cursor = i
+		}
+	}
+	m.picker.set("Select task backend", labels, values, cursor, pickerSelectFooter)
+	m.state = statePickSource
+}
+
 func (m *Model) startNewItem() {
 	origin := m.newItemOrigin
 	if m.state == stateList || m.state == stateView {
@@ -206,38 +229,18 @@ func (m *Model) startNewItem() {
 		}
 		return
 	}
-	if len(sources) == 1 {
-		m.chooseSource(sources[0].Name)
-		return
-	}
-	labels := make([]string, 0, len(sources))
-	values := make([]string, 0, len(sources))
-	cursor := 0
-	for i, s := range sources {
-		labels = append(labels, sourceLabel(s))
-		values = append(values, s.Name)
-		if prefSource != "" && s.Name == prefSource {
-			cursor = i
-		}
-	}
-	m.picker.set("Select task backend", labels, values, cursor, pickerSelectFooter)
-	m.state = statePickSource
+	m.showSourcePicker(prefSource)
 }
 
-func (m *Model) chooseSource(name string) {
-	m.newSource = name
-	input, ok := m.data.Inputs[name]
-	if !ok {
-		m.newSource = ""
-		m.state = stateList
-		m.setPersistentStatus(fmt.Sprintf("task backend %q is no longer loaded", name))
-		return
+func (m *Model) pagePickerOptions(name string) (labels, values []string, creatable bool, timeMapsPage string, ok bool) {
+	input, foundInput := m.data.Inputs[name]
+	if !foundInput {
+		return nil, nil, false, "", false
 	}
-	timeMapsPage := m.data.TimeMapsPage
+	timeMapsPage = m.data.TimeMapsPage
 	if timeMapsPage == "" {
 		timeMapsPage = input.TimeMapsPage
 	}
-	var labels, values []string
 	for _, p := range input.Pages {
 		if p == nil || isTimeMapsPageName(p.Name, timeMapsPage) {
 			continue
@@ -245,17 +248,18 @@ func (m *Model) chooseSource(name string) {
 		labels = append(labels, p.Name)
 		values = append(values, p.Name)
 	}
-	source, found := findSource(m.data, name)
-	creatable := found && allowsNewPage(source)
+	source, foundSource := findSource(m.data, name)
+	creatable = foundSource && allowsNewPage(source)
 	if len(values) == 0 && !creatable {
-		m.newSource = ""
-		m.state = stateList
-		label := name
-		if found {
-			label = sourceLabel(source)
-		}
-		m.setPersistentStatus(fmt.Sprintf("no task lists in %s", label))
-		return
+		return nil, nil, false, timeMapsPage, false
+	}
+	return labels, values, creatable, timeMapsPage, true
+}
+
+func (m *Model) showPagePicker(name string) bool {
+	labels, values, creatable, timeMapsPage, ok := m.pagePickerOptions(name)
+	if !ok {
+		return false
 	}
 	cursor := 0
 	if name == m.newPrefSource && m.newPrefPage != "" {
@@ -266,10 +270,40 @@ func (m *Model) chooseSource(name string) {
 			}
 		}
 	}
-	m.picker.set("Select task list", labels, values, cursor, pickerSelectFooter)
+	footer := pickerSelectFooter
+	if m.changingDestination {
+		footer = pickerDestPageFooter
+	}
+	m.picker.set("Select task list", labels, values, cursor, footer)
 	m.picker.creatable = creatable
 	m.picker.timeMapsPage = timeMapsPage
 	m.state = statePickPage
+	return true
+}
+
+func (m *Model) chooseSource(name string) {
+	if m.changingDestination {
+		m.pendingSource = name
+		if !m.showPagePicker(name) {
+			m.cancelDestinationChange()
+		}
+		return
+	}
+	m.newSource = name
+	if m.showPagePicker(name) {
+		return
+	}
+	m.newSource = ""
+	m.state = stateList
+	if _, ok := m.data.Inputs[name]; !ok {
+		m.setPersistentStatus(fmt.Sprintf("task backend %q is no longer loaded", name))
+		return
+	}
+	label := name
+	if source, found := findSource(m.data, name); found {
+		label = sourceLabel(source)
+	}
+	m.setPersistentStatus(fmt.Sprintf("no task lists in %s", label))
 }
 
 func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
@@ -306,28 +340,52 @@ func (m *Model) startDestinationChange() {
 	if len(sources) == 0 {
 		return
 	}
+	m.destinationBackup = destinationSnapshot{
+		state:            m.state,
+		source:           m.newSource,
+		page:             m.newPage,
+		pageNew:          m.newPageNew,
+		content:          m.editedContent,
+		issues:           m.issues,
+		duplicateWarning: m.duplicateWarning,
+		status:           m.status,
+		statusPersistent: m.statusPersistent,
+		prefSource:       m.newPrefSource,
+		prefPage:         m.newPrefPage,
+	}
 	m.changingDestination = true
+	m.pendingSource = m.newSource
 	m.duplicateWarning = ""
 	m.issues = nil
 	m.clearStatus()
 	m.newPrefSource = m.newSource
 	m.newPrefPage = m.newPage
-	if len(sources) == 1 {
-		m.chooseSource(sources[0].Name)
-		return
-	}
-	labels := make([]string, 0, len(sources))
-	values := make([]string, 0, len(sources))
-	cursor := 0
-	for i, s := range sources {
-		labels = append(labels, sourceLabel(s))
-		values = append(values, s.Name)
-		if m.newSource != "" && s.Name == m.newSource {
-			cursor = i
-		}
-	}
-	m.picker.set("Select task backend", labels, values, cursor, pickerSelectFooter)
-	m.state = statePickSource
+	m.showSourcePicker(m.pendingSource)
+}
+
+func (m *Model) cancelDestinationChange() {
+	backup := m.destinationBackup
+	m.changingDestination = false
+	m.pendingSource = ""
+	m.destinationBackup = destinationSnapshot{}
+	m.picker.reset()
+	m.state = backup.state
+	m.newSource = backup.source
+	m.newPage = backup.page
+	m.newPageNew = backup.pageNew
+	m.editedContent = backup.content
+	m.issues = backup.issues
+	m.duplicateWarning = backup.duplicateWarning
+	m.status = backup.status
+	m.statusPersistent = backup.statusPersistent
+	m.newPrefSource = backup.prefSource
+	m.newPrefPage = backup.prefPage
+}
+
+func (m *Model) clearDestinationChange() {
+	m.changingDestination = false
+	m.pendingSource = ""
+	m.destinationBackup = destinationSnapshot{}
 }
 
 func (m *Model) cancelNewItemFlow() (tea.Model, tea.Cmd) {

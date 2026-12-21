@@ -18,8 +18,9 @@ type pickerState struct {
 }
 
 const (
-	pickerSelectFooter = "type: filter  enter: select  esc: back  q: quit  ?: help"
-	pickerApplyFooter  = "type: filter  enter: apply  esc: back  q: quit  ?: help"
+	pickerSelectFooter   = "type: filter  enter: select  esc: back  q: quit  ?: help"
+	pickerApplyFooter    = "type: filter  enter: apply  esc: back  q: quit  ?: help"
+	pickerDestPageFooter = "type: filter  Enter: use and save  esc: back  q: quit  ?: help"
 )
 
 type pickerEntry struct {
@@ -53,16 +54,24 @@ func (p *pickerState) set(title string, options, values []string, cursor int, fo
 
 func (p *pickerState) filtered() []pickerEntry {
 	q := strings.ToLower(strings.TrimSpace(p.query))
-	out := make([]pickerEntry, 0, len(p.options))
+	exact := make([]pickerEntry, 0, len(p.options))
+	partial := make([]pickerEntry, 0, len(p.options))
 	for i, label := range p.options {
 		value := ""
 		if i < len(p.values) {
 			value = p.values[i]
 		}
 		if q == "" || strings.Contains(strings.ToLower(label), q) {
-			out = append(out, pickerEntry{label: label, value: value})
+			entry := pickerEntry{label: label, value: value}
+			if q != "" && strings.EqualFold(strings.TrimSpace(label), q) {
+				exact = append(exact, entry)
+			} else {
+				partial = append(partial, entry)
+			}
 		}
 	}
+	out := exact
+	out = append(out, partial...)
 	if p.creatable && q != "" && len(out) == 0 && !isTimeMapsPageName(q, p.timeMapsPage) {
 		out = append(out, pickerEntry{
 			label:  fmt.Sprintf("+ create page %q", strings.TrimSpace(p.query)),
@@ -81,10 +90,8 @@ func (p pickerState) feedback() (string, bool) {
 	if p.timeMapsPage != "" && isTimeMapsPageName(q, p.timeMapsPage) {
 		return "cannot add tasks to the Time Maps page", true
 	}
-	for _, opt := range p.options {
-		if strings.EqualFold(strings.TrimSpace(opt), q) {
-			return fmt.Sprintf("%s exists — Enter to use it", opt), false
-		}
+	if entry, ok := p.selectedEntry(); ok && !entry.create && strings.EqualFold(strings.TrimSpace(entry.label), q) {
+		return fmt.Sprintf("%s exists — Enter to use it", entry.label), false
 	}
 	return "", false
 }
@@ -170,10 +177,10 @@ func (p *pickerState) clearQuery() {
 	p.clampCursor()
 }
 
-func (p pickerState) selectedValue() (string, bool) {
+func (p pickerState) selectedEntry() (pickerEntry, bool) {
 	entries := p.filtered()
 	if len(entries) == 0 {
-		return "", false
+		return pickerEntry{}, false
 	}
 	cursor := p.cursor
 	if cursor < 0 {
@@ -182,7 +189,15 @@ func (p pickerState) selectedValue() (string, bool) {
 	if cursor >= len(entries) {
 		cursor = len(entries) - 1
 	}
-	return entries[cursor].value, true
+	return entries[cursor], true
+}
+
+func (p pickerState) selectedValue() (string, bool) {
+	entry, ok := p.selectedEntry()
+	if !ok {
+		return "", false
+	}
+	return entry.value, true
 }
 
 func (m Model) pickerBaseLines() int {

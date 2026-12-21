@@ -215,20 +215,24 @@ func (m Model) pickerBreadcrumb() string {
 	switch m.state {
 	case statePickSource:
 		source := "…"
-		if m.picker.cursor >= 0 && m.picker.cursor < len(m.picker.options) {
-			source = m.picker.options[m.picker.cursor]
+		if entry, ok := m.picker.selectedEntry(); ok && !entry.create {
+			source = entry.label
 		}
 		return "New task -> " + source + " / …"
 	case statePickPage:
-		source := m.destinationSourceLabel(m.newSource)
+		sourceName := m.newSource
+		if m.changingDestination && m.pendingSource != "" {
+			sourceName = m.pendingSource
+		}
+		source := m.destinationSourceLabel(sourceName)
 		page := "…"
-		if val, ok := m.picker.selectedValue(); ok {
-			if val == newPageMarker {
+		if entry, ok := m.picker.selectedEntry(); ok {
+			if entry.create {
 				if q := strings.TrimSpace(m.picker.query); q != "" {
 					page = q
 				}
 			} else {
-				page = val
+				page = entry.label
 			}
 		}
 		return "New task -> " + source + " / " + page
@@ -419,6 +423,10 @@ func (m Model) helpContent() (string, []string) {
 		)
 	case statePickSource, statePickPage, stateFixMap:
 		title = "Help — Picker"
+		enterAction := "enter: select/apply"
+		if m.changingDestination && m.state == statePickPage {
+			enterAction = "Enter: use and save"
+		}
 		lines = append(lines,
 			"type: filter options",
 			"backspace: edit filter",
@@ -426,7 +434,7 @@ func (m Model) helpContent() (string, []string) {
 			"up/down/j/k: move",
 			"home/end/g/G: first/last",
 			"pgup/pgdn: page",
-			"enter: select/apply",
+			enterAction,
 			"?: help",
 			"q: quit",
 		)

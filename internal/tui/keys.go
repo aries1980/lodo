@@ -348,18 +348,18 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.changingDestination {
 			if m.state == statePickPage && len(writableTaskSources(m.data)) > 1 {
-				m.startDestinationChange()
+				m.showSourcePicker(m.pendingSource)
 				return m, nil
 			}
-			m.changingDestination = false
-			return m.submitDraft(m.editedContent)
+			m.cancelDestinationChange()
+			return m, nil
 		}
 		switch m.state {
 		case stateFixMap:
 			m.state = stateInvalid
 		case statePickPage:
 			if len(writableTaskSources(m.data)) > 1 {
-				m.startNewItem()
+				m.showSourcePicker(m.newSource)
 				return m, nil
 			}
 			return m.cancelNewItemFlow()
@@ -414,7 +414,7 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				isNew = true
 			}
 			if m.changingDestination {
-				m.changingDestination = false
+				m.newSource = m.pendingSource
 				m.newPage = page
 				m.newPageNew = isNew
 				m.lastSource = m.newSource

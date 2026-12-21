@@ -71,16 +71,19 @@ screen stays open with a status message.
 
 The flow remembers the last source/page used in the session and preselects it,
 but prefers the source and page of the selected Task when that source is
-writable; pickers still appear with the cursor on the preselected row. A
-breadcrumb (`New task -> <source> / <page>`) is shown on new-task picker,
-validation, time-map fix, and save-failure screens whenever the destination is
-known.
+writable; in the list this comes from the visible cursor row, and in the open
+Task view from the open Task. Pickers still appear with the cursor on the
+preselected row. A breadcrumb (`New task -> <source> / <page>`) is shown on
+new-task picker, validation, time-map fix, and save-failure screens whenever
+the destination is known.
 
 1. If more than one writable task source is configured, a picker lists them in
    source order; a single writable source is selected automatically.
 2. A searchable picker lists that source's task lists/pages, excluding the
    `Time Maps` page. Typing filters existing pages case-insensitively (paste
-   works). When the query matches no existing page and the backend supports
+   works), preferring an exact match over substring matches; the breadcrumb,
+   the exact-match message and `enter` all use the same highlighted filtered
+   entry. When the query matches no existing page and the backend supports
    page creation (`logseq`, `logseq-db`, `sqlite`), it offers
    `+ create page "<query>"` as the first row; choosing an existing match
    selects that page, and an existing name typed in another case/whitespace is
@@ -108,9 +111,13 @@ known.
    picker is the first line of defense and `ValidateNew` stays the second.
    When the target page already has a Task with the same text (trimmed,
    case-insensitive), a non-blocking warning requires explicit confirmation
-   (`y: save anyway`) before saving. From a failed new-task validation screen,
-   `d` changes destination source/page while preserving the drafted content and
-   re-validates against the new destination.
+   (`y: save anyway`) before saving. From a failed new-task validation or
+   duplicate-confirmation screen, `d` proposes another destination source/page
+   while preserving the drafted content. Selecting a source alone does not
+   write; only an explicit page choice (`Enter: use and save`) commits the new
+   destination and re-validates against it. Backtracking with `esc`, an empty
+   page list, or a destination lookup error restores the draft, original
+   warning/issue screen and confirmed source/page, and never submits a save.
 5. Saving calls `CreatePage` when the list is new, then `AppendBlock` on the
    selected source, reloads, and selects the new Task, showing feedback naming
    the Task and destination (e.g. `Added "Write report" to Work / Inbox`).

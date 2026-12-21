@@ -72,6 +72,20 @@ type addedFeedback struct {
 	fallbackText string
 }
 
+type destinationSnapshot struct {
+	state            state
+	source           string
+	page             string
+	pageNew          bool
+	content          string
+	issues           []resolve.Issue
+	duplicateWarning string
+	status           string
+	statusPersistent bool
+	prefSource       string
+	prefPage         string
+}
+
 type Model struct {
 	data                Data
 	ctx                 context.Context
@@ -104,6 +118,8 @@ type Model struct {
 	newPageNew          bool
 	duplicateWarning    string
 	changingDestination bool
+	pendingSource       string
+	destinationBackup   destinationSnapshot
 	pendingTmp          string
 	editorBaseline      string
 	editorReturn        state

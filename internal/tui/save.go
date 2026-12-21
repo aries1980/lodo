@@ -97,6 +97,7 @@ func ensureIssues(issues []resolve.Issue, context, detail string) []resolve.Issu
 }
 
 func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
+	m.clearDestinationChange()
 	m.editedContent = content
 	m.clearConflict()
 	cmd, issues, warnings := m.prepareSaveDetailed(content)
@@ -119,7 +120,6 @@ func (m *Model) submitDraft(content string) (tea.Model, tea.Cmd) {
 		return *m, nil
 	}
 	m.duplicateWarning = ""
-	m.changingDestination = false
 	m.state = stateSaving
 	m.setTransientStatus("saving…")
 	m.issues = nil
