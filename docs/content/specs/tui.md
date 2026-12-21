@@ -119,8 +119,12 @@ the destination is known.
    page list, or a destination lookup error restores the draft, original
    warning/issue screen and confirmed source/page, and never submits a save.
 5. Saving calls `CreatePage` when the list is new, then `AppendBlock` on the
-   selected source, reloads, and selects the new Task, showing feedback naming
-   the Task and destination (e.g. `Added "Write report" to Work / Inbox`).
+   selected source, reloads, and selects the new Task when the active list
+   filter shows it, showing feedback naming the Task and destination (e.g.
+   `Added "Write report" to Work / Inbox`). If the active filter hides the new
+   Task, the cursor stays on a visible row, but the feedback still names the
+   added Task, keeps its identity separate from the cursor, and offers
+   `Esc: clear filter`; clearing the filter reveals and selects the added Task.
    New-page creation is retried idempotently if the page already exists. If
    `CreatePage` succeeded but `AppendBlock` failed, the failure names the
    created page and `s`/`ctrl+s` retries the save against the existing page.

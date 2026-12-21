@@ -125,6 +125,11 @@ func (m Model) visibleTasks() []model.Task {
 func (m *Model) refreshList(preferID string) {
 	prevCursor := m.table.Cursor()
 	tasks := m.visibleTasks()
+	if m.pendingRevealID != "" && slices.ContainsFunc(tasks, func(t model.Task) bool {
+		return t.ID == m.pendingRevealID
+	}) {
+		m.pendingRevealID = ""
+	}
 	m.table.SetRows(m.taskRows(tasks))
 	if len(tasks) == 0 {
 		m.table.SetCursor(0)
@@ -158,6 +163,15 @@ func (m Model) currentTaskID() string {
 	return m.selectedID
 }
 
+func (m Model) taskVisible(id string) bool {
+	for _, t := range m.visibleTasks() {
+		if t.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) appendListFilter(text string) {
 	if text == "" {
 		return
@@ -179,6 +193,10 @@ func (m *Model) backspaceListFilter() {
 
 func (m *Model) clearListFilter() {
 	id := m.currentTaskID()
+	if m.pendingRevealID != "" && m.taskExists(m.pendingRevealID) {
+		id = m.pendingRevealID
+	}
+	m.pendingRevealID = ""
 	m.listFilter = ""
 	m.refreshList(id)
 }

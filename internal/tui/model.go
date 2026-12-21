@@ -68,6 +68,7 @@ type staleWriteMsg struct {
 }
 
 type addedFeedback struct {
+	id           string
 	destination  string
 	fallbackText string
 }
@@ -144,6 +145,7 @@ type Model struct {
 	newPrefPage         string
 	newItemOrigin       state
 	added               *addedFeedback
+	pendingRevealID     string
 	th                  theme.Theme
 	st                  styles
 }

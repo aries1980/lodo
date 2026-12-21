@@ -233,6 +233,7 @@ func (m Model) handleSaveFinished(msg saveFinishedMsg) (tea.Model, tea.Cmd) {
 	if m.creating {
 		m.selectedID = msg.id
 		m.added = &addedFeedback{
+			id:           msg.id,
 			destination:  m.destinationLabel(),
 			fallbackText: taskTitleFromContent(msg.content),
 		}
@@ -258,14 +259,19 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 		m.setPersistentStatus("reload failed: " + msg.err.Error())
 		return m, nil
 	}
+	preferID := m.selectedID
+	if m.added != nil && m.added.id != "" {
+		preferID = m.added.id
+	}
 	m.data = msg.data
 	m.applyTableLayout()
-	m.refreshList(m.selectedID)
+	m.refreshList(preferID)
 	if m.reloadAfterSave {
 		added := m.added
 		action := m.reloadAction
 		actionText := m.reloadActionText
 		m.added = nil
+		m.pendingRevealID = ""
 		m.reloadAction = actionNone
 		m.reloadActionText = ""
 		m.actionText = ""
@@ -283,12 +289,17 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 		if added != nil {
 			text := added.fallbackText
 			for _, t := range msg.data.Tasks {
-				if t.ID == m.selectedID {
+				if t.ID == added.id {
 					text = t.Text
 					break
 				}
 			}
-			m.setTransientStatus(fmt.Sprintf("Added %q to %s", text, added.destination))
+			status := fmt.Sprintf("Added %q to %s", text, added.destination)
+			if m.listFilter != "" && m.taskExists(added.id) && !m.taskVisible(added.id) {
+				m.pendingRevealID = added.id
+				status += " — hidden by filter; Esc: clear filter"
+			}
+			m.setTransientStatus(status)
 		}
 		m.editedContent = ""
 		m.issues = nil
