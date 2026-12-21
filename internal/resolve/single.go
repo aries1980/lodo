@@ -20,6 +20,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 		ID:         strings.TrimSpace(block.UUID),
 		Graph:      r.in.Graph,
 		GraphOrder: r.in.GraphOrder,
+		Page:       page.Name,
 		Text:       taskText(block),
 		Marker:     model.Marker(strings.ToUpper(strings.TrimSpace(block.Marker))),
 	}
@@ -38,6 +39,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 			Kind:    IssueMissingBlockID,
 			Context: r.pageContext(page.Name),
 			Detail:  "the task-marked block has no UUID, so it cannot be tracked across runs",
+			Target:  r.blockTarget(page, block),
 		}
 	}
 
@@ -47,6 +49,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 			Kind:    IssueMissingDuration,
 			Context: r.blockContext(page, block),
 			Detail:  fmt.Sprintf("%q has no duration::, so it is not scheduled; a TODO becomes a Task only with an explicit duration (ADR 0004)", task.Text),
+			Target:  r.blockTarget(page, block),
 		}
 	}
 	durText, ok := propsText(rawDur)
@@ -55,6 +58,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 			Kind:    IssueBadProperty,
 			Context: r.blockContext(page, block),
 			Detail:  fmt.Sprintf("duration:: has a malformed value the app parsed as %v; the block is not scheduled", rawDur),
+			Target:  r.blockTarget(page, block),
 		}
 	}
 	dur, durErr := parse.ParseDuration(durText)
@@ -63,6 +67,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 			Kind:    IssueBadProperty,
 			Context: r.blockContext(page, block),
 			Detail:  fmt.Sprintf("duration:: %q is unparseable (%v); the block is not scheduled", durText, durErr),
+			Target:  r.blockTarget(page, block),
 		}
 	}
 	task.Duration = dur
@@ -90,7 +95,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 	if text, source, sourceID := r.inheritedValue(page, block, ancestors, "priority"); text != "" {
 		p, pErr := parse.ParsePriority(text)
 		if pErr != nil {
-			r.appendBad(r.blockContext(page, block), "priority", text, pErr)
+			r.appendBad(page, block, "priority", text, pErr)
 			addProv("priority", text, source, sourceID, source != "direct")
 		} else {
 			task.Priority = p
@@ -101,7 +106,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 	if text, source := r.blockValue(page, block, "deadline"); text != "" {
 		d, dErr := parseDate(text)
 		if dErr != nil {
-			r.appendBad(r.blockContext(page, block), "deadline", text, dErr)
+			r.appendBad(page, block, "deadline", text, dErr)
 			addProv("deadline", text, source, "", false)
 		} else {
 			task.Deadline = &d
@@ -112,7 +117,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 	if text, source, sourceID := r.inheritedValue(page, block, ancestors, "plan-start"); text != "" {
 		d, pErr := parse.ParseCivilDate(text)
 		if pErr != nil {
-			r.appendBad(r.blockContext(page, block), "plan-start", text, pErr)
+			r.appendBad(page, block, "plan-start", text, pErr)
 			addProv("plan-start", text, source, sourceID, source != "direct")
 		} else {
 			task.PlanStart = &d
@@ -122,7 +127,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 	if text, source, sourceID := r.inheritedValue(page, block, ancestors, "plan-end"); text != "" {
 		d, pErr := parse.ParseCivilDate(text)
 		if pErr != nil {
-			r.appendBad(r.blockContext(page, block), "plan-end", text, pErr)
+			r.appendBad(page, block, "plan-end", text, pErr)
 			addProv("plan-end", text, source, sourceID, source != "direct")
 		} else {
 			task.PlanEnd = &d
@@ -133,7 +138,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 	if text, source, sourceID := r.inheritedValue(page, block, ancestors, "order"); text != "" {
 		m, oErr := parse.ParseOrder(text)
 		if oErr != nil {
-			r.appendBad(r.blockContext(page, block), "order", text, oErr)
+			r.appendBad(page, block, "order", text, oErr)
 			addProv("order", text, source, sourceID, source != "direct")
 		} else if m == model.OrderSequential {
 			task.Order = m
@@ -149,16 +154,16 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 		stamp, sErr := parse.ParseOrgStamp(text)
 		switch {
 		case sErr != nil:
-			r.appendBad(r.blockContext(page, block), "scheduled", text, sErr)
+			r.appendBad(page, block, "scheduled", text, sErr)
 			addProv("scheduled", text, source, "", false)
 		case !stamp.HasTime:
-			r.appendBad(r.blockContext(page, block), "scheduled", text,
+			r.appendBad(page, block, "scheduled", text,
 				fmt.Errorf("no time: a Pin is an exact date-time and the day-granular equivalent is plan-start or plan-end"))
 			addProv("scheduled", text, source, "", false)
 		default:
 			pin, pinErr := stamp.Instant(r.in.Location)
 			if pinErr != nil {
-				r.appendBad(r.blockContext(page, block), "scheduled", text, pinErr)
+				r.appendBad(page, block, "scheduled", text, pinErr)
 				addProv("scheduled", text, source, "", false)
 				break
 			}
@@ -171,7 +176,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 	if text, source := r.blockValue(page, block, "depends"); text != "" {
 		deps, dErr := parse.ParseDepends(text)
 		if dErr != nil {
-			r.appendBad(r.blockContext(page, block), "depends", text, dErr)
+			r.appendBad(page, block, "depends", text, dErr)
 			task.Depends = []string{fmt.Sprintf("malformed-depends:%s", norm.ID(task.ID))}
 			addProv("depends", text, source, "", false)
 		} else {
@@ -194,7 +199,7 @@ func (r *resolver) taskWithAncestors(page *graph.Page, block *graph.Block, ances
 		if text, ok := propsText(blockProps(block)[key]); ok && text != "" {
 			detail += fmt.Sprintf(" Value %q is left alone.", text)
 		}
-		r.issue(IssueUnknownProperty, r.blockContext(page, block), detail)
+		r.issueWithTarget(IssueUnknownProperty, r.blockContext(page, block), detail, r.blockTarget(page, block))
 	}
 
 	r.provenance[task.ID] = prov
@@ -209,8 +214,8 @@ func (r *resolver) inheritedValue(page *graph.Page, block *graph.Block, ancestor
 	if raw, ok := blockProps(block)[key]; ok {
 		t, okT := propsText(raw)
 		if !okT {
-			r.issue(IssueBadProperty, r.blockContext(page, block),
-				fmt.Sprintf("%s:: has a malformed value the app parsed as %v; the property is skipped", key, raw))
+			r.issueWithTarget(IssueBadProperty, r.blockContext(page, block),
+				fmt.Sprintf("%s:: has a malformed value the app parsed as %v; the property is skipped", key, raw), r.blockTarget(page, block))
 			return "", "direct", ""
 		}
 		if trimmed := strings.TrimSpace(t); trimmed != "" {
@@ -249,8 +254,8 @@ func (r *resolver) blockText(page *graph.Page, block *graph.Block, key string, r
 	text, okT := propsText(raw)
 	if !okT {
 		if report {
-			r.issue(IssueBadProperty, r.blockContext(page, block),
-				fmt.Sprintf("%s:: has a malformed value the app parsed as %v; the property is skipped", key, raw))
+			r.issueWithTarget(IssueBadProperty, r.blockContext(page, block),
+				fmt.Sprintf("%s:: has a malformed value the app parsed as %v; the property is skipped", key, raw), r.blockTarget(page, block))
 		}
 		return ""
 	}
@@ -315,7 +320,8 @@ func taskText(block *graph.Block) string {
 	return first
 }
 
-// appendBad adds a bad-property-value issue with the value quoted.
-func (r *resolver) appendBad(context, key, raw string, err error) {
-	r.issue(IssueBadProperty, context, fmt.Sprintf("%s:: %q: %v", key, raw, err))
+// appendBad adds a bad-property-value issue with the value quoted and the
+// block's internal target.
+func (r *resolver) appendBad(page *graph.Page, block *graph.Block, key, raw string, err error) {
+	r.issueWithTarget(IssueBadProperty, r.blockContext(page, block), fmt.Sprintf("%s:: %q: %v", key, raw, err), r.blockTarget(page, block))
 }

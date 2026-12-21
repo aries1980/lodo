@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aries1980/lodo/internal/graph"
@@ -93,10 +94,33 @@ type resolver struct {
 	provenance map[string]TaskProvenance
 }
 
-// issue appends one reported problem. The context stays plain ("page 2026-10-15, block …");
-// the check renderer inserts the separator.
+// issue appends one reported problem without a block target. The context
+// stays plain ("page 2026-10-15, block …"); the check renderer inserts the
+// separator.
 func (r *resolver) issue(kind, context, detail string) {
 	r.issues = append(r.issues, Issue{Kind: kind, Context: context, Detail: detail})
+}
+
+// issueWithTarget appends a problem carrying its internal block identity.
+func (r *resolver) issueWithTarget(kind, context, detail string, target *IssueTarget) {
+	r.issues = append(r.issues, Issue{Kind: kind, Context: context, Detail: detail, Target: target})
+}
+
+// blockTarget carries the source/page/block identity of a block issue. A
+// block without a UUID is not a writable target.
+func (r *resolver) blockTarget(page *graph.Page, block *graph.Block) *IssueTarget {
+	if block == nil {
+		return nil
+	}
+	id := strings.TrimSpace(block.UUID)
+	if id == "" {
+		return nil
+	}
+	pageName := ""
+	if page != nil {
+		pageName = page.Name
+	}
+	return &IssueTarget{Source: r.in.Graph, Page: pageName, Block: id}
 }
 
 // timeMapsIndex is the position of the Time Maps page in Pages, -1 when the

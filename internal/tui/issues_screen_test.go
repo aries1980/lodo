@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -399,6 +400,7 @@ func TestBrowsingIssuesDoesNoIOOrWrites(t *testing.T) {
 }
 
 type loadingGraphClient struct {
+	mu     sync.Mutex
 	pages  []*graph.Page
 	trees  map[string][]*graph.Block
 	reads  int
@@ -407,11 +409,15 @@ type loadingGraphClient struct {
 
 func (c *loadingGraphClient) Ping(context.Context) error { return nil }
 func (c *loadingGraphClient) Pages(context.Context) ([]*graph.Page, error) {
+	c.mu.Lock()
 	c.reads++
+	c.mu.Unlock()
 	return c.pages, nil
 }
 func (c *loadingGraphClient) Page(_ context.Context, _, name string) (*graph.Page, error) {
+	c.mu.Lock()
 	c.reads++
+	c.mu.Unlock()
 	for _, p := range c.pages {
 		if p.Name == name {
 			return p, nil
@@ -420,31 +426,45 @@ func (c *loadingGraphClient) Page(_ context.Context, _, name string) (*graph.Pag
 	return nil, nil
 }
 func (c *loadingGraphClient) Tree(_ context.Context, _, name string) ([]*graph.Block, error) {
+	c.mu.Lock()
 	c.reads++
+	c.mu.Unlock()
 	return c.trees[name], nil
 }
 func (c *loadingGraphClient) CreatePage(context.Context, string) (*graph.Page, error) {
+	c.mu.Lock()
 	c.writes++
+	c.mu.Unlock()
 	return nil, errors.New("unexpected write")
 }
 func (c *loadingGraphClient) AppendBlock(context.Context, string, string) (*graph.Block, error) {
+	c.mu.Lock()
 	c.writes++
+	c.mu.Unlock()
 	return nil, errors.New("unexpected write")
 }
 func (c *loadingGraphClient) UpdateBlock(context.Context, string, string) error {
+	c.mu.Lock()
 	c.writes++
+	c.mu.Unlock()
 	return errors.New("unexpected write")
 }
 func (c *loadingGraphClient) DeleteBlock(context.Context, string) error {
+	c.mu.Lock()
 	c.writes++
+	c.mu.Unlock()
 	return errors.New("unexpected write")
 }
 func (c *loadingGraphClient) InsertBlock(context.Context, string, string) (*graph.Block, error) {
+	c.mu.Lock()
 	c.writes++
+	c.mu.Unlock()
 	return nil, errors.New("unexpected write")
 }
 func (c *loadingGraphClient) SetBlockProperty(context.Context, string, string, any) error {
+	c.mu.Lock()
 	c.writes++
+	c.mu.Unlock()
 	return errors.New("unexpected write")
 }
 

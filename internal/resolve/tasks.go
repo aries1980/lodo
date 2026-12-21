@@ -35,11 +35,13 @@ func (r *resolver) emitTasks(graph *taskGraph) {
 	for _, resolved := range graph.resolved {
 		r.tasks = append(r.tasks, resolved.task)
 	}
-	for _, task := range r.tasks {
+	for _, resolved := range graph.resolved {
+		task := resolved.task
 		for _, slug := range task.TimeMaps {
 			if !r.mapSlugs.Has(slug) {
-				r.issue(IssueUnknownTimeMap, taskContext(task),
-					fmt.Sprintf("time-map:: %s references no Time Map defined on %q", slug, r.in.TimeMapsPage))
+				r.issueWithTarget(IssueUnknownTimeMap, taskContext(task),
+					fmt.Sprintf("time-map:: %s references no Time Map defined on %q", slug, r.in.TimeMapsPage),
+					r.blockTarget(resolved.page, resolved.block))
 			}
 		}
 		// order:: validation already reported in task(); unknown order

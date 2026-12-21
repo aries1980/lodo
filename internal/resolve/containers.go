@@ -36,7 +36,7 @@ func (r *resolver) resolveCandidates(cands []candidate) []resolvedTask {
 	for _, cand := range cands {
 		task, isTask, issue := r.taskWithAncestors(cand.page, cand.block, cand.ancestors)
 		if issue != nil {
-			r.issue(issue.Kind, issue.Context, issue.Detail)
+			r.issueWithTarget(issue.Kind, issue.Context, issue.Detail, issue.Target)
 		}
 		if isTask {
 			task.OutlineOrder = order

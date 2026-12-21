@@ -94,3 +94,19 @@ Feature: TUI edit validation controls Logseq writes
     Then the TUI shows "reloaded."
     When I press "enter" in the TUI
     Then the TUI shows "duration:: 60m"
+
+  Scenario: Durationless TODO is corrected explicitly from the Issues screen
+    Given a durationless TODO "Book train"
+    When I press "i" in the TUI
+    Then the TUI shows "Book train"
+    When the editor returns:
+      """
+      TODO Book train
+      duration:: 30m
+      """
+      And I press "e" in the TUI
+    Then Logseq received one update_block
+      And the saved block contains "duration:: 30m"
+      And the TUI shows "0 issues"
+      And the TUI shows "No graph issues."
+      And no calendar writes occur

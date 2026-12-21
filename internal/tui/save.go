@@ -30,7 +30,8 @@ func (m *Model) launchEditor(req editorRequest, returnState state) tea.Cmd {
 	m.editorBaseline = normalizeEditorText(req.content)
 	m.editorReturn = returnState
 	m.editorActive = true
-	if !req.create && (returnState == stateList || returnState == stateView) {
+	if !req.create && (returnState == stateList || returnState == stateView ||
+		returnState == stateIssues || returnState == stateIssueDetail) {
 		m.editOrigin = returnState
 	}
 	path, cmd := m.ops.editor(req)
@@ -512,6 +513,14 @@ func (m Model) handleUnknownSave(msg saveFinishedMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
+	issueEdit := !m.reloadRecovery && (m.editOrigin == stateIssues || m.editOrigin == stateIssueDetail)
+	issueReload := !m.reloadRecovery && (m.reloadOrigin == stateIssues || m.reloadOrigin == stateIssueDetail)
+	oldIssueIndex := m.issueSelected
+	hadOldIssue := oldIssueIndex >= 0 && oldIssueIndex < len(m.data.Issues)
+	var oldIssue resolve.Issue
+	if hadOldIssue {
+		oldIssue = m.data.Issues[oldIssueIndex]
+	}
 	if m.reloadRecovery {
 		m.reloadRecovery = false
 		rec := m.recovery
@@ -588,7 +597,9 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	preferID := m.selectedID
-	if m.recovery != nil && m.recovery.id != "" {
+	if issueEdit || issueReload {
+		preferID = m.issuesReturnSelectedID
+	} else if m.recovery != nil && m.recovery.id != "" {
 		preferID = m.recovery.id
 	} else if m.added != nil && m.added.id != "" {
 		preferID = m.added.id
@@ -615,6 +626,19 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 		m.conflictSubtreeChanged = false
 		m.editOrigin = stateList
 		m.resetNewItem()
+		m.editedContent = ""
+		m.issues = nil
+		m.clearConflict()
+		if issueEdit {
+			m.selectNearestIssue(oldIssueIndex, oldIssue, hadOldIssue)
+			m.issueFiltering = false
+			m.state = stateIssues
+			m.resizeOverlays()
+			m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
+			m.refreshIssueList()
+			m.setTransientStatus("saved.")
+			return m, nil
+		}
 		m.state = stateList
 		m.setTransientStatus("saved.")
 		if action != actionNone {
@@ -635,9 +659,6 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 			}
 			m.setTransientStatus(status)
 		}
-		m.editedContent = ""
-		m.issues = nil
-		m.clearConflict()
 		return m, nil
 	}
 	m.editedContent = ""
@@ -645,6 +666,26 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 	m.clearConflict()
 	m.recovery = nil
 	m.setTransientStatus("reloaded.")
+	if issueReload {
+		m.selectNearestIssue(oldIssueIndex, oldIssue, hadOldIssue)
+		m.issueFiltering = false
+		origin := m.reloadOrigin
+		m.reloadOrigin = stateList
+		if origin == stateIssueDetail {
+			if entry, _, ok := m.issueDetailEntry(); ok {
+				m.state = stateIssueDetail
+				m.resizeOverlays()
+				m.issueDetailViewport.SetHeight(max(m.issueDetailViewportHeight(), 1))
+				m.issueDetailViewport.SetContent(m.issueDetailBody(entry))
+				return m, nil
+			}
+		}
+		m.state = stateIssues
+		m.resizeOverlays()
+		m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
+		m.refreshIssueList()
+		return m, nil
+	}
 	if m.reloadOrigin == stateView && m.taskExists(m.selectedID) {
 		m.state = stateView
 		m.refreshTaskView()

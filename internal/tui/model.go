@@ -157,6 +157,7 @@ type Model struct {
 	issueFilter            string
 	issueFiltering         bool
 	issueSelected          int
+	issuesReturnSelectedID string
 	sortMode               sortMode
 	picker                 pickerState
 	creating               bool
@@ -479,9 +480,34 @@ func (m *Model) syncViewportHeight() {
 }
 
 func (m *Model) restoreOrigin(origin state) {
-	if origin == stateView && m.taskExists(m.selectedID) {
-		m.state = stateView
-		m.refreshTaskView()
+	switch origin {
+	case stateView:
+		if m.taskExists(m.selectedID) {
+			m.state = stateView
+			m.refreshTaskView()
+			return
+		}
+	case stateIssues:
+		m.issueFiltering = false
+		m.state = stateIssues
+		m.resizeOverlays()
+		m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
+		m.refreshIssueList()
+		return
+	case stateIssueDetail:
+		if entry, _, ok := m.issueDetailEntry(); ok {
+			m.issueFiltering = false
+			m.state = stateIssueDetail
+			m.resizeOverlays()
+			m.issueDetailViewport.SetHeight(max(m.issueDetailViewportHeight(), 1))
+			m.issueDetailViewport.SetContent(m.issueDetailBody(entry))
+			return
+		}
+		m.issueFiltering = false
+		m.state = stateIssues
+		m.resizeOverlays()
+		m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
+		m.refreshIssueList()
 		return
 	}
 	m.state = stateList

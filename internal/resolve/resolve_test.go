@@ -106,7 +106,7 @@ func looseIssues(kinds ...string) []resolve.Issue {
 }
 
 // ignoreIssueWords hides Context and Detail: tests below assert kinds.
-var ignoreIssueWords = cmpopts.IgnoreFields(resolve.Issue{}, "Context", "Detail")
+var ignoreIssueWords = cmpopts.IgnoreFields(resolve.Issue{}, "Context", "Detail", "Target")
 
 const day = "2026-10-15"
 
@@ -243,7 +243,7 @@ func TestTaskProperties(t *testing.T) {
 
 	want := []model.Task{
 		{
-			ID: id1, Text: "Draft the spec", Marker: model.MarkerTODO,
+			ID: id1, Page: day, Text: "Draft the spec", Marker: model.MarkerTODO,
 			Duration: 90 * time.Minute,
 			TimeMaps: []string{"deep-work", "weekends"},
 			Priority: model.PriorityB,
@@ -251,7 +251,7 @@ func TestTaskProperties(t *testing.T) {
 			OutlineOrder: 0,
 		},
 		{
-			ID: id2, Text: "Ship the thing", Marker: model.MarkerDOING,
+			ID: id2, Page: day, Text: "Ship the thing", Marker: model.MarkerDOING,
 			Duration:     45 * time.Minute,
 			Pin:          &pinTime,
 			OutlineOrder: 1,

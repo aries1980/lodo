@@ -26,8 +26,9 @@ func (r *resolver) validateExplicitDepends(graph *taskGraph, doneSet set.Set[str
 				continue
 			}
 			if lower == norm.ID(res[i].task.ID) {
-				r.issue(IssueDependencyCycle, taskContext(res[i].task),
-					fmt.Sprintf("depends:: references itself ((%s)); the Task is left unscheduled", res[i].task.ID))
+				r.issueWithTarget(IssueDependencyCycle, taskContext(res[i].task),
+					fmt.Sprintf("depends:: references itself ((%s)); the Task is left unscheduled", res[i].task.ID),
+					r.blockTarget(res[i].page, res[i].block))
 				kept = append(kept, res[i].task.ID)
 				continue
 			}
@@ -44,8 +45,9 @@ func (r *resolver) validateExplicitDepends(graph *taskGraph, doneSet set.Set[str
 			if doneSet.Has(lower) {
 				continue // DONE/CANCELLED satisfies.
 			}
-			r.issue(IssueUnknownDependency, taskContext(res[i].task),
-				fmt.Sprintf("depends:: ((%s)) references no Task and no DONE/CANCELLED block; the dependent is blocked until it is fixed", dep))
+			r.issueWithTarget(IssueUnknownDependency, taskContext(res[i].task),
+				fmt.Sprintf("depends:: ((%s)) references no Task and no DONE/CANCELLED block; the dependent is blocked until it is fixed", dep),
+				r.blockTarget(res[i].page, res[i].block))
 			kept = append(kept, dep)
 		}
 		res[i].explicit = kept

@@ -136,6 +136,13 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			m.openIssueDetail(entries[idx])
 			return m, nil
+		case "e":
+			entries := m.visibleIssueEntries()
+			entry, ok := issueEntrySelected(entries, m.issueSelected)
+			if !ok || !entry.CanEdit {
+				return m, nil
+			}
+			return m, m.launchIssueEditor(entry)
 		case "esc":
 			if m.issueFilter != "" && len(m.visibleIssueEntries()) == 0 {
 				m.clearIssueFilter()
@@ -173,6 +180,12 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "esc", "q":
 			m.closeIssueDetail()
 			return m, nil
+		case "e":
+			entry, _, ok := m.issueDetailEntry()
+			if !ok || !entry.CanEdit {
+				return m, nil
+			}
+			return m, m.launchIssueEditor(entry)
 		case "home", "g":
 			m.issueDetailViewport.GotoTop()
 			return m, nil

@@ -50,10 +50,20 @@ const (
 	IssueDependencyCycle = "dependency-cycle"
 )
 
+// IssueTarget is the internal source/page/block identity an issue refers to.
+// It is carried from issue creation; it is never serialized to CLI JSON and
+// the TUI must not infer a write target from issue prose.
+type IssueTarget struct {
+	Source string `json:"-"`
+	Page   string `json:"-"`
+	Block  string `json:"-"`
+}
+
 // Issue is one graph problem reported by check. Context locates the block
 // ("page 2026-10-15, block 34444444…"), Detail explains what was skipped.
 type Issue struct {
-	Kind    string `json:"kind"`
-	Context string `json:"context"`
-	Detail  string `json:"detail"`
+	Kind    string       `json:"kind"`
+	Context string       `json:"context"`
+	Detail  string       `json:"detail"`
+	Target  *IssueTarget `json:"-"`
 }

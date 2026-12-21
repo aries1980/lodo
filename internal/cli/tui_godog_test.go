@@ -49,8 +49,12 @@ func (w *tuiWorld) reset() {
 const tuiTaskUUID = "11111111-1111-4111-8111-111111111111"
 
 func (w *tuiWorld) taskBlocks() []*logseq.Block {
-	props := map[string]any{"duration": w.taskDur}
-	content := "TODO " + w.taskText + "\nduration:: " + w.taskDur
+	props := map[string]any{}
+	content := "TODO " + w.taskText
+	if w.taskDur != "" {
+		props["duration"] = w.taskDur
+		content += "\nduration:: " + w.taskDur
+	}
 	if w.taskMap != "" {
 		props["time-map"] = w.taskMap
 		content += "\ntime-map:: " + w.taskMap
@@ -248,6 +252,12 @@ func registerTUISteps(s *godog.ScenarioContext, w *tuiWorld) {
 	s.Step(`^a TODO "([^"]+)" with duration "([^"]+)"$`, func(text, duration string) error {
 		w.taskText = text
 		w.taskDur = duration
+		w.taskMap = ""
+		return nil
+	})
+	s.Step(`^a durationless TODO "([^"]+)"$`, func(text string) error {
+		w.taskText = text
+		w.taskDur = ""
 		w.taskMap = ""
 		return nil
 	})

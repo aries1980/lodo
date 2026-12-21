@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aries1980/lodo/internal/fanout"
@@ -152,6 +153,7 @@ func RevalidateTimeMaps(tasks []model.Task, maps []model.TimeMap, timeMapsPage s
 					Kind:    resolve.IssueUnknownTimeMap,
 					Context: taskContext(t),
 					Detail:  fmt.Sprintf("time-map:: %s references no Time Map defined on %q", slug, timeMapsPage),
+					Target:  taskIssueTarget(t),
 				})
 			}
 		}
@@ -160,6 +162,17 @@ func RevalidateTimeMaps(tasks []model.Task, maps []model.TimeMap, timeMapsPage s
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Context, b.Context), cmp.Compare(a.Detail, b.Detail))
 	})
 	return kept
+}
+
+// taskIssueTarget carries a task's internal source/page/block identity into
+// issues rebuilt after canonical Time Map revalidation.
+func taskIssueTarget(t model.Task) *resolve.IssueTarget {
+	id := strings.TrimSpace(t.ID)
+	page := strings.TrimSpace(t.Page)
+	if id == "" || page == "" {
+		return nil
+	}
+	return &resolve.IssueTarget{Source: t.Graph, Page: t.Page, Block: id}
 }
 
 func taskContext(t model.Task) string {

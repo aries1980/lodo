@@ -102,14 +102,13 @@ visible until resolved or dismissed.
 
 ## Issues (`i`)
 
-`i` opens a scrollable, read-only list of every issue already loaded from the
-graph, even with zero Tasks or zero issues. Opening, filtering, scrolling and
-opening a detail view perform no backend reads or writes, no reload, no
-calendar or store I/O, and never change a block. The list header shows the
-issue count (`N issues`, or `x of y` while filtered), the active query, the
-counts of excluded blocks and warnings, and the selected issue's source and
-page when space allows. The selected row is marked `>` so it stays visible in
-concrete themes.
+`i` opens a scrollable list of every issue already loaded from the graph, even
+with zero Tasks or zero issues. Opening, filtering, scrolling and opening a
+detail view perform no backend reads or writes, no reload, no calendar or store
+I/O, and never change a block. The list header shows the issue count (`N
+issues`, or `x of y` while filtered), the active query, the counts of excluded
+blocks and warnings, and the selected issue's source and page when space
+allows. The selected row is marked `>` so it stays visible in concrete themes.
 
 Each issue shows its title, category, stable kind, source, page and a short
 explanation. Excluded blocks (`todo-missing-duration`, `missing-block-id`,
@@ -119,19 +118,40 @@ leaves a block unscheduled) are labelled `[excluded]`; warnings (including
 property issues) are labelled `[warning]`.
 
 Keys: `up/down/j/k`, `pgup/pgdn`, `home/end/g/G` move the selection and keep
-it visible; `enter` opens a scrollable read-only detail view with title,
-source, page, kind, category, context, full explanation and guidance; `esc`
-returns from detail to the Issues list with its selection, filter and scroll
-position intact, and `esc`/`q` returns from the Issues list to the Task list
-with the Task selection, filter, sort and scroll position unchanged. `/`
-starts an incremental case-insensitive filter over issue title, source, page,
-kind, category and explanation, independently of the Task filter (`enter`
-applies it and keeps `/query` in the header; `esc` clears it; `ctrl+u`
-resets it; while filtering the footer shows `enter: apply`, `esc: clear`,
-`ctrl+u: reset`). No issues shows `No graph issues.`; a filter with no matches
-shows `No issues match the current filter.` and offers clearing the filter.
-The Issues list and detail view handle long backend text with the same
-escaping, width measurement, wrapping and height budget as other screens.
+it visible; `enter` opens a scrollable detail view with title, source, page,
+kind, category, context, full explanation and guidance; `esc` returns from
+detail to the Issues list with its selection, filter and scroll position
+intact, and `esc`/`q` returns from the Issues list to the Task list with the
+Task selection, filter, sort and scroll position unchanged. `/` starts an
+incremental case-insensitive filter over issue title, source, page, kind,
+category and explanation, independently of the Task filter (`enter` applies it
+and keeps `/query` in the header; `esc` clears it; `ctrl+u` resets it; while
+filtering the footer shows `enter: apply`, `esc: clear`, `ctrl+u: reset`). No
+issues shows `No graph issues.`; a filter with no matches shows `No issues
+match the current filter.` and offers clearing the filter. The Issues list and
+detail view handle long backend text with the same escaping, width
+measurement, wrapping and height budget as other screens.
+
+Every issue carries an internal source/page/block target from resolution
+(including canonical Time Map revalidation); this target is never serialized
+to CLI JSON and is never inferred from block IDs or references mentioned in
+issue prose. The Issues list and detail view offer `e` only when that target
+unambiguously identifies a block in a writable task source and the block is
+either a resolved Task or a `TODO`/`DOING` block (for example a durationless
+TODO). `e` opens that referring block through the same guarded `$EDITOR`
+validation and stale-write path as Task edits; a dependency issue opens the
+block that owns the referencing `depends::`, never the referenced ID. Pressing
+`e` on an issue without an eligible target does nothing and the key is absent
+from hints and help. Page-level issues, missing-block-ID issues and Time Maps
+issues carry guidance only.
+
+An explicit save from the Issues screen reloads, refreshes the issue and Task
+counts, and stays on the Issues list with the nearest issue selected (the same
+issue when it remains, otherwise the nearest index in the current filter).
+Cancelling, a validation failure, or returning from a conflict restores the
+previous Issues list or detail view; browsing, opening, filtering and guidance
+still perform zero backend reads or writes, and no Issues action plans or
+touches the calendar or store.
 
 ## Reload (`r`)
 

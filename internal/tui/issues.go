@@ -6,8 +6,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/parse"
 	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/termtext"
 )
 
@@ -22,6 +25,8 @@ type issueEntry struct {
 	CategoryLabel string
 	KindLabel     string
 	Short         string
+	EditID        string
+	CanEdit       bool
 }
 
 type issueContextLocation struct {
@@ -278,6 +283,7 @@ func buildIssueEntry(data *Data, index int, is resolve.Issue) issueEntry {
 	source := issueSourceLabel(data, loc)
 	page := issuePageLabel(data, loc)
 	category, categoryLabel := issueCategoryFor(is)
+	editID, canEdit := issueEditTarget(data, is)
 	return issueEntry{
 		Index:         index,
 		Issue:         is,
@@ -289,7 +295,140 @@ func buildIssueEntry(data *Data, index int, is resolve.Issue) issueEntry {
 		CategoryLabel: categoryLabel,
 		KindLabel:     issueKindLabel(is.Kind),
 		Short:         issueShortExplanation(is),
+		EditID:        editID,
+		CanEdit:       canEdit,
 	}
+}
+
+// issueKindGuidanceOnly covers issues that have no writable block target by
+// definition: Time Maps page/block issues and task-marked blocks without an
+// ID. They get guidance only.
+func issueKindGuidanceOnly(kind string) bool {
+	switch kind {
+	case resolve.IssueMissingTimeMapsPage, resolve.IssueBadWindow,
+		resolve.IssueBadTimeMap, resolve.IssueBadDefault,
+		resolve.IssueDefaultMapCount, resolve.IssueDuplicateMap,
+		resolve.IssueMissingBlockID:
+		return true
+	}
+	return false
+}
+
+func uniqueSource(data *Data, name string) (run.Source, bool) {
+	found := false
+	var source run.Source
+	for _, s := range data.Sources {
+		if s.Name == name {
+			if found {
+				return run.Source{}, false
+			}
+			found = true
+			source = s
+		}
+	}
+	return source, found
+}
+
+func blockInPageTree(tree []*graph.Block, id string) (*graph.Block, int) {
+	var found *graph.Block
+	matches := 0
+	_ = graph.Walk(tree, func(b *graph.Block) error {
+		if b != nil && b.UUID == id {
+			matches++
+			if found == nil {
+				found = b
+			}
+		}
+		return nil
+	})
+	return found, matches
+}
+
+func blockInSource(input resolve.Input, id string) int {
+	total := 0
+	for _, tree := range input.Trees {
+		_ = graph.Walk(tree, func(b *graph.Block) error {
+			if b != nil && b.UUID == id {
+				total++
+			}
+			return nil
+		})
+	}
+	return total
+}
+
+func taskInSource(data *Data, id, source string) bool {
+	for _, task := range data.Tasks {
+		if task.ID == id && task.Graph == source {
+			return true
+		}
+	}
+	return false
+}
+
+// issueEditTarget resolves the guarded editor target solely from the
+// internal target carried on the issue. Issue prose is never parsed for a
+// block id. The target must be unambiguous, writable, and either a resolved
+// Task or a TODO/DOING block on a non-Time-Maps page.
+func issueEditTarget(data *Data, is resolve.Issue) (string, bool) {
+	if data == nil || is.Target == nil || issueKindGuidanceOnly(is.Kind) {
+		return "", false
+	}
+	target := is.Target
+	blockID := strings.TrimSpace(target.Block)
+	if blockID == "" || target.Page == "" {
+		return "", false
+	}
+	source, ok := uniqueSource(data, target.Source)
+	if !ok || !capabilitiesFor(source).appendBlock {
+		return "", false
+	}
+	input, ok := data.Inputs[target.Source]
+	if !ok {
+		return "", false
+	}
+	canonical, exists := canonicalPageName(input, target.Page)
+	if !exists || canonical != target.Page {
+		return "", false
+	}
+	tmPage := data.TimeMapsPage
+	if tmPage == "" {
+		tmPage = input.TimeMapsPage
+	}
+	if isTimeMapsPageName(canonical, tmPage) {
+		return "", false
+	}
+	tree, ok := input.Trees[canonical]
+	if !ok {
+		return "", false
+	}
+	block, matches := blockInPageTree(tree, blockID)
+	if block == nil || matches != 1 || blockInSource(input, blockID) != 1 {
+		return "", false
+	}
+	if graphName, ok := data.GraphOf[blockID]; ok && graphName != target.Source {
+		return "", false
+	}
+	if pageName, ok := data.PageOf[blockID]; ok && pageName != canonical {
+		return "", false
+	}
+	if loaded, ok := data.Blocks[blockID]; !ok || loaded == nil {
+		return "", false
+	}
+	if taskInSource(data, blockID, target.Source) {
+		return blockID, true
+	}
+	marker := strings.ToUpper(strings.TrimSpace(canonicalMarker(block)))
+	if marker == string(model.MarkerTODO) || marker == string(model.MarkerDOING) {
+		return blockID, true
+	}
+	if isLogseqDBBackend(backendForSource(data, target.Source)) {
+		marker = strings.ToUpper(strings.TrimSpace(dbNativeMarker(block)))
+		if marker == string(model.MarkerTODO) || marker == string(model.MarkerDOING) {
+			return blockID, true
+		}
+	}
+	return "", false
 }
 
 func issueEntries(data *Data) []issueEntry {
@@ -518,10 +657,33 @@ func (m *Model) ensureIssueVisible(entries []issueEntry) {
 	m.issuesViewport.SetYOffset(offset)
 }
 
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func nearestIssueIndex(entries []issueEntry, target int) int {
+	if len(entries) == 0 {
+		return target
+	}
+	best := entries[0]
+	bestDist := absInt(best.Index - target)
+	for _, entry := range entries[1:] {
+		dist := absInt(entry.Index - target)
+		if dist < bestDist {
+			best = entry
+			bestDist = dist
+		}
+	}
+	return best.Index
+}
+
 func (m *Model) refreshIssueList() {
 	entries := m.visibleIssueEntries()
 	if len(entries) > 0 && issueVisibleIndex(entries, m.issueSelected) < 0 {
-		m.issueSelected = entries[0].Index
+		m.issueSelected = nearestIssueIndex(entries, m.issueSelected)
 	}
 	m.issuesViewport.SetContent(m.issuesListContent(entries))
 	if len(entries) > 0 {
@@ -529,7 +691,71 @@ func (m *Model) refreshIssueList() {
 	}
 }
 
+func sameIssue(a, b resolve.Issue) bool {
+	if a.Kind != b.Kind || a.Context != b.Context || a.Detail != b.Detail {
+		return false
+	}
+	if (a.Target == nil) != (b.Target == nil) {
+		return false
+	}
+	if a.Target != nil && *a.Target != *b.Target {
+		return false
+	}
+	return true
+}
+
+func (m *Model) selectNearestIssue(oldIndex int, oldIssue resolve.Issue, hadOld bool) {
+	issues := m.data.Issues
+	if len(issues) == 0 {
+		m.issueSelected = 0
+		return
+	}
+	if hadOld {
+		best := -1
+		bestDist := 0
+		for i, is := range issues {
+			if !sameIssue(is, oldIssue) {
+				continue
+			}
+			dist := absInt(i - oldIndex)
+			if best < 0 || dist < bestDist {
+				best = i
+				bestDist = dist
+			}
+		}
+		if best >= 0 {
+			m.issueSelected = best
+			return
+		}
+	}
+	if oldIndex < 0 {
+		oldIndex = 0
+	}
+	if oldIndex >= len(issues) {
+		oldIndex = len(issues) - 1
+	}
+	m.issueSelected = oldIndex
+}
+
+func (m *Model) launchIssueEditor(entry issueEntry) tea.Cmd {
+	if !entry.CanEdit || entry.EditID == "" {
+		return nil
+	}
+	origin := m.state
+	if origin != stateIssues && origin != stateIssueDetail {
+		origin = stateIssues
+	}
+	m.issueSelected = entry.Index
+	m.selectedID = entry.EditID
+	m.editedContent = ""
+	m.issues = nil
+	m.clearStatus()
+	m.clearConflict()
+	return m.launchEditor(editorRequest{id: entry.EditID, content: m.rawContent(entry.EditID)}, origin)
+}
+
 func (m *Model) openIssues() {
+	m.issuesReturnSelectedID = m.selectedID
 	m.state = stateIssues
 	m.issueFiltering = false
 	m.resizeOverlays()
@@ -540,6 +766,10 @@ func (m *Model) openIssues() {
 func (m *Model) closeIssues() {
 	m.issueFiltering = false
 	m.state = stateList
+	if m.issuesReturnSelectedID != "" && m.taskExists(m.issuesReturnSelectedID) {
+		m.selectedID = m.issuesReturnSelectedID
+	}
+	m.issuesReturnSelectedID = ""
 }
 
 func (m *Model) moveIssueSelection(delta int) {

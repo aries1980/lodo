@@ -22,8 +22,9 @@ func (r *resolver) detectCycles(graph *taskGraph) {
 	inCycle := findCycleNodes(len(res), adj)
 	for i := range res {
 		if inCycle.Has(i) {
-			r.issue(IssueDependencyCycle, taskContext(res[i].task),
-				"depends:: / sequential-chain cycle involves this Task; Tasks in the cycle are left unscheduled")
+			r.issueWithTarget(IssueDependencyCycle, taskContext(res[i].task),
+				"depends:: / sequential-chain cycle involves this Task; Tasks in the cycle are left unscheduled",
+				r.blockTarget(res[i].page, res[i].block))
 		}
 	}
 }

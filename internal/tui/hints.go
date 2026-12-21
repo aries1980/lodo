@@ -91,12 +91,15 @@ func (m Model) stateActions() []hintAction {
 		}
 		entries := m.visibleIssueEntries()
 		hasVisible := len(entries) > 0
-		actions := make([]hintAction, 0, 10)
+		actions := make([]hintAction, 0, 12)
 		if hasVisible {
 			actions = append(actions,
 				footerAction("enter", "details", "open issue details"),
-				footerAction("/", "filter", "filter issues (esc clears), Enter apply, Ctrl+U reset"),
 			)
+			if entry, ok := issueEntrySelected(entries, m.issueSelected); ok && entry.CanEdit {
+				actions = append(actions, footerAction("e", "edit", "edit the issue's referring block in $EDITOR"))
+			}
+			actions = append(actions, footerAction("/", "filter", "filter issues (esc clears), Enter apply, Ctrl+U reset"))
 		}
 		if hasVisible {
 			actions = append(actions, footerAction("esc/q", "back to list", "back to list"))
@@ -113,13 +116,18 @@ func (m Model) stateActions() []hintAction {
 		}
 		return append(actions, footerAction("?", "help", "help"))
 	case stateIssueDetail:
-		return []hintAction{
+		actions := make([]hintAction, 0, 7)
+		if entry, _, ok := m.issueDetailEntry(); ok && entry.CanEdit {
+			actions = append(actions, footerAction("e", "edit", "edit the issue's referring block in $EDITOR"))
+		}
+		actions = append(actions,
 			footerAction("esc/q", "back to issues", "back to issues"),
 			helpAction("up/down/j/k", "scroll"),
 			helpAction("pgup/pgdn", "page"),
 			helpAction("home/end/g/G", "first/last"),
 			footerAction("?", "help", "help"),
-		}
+		)
+		return actions
 	case stateView:
 		tabDesc, tabHelp := "properties", "show expanded properties"
 		if m.propertiesExpanded {

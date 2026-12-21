@@ -15,6 +15,8 @@ type Task struct {
 	// GraphOrder is the graph config index for deterministic cross-graph
 	// ordering; 0 in single-graph mode. Not user intent, never snapshotted.
 	GraphOrder int
+	// Page is the canonical page name the block lives on.
+	Page string
 	// Display.
 	Text   string
 	Marker Marker
