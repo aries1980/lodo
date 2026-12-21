@@ -142,6 +142,7 @@ func (m *Model) clearConflict() {
 	m.conflictLoadedVersion = blockVersion{}
 	m.conflictRemoteVersion = blockVersion{}
 	m.conflictHasVersion = false
+	m.conflictSubtreeChanged = false
 }
 
 func classifySaveError(err error, fallbackID string) (saveOutcome, string, string) {
@@ -594,6 +595,9 @@ func (m Model) handleReloaded(msg reloadedMsg) (tea.Model, tea.Cmd) {
 		m.actionOrigin = stateList
 		m.deleteID = ""
 		m.deleteText = ""
+		m.deleteScope = deleteScope{}
+		m.deleteSnapshot = deleteSnapshot{}
+		m.conflictSubtreeChanged = false
 		m.editOrigin = stateList
 		m.resetNewItem()
 		m.state = stateList

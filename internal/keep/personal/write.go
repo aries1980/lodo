@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aries1980/lodo/internal/graph"
@@ -169,6 +170,82 @@ func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
 		dirty = append(dirty, staged)
 	}
 	return c.writeLocked(ctx, dirty...)
+}
+
+// DeleteDescendants reports the nested descendants DeleteBlock would remove
+// beneath uuid from the synced cache. Keep reads flatten checklist items, so
+// the TUI uses this to count and show the real deletion scope before asking
+// for confirmation. ok is false when the cache cannot answer.
+func (c *Client) DeleteDescendants(uuid string) ([]*graph.Block, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.synced {
+		return nil, false
+	}
+	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
+		note := c.nodes[noteID]
+		if !c.noteVisibleLocked(note) || !note.isNote() {
+			return nil, false
+		}
+		tree := keep.ParseTextNote(note.id, c.textLocked(note))
+		target := keep.FindTextBlock(tree, index)
+		if target == nil {
+			return nil, false
+		}
+		var out []*graph.Block
+		seen := map[*graph.Block]bool{}
+		var walk func([]*graph.Block)
+		walk = func(blocks []*graph.Block) {
+			for _, b := range blocks {
+				if b == nil || seen[b] {
+					continue
+				}
+				seen[b] = true
+				out = append(out, &graph.Block{
+					UUID:      b.UUID,
+					Content:   b.Content,
+					Marker:    keep.MarkerForText(b.Content),
+					PropsText: b.PropsText,
+				})
+				walk(b.Children)
+			}
+		}
+		walk(target.Children)
+		return out, true
+	}
+	note, item, err := c.findItemLocked(uuid)
+	if err != nil || item == nil {
+		return nil, false
+	}
+	var out []*graph.Block
+	seen := map[string]bool{item.id: true}
+	queue := []*node{item}
+	for len(queue) > 0 {
+		parent := queue[0]
+		queue = queue[1:]
+		var children []*node
+		for _, n := range c.nodes {
+			if !n.isItem() || n.parentID != note.id || n.deleted() || n.trashed() || seen[n.id] || n.superListItemID != parent.id {
+				continue
+			}
+			seen[n.id] = true
+			children = append(children, n)
+		}
+		slices.SortFunc(children, func(a, b *node) int {
+			if a.sortValue != b.sortValue {
+				if a.sortValue > b.sortValue {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.id, b.id)
+		})
+		for _, child := range children {
+			out = append(out, keep.ItemToBlock(note.id, keep.Item{ID: child.id, Text: child.text, Checked: child.checked}))
+			queue = append(queue, child)
+		}
+	}
+	return out, true
 }
 
 // InsertBlock inserts a block as the last child of its parent.

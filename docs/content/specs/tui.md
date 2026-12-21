@@ -223,19 +223,32 @@ in the status line. It never touches the calendar or the store.
 
 ## Delete (`d`)
 
-`d` asks for confirmation (`y` deletes, `esc`/`n` cancels), then removes the
-block and its descendants from its backend through `DeleteBlock` and reloads.
-The same stale-write guard runs first, using the same conflict view and
-recheck-on-override rules (`o` deletes anyway after rechecking the version
-shown, `r` reloads and cancels the action, `esc` aborts; the overwrite option
-is hidden in keys, footer and help when the block is gone). SQLite applies the
-delete conditionally inside a transaction; adapters without an atomic
-precondition keep the residual last-write-wins race described under Edit.
-Success shows `Deleted "<title>".`;
-failure keeps the Task visible with the error in the status line. Deleting a
-block can leave other blocks' `depends::` references dangling or orphan its
-calendar binding, exactly as deleting it in the backend application would;
-the next `check` reports those.
+`d` shows a confirmation naming the source, page and title, and the affected
+block tree before `y` deletes it. Descendants are counted and listed as Tasks
+or notes. Adapters whose read tree flattens or omits descendants that
+`DeleteBlock` still removes (Keep Personal nested checklist items) report the
+complete descendant scope through `DeleteDescendantReporter`; when that
+information is unavailable the confirmation explicitly warns that the impact
+is unknown instead of implying zero. Newly broken `depends::` references are
+predicted by resolving the source graph before and after removing the target
+subtree and are shown only when that comparison proves a new
+`unknown-dependency`.
+
+Before deleting, the TUI rechecks the target version and the entire affected
+subtree, including adapter-reported descendants. If the target or any
+descendant was added, removed, edited, moved or changed natively between the
+prompt and confirmation, deletion is blocked by the conflict view, which
+shows the changed subtree (`o` deletes anyway only after rechecking the
+reviewed subtree and refreshing the conflict if it changed again, `r` reloads
+and cancels the action, `esc` aborts; the overwrite option is hidden in keys,
+footer and help when the block is gone). SQLite applies the target delete
+conditionally inside a transaction; adapters without an atomic precondition
+keep the residual last-write-wins race described under Edit, including
+subtree changes made between the recheck and the delete. Success shows
+`Deleted "<title>".`; failure keeps the Task visible with the error in the
+status line. Deleting a block can leave other blocks' `depends::` references
+dangling or orphan its calendar binding, exactly as deleting it in the
+backend application would; the next `check` reports those.
 
 ## Validation gate
 

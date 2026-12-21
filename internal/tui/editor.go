@@ -38,10 +38,9 @@ func defaultIOOps() ioOps {
 		editor: func(req editorRequest) (string, tea.Cmd) {
 			return editorCmdFor(req)
 		},
-		fetchVersion: fetchBlockVersion,
-		saveEdited:   saveCmd,
-		saveNew:      newItemSaveCmd,
-		deleteBlock:  deleteBlockFromSource,
+		saveEdited:  saveCmd,
+		saveNew:     newItemSaveCmd,
+		deleteBlock: deleteBlockFromSource,
 	}
 }
 

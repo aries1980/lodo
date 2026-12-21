@@ -41,7 +41,10 @@ for why the seam looks like this.
   changes it. TUI reloads and stale-write guards resync each Keep Personal
   source once before reading, and writes stage node mutations until the sync
   API acknowledges them; hidden, archived, unnamed and type-changed notes
-  stay protected by visibility and list-type checks. Write-enabled
+  stay protected by visibility and list-type checks. Keep reads flatten
+  checklist items, but deleting a parent also removes its nested children;
+  the TUI delete confirmation reports that nested scope through the adapter
+  (or explicitly warns that the impact is unknown). Write-enabled
   `lodo schedule` is blocked until the transport is verified
   (`lodo forecast`, `lodo check`, and `lodo schedule --dry-run` remain
   supported).

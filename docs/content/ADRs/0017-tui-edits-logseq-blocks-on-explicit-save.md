@@ -76,3 +76,13 @@ descendants that become hidden once the block is `DONE`. On a conflict, the
 completion draft and overwrite recompute `DONE` over the latest reviewed remote
 content, preserving external edits and unrelated text; a second concurrent
 change refreshes the conflict without writing.
+
+Deleting a block shows the source, page, title and the affected descendant
+tree, counting Tasks and notes, before confirmation. Adapters whose read tree
+omits descendants that their delete still removes (Keep Personal nested
+checklist items) report that scope to the TUI, or the confirmation explicitly
+warns that the impact is unknown and never implies zero. Newly broken
+`depends::` references are shown only when a before/after resolver comparison
+proves them. Confirmation rechecks the target version and the entire affected
+subtree; any change in the prompt-to-confirm window blocks deletion with the
+conflict view, and an override rechecks the reviewed subtree before writing.

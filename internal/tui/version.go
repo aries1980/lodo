@@ -157,19 +157,24 @@ func versionEqual(a, b blockVersion) bool {
 }
 
 func fetchBlockVersion(ctx context.Context, data Data, id string) (blockVersion, bool, error) {
+	version, _, found, err := fetchBlockVersionAndBlock(ctx, data, id)
+	return version, found, err
+}
+
+func fetchBlockVersionAndBlock(ctx context.Context, data Data, id string) (blockVersion, *graph.Block, bool, error) {
 	graphName := data.GraphOf[id]
 	source, found := findSource(data, graphName)
 	if !found || source.Client == nil {
-		return blockVersion{}, false, fmt.Errorf("no task source for graph %q", graphName)
+		return blockVersion{}, nil, false, fmt.Errorf("no task source for graph %q", graphName)
 	}
 	if err := graph.Refresh(ctx, source.Client); err != nil {
-		return blockVersion{}, false, err
+		return blockVersion{}, nil, false, err
 	}
 	pageName := data.PageOf[id]
 	pageUUID := pageUUIDFor(data, graphName, pageName)
 	tree, err := source.Client.Tree(ctx, pageUUID, pageName)
 	if err != nil {
-		return blockVersion{}, false, err
+		return blockVersion{}, nil, false, err
 	}
 	if block, path := findBlockWithPath(tree, id); block != nil {
 		if currentPage, pageErr := source.Client.Page(ctx, pageUUID, pageName); pageErr == nil && currentPage != nil &&
@@ -179,11 +184,12 @@ func fetchBlockVersion(ctx context.Context, data Data, id string) (blockVersion,
 				pageUUID = currentPage.UUID
 			}
 		}
-		return blockVersionFromBlock(id, graphName, pageName, pageUUID, path, block), true, nil
+		return blockVersionFromBlock(id, graphName, pageName, pageUUID, path, block), block, true, nil
 	}
+	missing := blockVersion{ID: id, Graph: graphName, Page: pageName, PageUUID: pageUUID, UUID: id}
 	pages, err := source.Client.Pages(ctx)
 	if err != nil {
-		return blockVersion{ID: id, Graph: graphName, Page: pageName, PageUUID: pageUUID, UUID: id}, false, nil
+		return missing, nil, false, nil
 	}
 	for _, p := range pages {
 		if p == nil || (p.Name == pageName && p.UUID == pageUUID) {
@@ -194,10 +200,10 @@ func fetchBlockVersion(ctx context.Context, data Data, id string) (blockVersion,
 			continue
 		}
 		if block, path := findBlockWithPath(otherTree, id); block != nil {
-			return blockVersionFromBlock(id, graphName, p.Name, p.UUID, path, block), true, nil
+			return blockVersionFromBlock(id, graphName, p.Name, p.UUID, path, block), block, true, nil
 		}
 	}
-	return blockVersion{ID: id, Graph: graphName, Page: pageName, PageUUID: pageUUID, UUID: id}, false, nil
+	return missing, nil, false, nil
 }
 
 func (m Model) fetchCurrentVersion(ctx context.Context, data Data, id string) (blockVersion, bool, error) {

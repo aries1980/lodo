@@ -7,6 +7,42 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+func wrapLine(s string, width int) []string {
+	if width <= 0 {
+		width = 80
+	}
+	if lipgloss.Width(s) <= width {
+		return []string{s}
+	}
+	indent := s[:len(s)-len(strings.TrimLeft(s, " \t"))]
+	body := strings.TrimLeft(s, " \t")
+	words := strings.Fields(body)
+	if len(words) == 0 {
+		return []string{fitWidth(s, width)}
+	}
+	lines := make([]string, 0, len(words)/4+1)
+	current := indent
+	for _, word := range words {
+		candidate := current
+		if current != indent {
+			candidate += " "
+		}
+		candidate += word
+		if lipgloss.Width(candidate) <= width {
+			current = candidate
+			continue
+		}
+		if current != indent {
+			lines = append(lines, current)
+		}
+		current = indent + fitWidth(word, width-lipgloss.Width(indent))
+	}
+	if current != "" {
+		lines = append(lines, current)
+	}
+	return lines
+}
+
 func fitWidth(s string, width int) string {
 	if width <= 0 {
 		width = 80
@@ -348,6 +384,22 @@ func (m Model) conflictBody() string {
 			}
 		}
 	}
+	if m.conflictAction == actionDelete && !m.conflictMissing {
+		if m.conflictSubtreeChanged {
+			sb.WriteString(m.st.err.Render("Affected subtree changed since the delete prompt.") + "\n")
+		}
+		if m.deleteScope.ID != "" {
+			for _, line := range m.deleteScopeLines(m.deleteScope) {
+				style := m.st.dim
+				if strings.HasPrefix(line, "Affected descendants: unknown") ||
+					strings.HasPrefix(line, "Broken references") ||
+					strings.HasPrefix(line, "Affected subtree changed") {
+					style = m.st.err
+				}
+				sb.WriteString(style.Render(line) + "\n")
+			}
+		}
+	}
 	switch m.conflictAction {
 	case actionDelete:
 		if !m.conflictMissing {
@@ -481,14 +533,43 @@ func (m Model) viewCompleteConfirm() string {
 
 func (m Model) viewDeleteConfirm() string {
 	width := m.lineWidth()
+	scope := m.deleteScope
+	title := m.deleteText
+	if title == "" {
+		title = scope.Title
+	}
+	source := scope.Source
+	if source == "" {
+		graphName := m.data.GraphOf[m.deleteID]
+		if src, ok := findSource(m.data, graphName); ok {
+			source = sourceLabel(src)
+		} else if strings.TrimSpace(graphName) != "" {
+			source = graphName
+		} else {
+			source = "default"
+		}
+	}
+	page := scope.Page
+	if page == "" {
+		page = m.data.PageOf[m.deleteID]
+	}
+	if page == "" {
+		page = "—"
+	}
 	var sb strings.Builder
 	sb.WriteString(m.st.err.Render(fitWidth("Delete task — confirmation", width)) + "\n")
-	sb.WriteString(fitWidth(fmt.Sprintf("Delete %q?", m.deleteText), width) + "\n")
-	detail := "This removes the block from its backend."
-	if page := m.data.PageOf[m.deleteID]; page != "" {
-		detail = fmt.Sprintf("Page: %s  %s", page, detail)
+	sb.WriteString(fitWidth(fmt.Sprintf("Delete %q?", title), width) + "\n")
+	sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("Source: %s  Page: %s", source, page), width)) + "\n")
+	sb.WriteString(m.st.dim.Render(fitWidth("This removes the block and every affected descendant from its backend.", width)) + "\n")
+	for _, line := range m.deleteScopeLines(scope) {
+		style := m.st.dim
+		if strings.HasPrefix(line, "Affected descendants: unknown") || strings.HasPrefix(line, "Broken references") {
+			style = m.st.err
+		}
+		for _, wrapped := range wrapLine(line, width) {
+			sb.WriteString(style.Render(wrapped) + "\n")
+		}
 	}
-	sb.WriteString(m.st.dim.Render(fitWidth(detail, width)) + "\n")
 	sb.WriteString(m.failureHelp("y: delete  esc/n: cancel"))
 	return sb.String()
 }
@@ -617,6 +698,15 @@ func (m Model) helpContent() (string, []string) {
 		)
 	case stateDeleteConfirm:
 		title = "Help — Delete task"
+		lines = append(lines,
+			"delete removes the block and all affected descendants",
+		)
+		if m.deleteScope.UnknownImpact {
+			lines = append(lines, "warning: affected descendant count is unknown")
+		}
+		if len(m.deleteScope.BrokenRefs) > 0 {
+			lines = append(lines, "warning: deletion breaks references shown in the confirmation")
+		}
 		lines = append(lines,
 			"y: delete task",
 			"esc/n: cancel",

@@ -72,16 +72,19 @@ type taskActionMsg struct {
 }
 
 type actionStaleMsg struct {
-	id            string
-	action        taskAction
-	text          string
-	loaded        string
-	remote        string
-	found         bool
-	completed     string
-	loadedVersion blockVersion
-	remoteVersion blockVersion
-	hasVersion    bool
+	id             string
+	action         taskAction
+	text           string
+	loaded         string
+	remote         string
+	found          bool
+	completed      string
+	loadedVersion  blockVersion
+	remoteVersion  blockVersion
+	hasVersion     bool
+	subtreeChanged bool
+	deleteScope    *deleteScope
+	deleteSnapshot *deleteSnapshot
 }
 
 func hasMarkerPrefix(line, marker string) bool {
@@ -249,13 +252,20 @@ func (m *Model) startDelete() {
 	if !ok {
 		return
 	}
+	title := task.Text
+	if strings.TrimSpace(title) == "" {
+		title = taskTitleFromContent(m.rawContent(task.ID))
+	}
 	m.selectedID = task.ID
 	m.actionOrigin = m.state
-	m.actionText = task.Text
+	m.actionText = title
 	m.deleteID = task.ID
-	m.deleteText = task.Text
+	m.deleteText = title
 	m.actionContent = ""
 	m.actionDescendants = nil
+	m.conflictSubtreeChanged = false
+	m.deleteScope = m.deleteScopeForTask(task.ID, title)
+	m.deleteSnapshot = deleteSnapshot{Entries: m.deleteScope.Snapshot}
 	m.state = stateDeleteConfirm
 	m.clearStatus()
 }
@@ -273,6 +283,9 @@ func (m *Model) cancelAction() (tea.Model, tea.Cmd) {
 	m.actionDescendants = nil
 	m.deleteID = ""
 	m.deleteText = ""
+	m.deleteScope = deleteScope{}
+	m.deleteSnapshot = deleteSnapshot{}
+	m.conflictSubtreeChanged = false
 	m.clearStatus()
 	m.restoreOrigin(origin)
 	return *m, nil
@@ -284,10 +297,18 @@ func (m *Model) confirmDelete() (tea.Model, tea.Cmd) {
 		return m.cancelDelete()
 	}
 	loaded := m.rawContent(id)
+	scope := m.deleteScope
+	if scope.ID == "" {
+		title := m.deleteText
+		if strings.TrimSpace(title) == "" {
+			title = m.actionText
+		}
+		scope = m.deleteScopeForTask(id, title)
+	}
 	m.selectedID = id
 	m.state = stateSaving
 	m.setTransientStatus("deleting…")
-	return *m, m.guardedDeleteCmd(id, loaded)
+	return *m, m.guardedDeleteCmd(id, loaded, scope)
 }
 
 func completeTaskCmd(ctx context.Context, data Data, ops ioOps, id, completed, text string) tea.Cmd {
@@ -339,38 +360,78 @@ func (m *Model) guardedCompleteCmd(id, loaded, completed string) tea.Cmd {
 			}
 		}
 		msg := completeTaskCmd(ctx, dataWithExpectedBlock(data, id, expected), ops, id, completed, text)()
-		return m.refreshActionWriteConflict(ctx, data, id, actionComplete, text, completed, expected, msg)
+		return m.refreshActionWriteConflict(ctx, data, id, actionComplete, text, completed, expected, deleteScope{}, msg)
 	}
 }
 
-func (m *Model) guardedDeleteCmd(id, loaded string) tea.Cmd {
+func (m *Model) guardedDeleteCmd(id, loaded string, scope deleteScope) tea.Cmd {
 	ctx := m.ctx
 	data := m.data
 	ops := m.ops
 	text := m.actionText
 	expected := loadedBlockVersion(data, id)
 	expected.Content = loaded
+	expectedSnapshot := deleteSnapshot{Entries: scope.Snapshot}
 	return func() tea.Msg {
-		current, found, err := m.fetchCurrentVersion(ctx, data, id)
+		state, err := m.fetchDeleteLiveState(ctx, data, id)
 		if err != nil {
-			return taskActionMsg{id: id, action: actionDelete, text: text, err: err}
+			return taskActionMsg{id: id, action: actionDelete, text: text, err: fmt.Errorf("cannot recheck affected subtree: %w", err)}
 		}
-		if !found || !versionEqual(current, expected) {
+		if !state.found {
 			return actionStaleMsg{
 				id: id, action: actionDelete, text: text, loaded: expected.Content,
-				remote: current.Content, found: found,
-				loadedVersion: expected, remoteVersion: current, hasVersion: true,
+				remote: state.version.Content, found: false,
+				loadedVersion: expected, remoteVersion: state.version, hasVersion: true,
+			}
+		}
+		if scope.AdapterSnapshot && state.adapterUsed && !state.adapterOK {
+			return taskActionMsg{id: id, action: actionDelete, text: text,
+				err: errors.New("cannot recheck affected subtree: adapter could not report nested descendants")}
+		}
+		liveScope := scopeFromLiveState(data, id, text, state)
+		liveSnapshot := deleteSnapshot{Entries: liveScope.Snapshot}
+		subtreeChanged := !deleteSnapshotEqual(expectedSnapshot, liveSnapshot)
+		if !versionEqual(state.version, expected) || subtreeChanged {
+			liveScopeCopy := liveScope
+			liveSnapshotCopy := liveSnapshot
+			return actionStaleMsg{
+				id: id, action: actionDelete, text: text, loaded: expected.Content,
+				remote: state.version.Content, found: true,
+				loadedVersion: expected, remoteVersion: state.version, hasVersion: true,
+				subtreeChanged: subtreeChanged,
+				deleteScope:    &liveScopeCopy, deleteSnapshot: &liveSnapshotCopy,
 			}
 		}
 		msg := deleteTaskCmd(ctx, dataWithExpectedBlock(data, id, expected), ops, id, text)()
-		return m.refreshActionWriteConflict(ctx, data, id, actionDelete, text, "", expected, msg)
+		return m.refreshActionWriteConflict(ctx, data, id, actionDelete, text, "", expected, liveScope, msg)
 	}
 }
 
-func (m *Model) refreshActionWriteConflict(ctx context.Context, data Data, id string, action taskAction, text, completed string, expected blockVersion, msg tea.Msg) tea.Msg {
+func (m *Model) refreshActionWriteConflict(ctx context.Context, data Data, id string, action taskAction, text, completed string, expected blockVersion, scope deleteScope, msg tea.Msg) tea.Msg {
 	result, ok := msg.(taskActionMsg)
 	if !ok || result.err == nil || !errors.Is(result.err, graph.ErrWriteConflict) {
 		return msg
+	}
+	if action == actionDelete {
+		state, err := m.fetchDeleteLiveState(ctx, data, id)
+		if err != nil {
+			return msg
+		}
+		liveScope := scope
+		liveSnapshot := deleteSnapshot{Entries: scope.Snapshot}
+		if state.found {
+			liveScope = scopeFromLiveState(data, id, text, state)
+			liveSnapshot = deleteSnapshot{Entries: liveScope.Snapshot}
+		}
+		liveScopeCopy := liveScope
+		liveSnapshotCopy := liveSnapshot
+		return actionStaleMsg{
+			id: id, action: actionDelete, text: text, loaded: expected.Content,
+			remote: state.version.Content, found: state.found,
+			loadedVersion: expected, remoteVersion: state.version, hasVersion: true,
+			subtreeChanged: state.found && !deleteSnapshotEqual(deleteSnapshot{Entries: scope.Snapshot}, liveSnapshot),
+			deleteScope:    &liveScopeCopy, deleteSnapshot: &liveSnapshotCopy,
+		}
 	}
 	current, found, err := m.fetchCurrentVersion(ctx, data, id)
 	if err != nil {
@@ -387,11 +448,44 @@ func (m *Model) refreshActionWriteConflict(ctx context.Context, data Data, id st
 	}
 }
 
-func (m *Model) overrideActionCmd(action taskAction, id, text, completed string, expected blockVersion) tea.Cmd {
+func (m *Model) overrideActionCmd(action taskAction, id, text, completed string, expected blockVersion, expectedDelete deleteSnapshot, expectedScope deleteScope) tea.Cmd {
 	ctx := m.ctx
 	data := m.data
 	ops := m.ops
 	return func() tea.Msg {
+		if action == actionDelete {
+			state, err := m.fetchDeleteLiveState(ctx, data, id)
+			if err != nil {
+				return taskActionMsg{id: id, action: action, text: text, err: fmt.Errorf("cannot recheck affected subtree: %w", err)}
+			}
+			if !state.found {
+				return actionStaleMsg{
+					id: id, action: actionDelete, text: text, loaded: expected.Content,
+					remote: state.version.Content, found: false,
+					loadedVersion: expected, remoteVersion: state.version, hasVersion: true,
+				}
+			}
+			if expectedScope.AdapterSnapshot && state.adapterUsed && !state.adapterOK {
+				return taskActionMsg{id: id, action: actionDelete, text: text,
+					err: errors.New("cannot recheck affected subtree: adapter could not report nested descendants")}
+			}
+			liveScope := scopeFromLiveState(data, id, text, state)
+			liveSnapshot := deleteSnapshot{Entries: liveScope.Snapshot}
+			subtreeChanged := !deleteSnapshotEqual(expectedDelete, liveSnapshot)
+			if !versionEqual(state.version, expected) || subtreeChanged {
+				liveScopeCopy := liveScope
+				liveSnapshotCopy := liveSnapshot
+				return actionStaleMsg{
+					id: id, action: actionDelete, text: text, loaded: expected.Content,
+					remote: state.version.Content, found: true,
+					loadedVersion: expected, remoteVersion: state.version, hasVersion: true,
+					subtreeChanged: subtreeChanged,
+					deleteScope:    &liveScopeCopy, deleteSnapshot: &liveSnapshotCopy,
+				}
+			}
+			msg := deleteTaskCmd(ctx, dataWithExpectedBlock(data, id, expected), ops, id, text)()
+			return m.refreshActionWriteConflict(ctx, data, id, actionDelete, text, "", expected, liveScope, msg)
+		}
 		current, found, err := m.fetchCurrentVersion(ctx, data, id)
 		if err != nil {
 			return taskActionMsg{id: id, action: action, text: text, err: err}
@@ -416,12 +510,10 @@ func (m *Model) overrideActionCmd(action taskAction, id, text, completed string,
 				return taskActionMsg{id: id, action: action, text: text, err: errors.New("task is not marked TODO or DOING")}
 			}
 			msg = completeTaskCmd(ctx, writeData, ops, id, latest, text)()
-		case actionDelete:
-			msg = deleteTaskCmd(ctx, writeData, ops, id, text)()
 		default:
 			return taskActionMsg{id: id, action: action, text: text, err: fmt.Errorf("unsupported action %d", action)}
 		}
-		return m.refreshActionWriteConflict(ctx, data, id, action, text, completed, expected, msg)
+		return m.refreshActionWriteConflict(ctx, data, id, action, text, completed, expected, deleteScope{}, msg)
 	}
 }
 
@@ -445,6 +537,8 @@ func (m *Model) overwriteActionConflict() (tea.Model, tea.Cmd) {
 	text := m.actionText
 	completed := m.actionContent
 	expected := m.conflictVersion()
+	expectedDelete := m.deleteSnapshot
+	expectedScope := m.deleteScope
 	if action == actionComplete {
 		latest, ok := completionFromVersion(expected, true)
 		if !ok {
@@ -463,7 +557,7 @@ func (m *Model) overwriteActionConflict() (tea.Model, tea.Cmd) {
 		m.state = stateConflict
 		return *m, nil
 	}
-	return *m, m.overrideActionCmd(action, id, text, completed, expected)
+	return *m, m.overrideActionCmd(action, id, text, completed, expected, expectedDelete, expectedScope)
 }
 
 func (m *Model) reloadActionConflict() (tea.Model, tea.Cmd) {
@@ -477,6 +571,9 @@ func (m *Model) reloadActionConflict() (tea.Model, tea.Cmd) {
 	m.actionDescendants = nil
 	m.deleteID = ""
 	m.deleteText = ""
+	m.deleteScope = deleteScope{}
+	m.deleteSnapshot = deleteSnapshot{}
+	m.conflictSubtreeChanged = false
 	m.reloadOrigin = origin
 	m.reloadAfterSave = false
 	m.state = stateSaving
@@ -494,6 +591,9 @@ func (m Model) handleTaskAction(msg taskActionMsg) (tea.Model, tea.Cmd) {
 		m.actionDescendants = nil
 		m.deleteID = ""
 		m.deleteText = ""
+		m.deleteScope = deleteScope{}
+		m.deleteSnapshot = deleteSnapshot{}
+		m.conflictSubtreeChanged = false
 		m.restoreOrigin(origin)
 		m.setPersistentStatus(msg.action.failureStatus(msg.err))
 		return m, nil
@@ -508,6 +608,9 @@ func (m Model) handleTaskAction(msg taskActionMsg) (tea.Model, tea.Cmd) {
 	m.actionDescendants = nil
 	m.deleteID = ""
 	m.deleteText = ""
+	m.deleteScope = deleteScope{}
+	m.deleteSnapshot = deleteSnapshot{}
+	m.conflictSubtreeChanged = false
 	m.state = stateSaving
 	m.setTransientStatus("reloading…")
 	return m, reloadCmd(m.ctx, m.reload)
@@ -531,6 +634,16 @@ func (m Model) handleActionStale(msg actionStaleMsg) (tea.Model, tea.Cmd) {
 			m.actionContent = ""
 		}
 		m.actionDescendants = pendingDescendantTitles(m.data, msg.id)
+		m.conflictSubtreeChanged = false
+	}
+	if msg.action == actionDelete {
+		if msg.deleteScope != nil {
+			m.deleteScope = *msg.deleteScope
+		}
+		if msg.deleteSnapshot != nil {
+			m.deleteSnapshot = *msg.deleteSnapshot
+		}
+		m.conflictSubtreeChanged = msg.subtreeChanged
 	}
 	m.conflictLoaded = msg.loaded
 	m.conflictRemote = msg.remote

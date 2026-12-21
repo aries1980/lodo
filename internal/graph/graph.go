@@ -111,6 +111,17 @@ type ConditionalWriter interface {
 	DeleteBlockIfUnchanged(ctx context.Context, uuid, expectedContent string) error
 }
 
+// DeleteDescendantReporter is optionally implemented by clients whose read
+// Tree omits descendants that DeleteBlock also removes, such as Keep
+// checklist items nested through superListItemId while reads flatten them.
+// DeleteDescendants returns every descendant block DeleteBlock would remove
+// for uuid from the client's current cache, excluding uuid itself, and
+// whether that scope is known. A false ok means callers must treat the
+// deletion impact as unknown, never as zero.
+type DeleteDescendantReporter interface {
+	DeleteDescendants(uuid string) (descendants []*Block, ok bool)
+}
+
 // ErrWriteConflict reports that a conditional write did not apply because the
 // block was missing or its stored content no longer matched the expected
 // content.
