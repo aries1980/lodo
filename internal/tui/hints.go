@@ -39,17 +39,50 @@ func (a hintAction) helpLine() string {
 func (m Model) stateActions() []hintAction {
 	switch m.state {
 	case stateList:
-		return []hintAction{
-			footerAction("enter", "view", "view selected task"),
-			footerAction("n", "new", "new task"),
-			footerAction("/", "filter", "filter (esc clears)"),
-			footerAction("e", "edit", "edit in $EDITOR"),
+		if m.filtering {
+			return []hintAction{
+				footerAction("enter", "apply", "apply filter"),
+				footerAction("esc", "clear", "clear filter"),
+				footerAction("ctrl+u", "reset", "reset filter"),
+			}
+		}
+		hasVisible := len(m.visibleTasks()) > 0
+		actions := make([]hintAction, 0, 16)
+		if hasVisible {
+			actions = append(actions, footerAction("enter", "view", "view selected task"))
+		}
+		if hasVisible || len(writableTaskSources(m.data)) > 0 {
+			actions = append(actions, footerAction("n", "new", "new task"))
+		}
+		actions = append(actions, footerAction("/", "filter", "filter (esc clears), Enter apply, Ctrl+U reset"))
+		if hasVisible {
+			actions = append(actions, footerAction("e", "edit", "edit in $EDITOR"))
+		}
+		actions = append(actions,
 			footerAction("s", "sort", "cycle sort mode"),
 			footerAction("r", "reload", "reload"),
-			footerAction("q", "quit", "quit"),
-			footerAction("c", "complete", "complete task"),
-			footerAction("d", "delete", "delete task"),
-			helpAction("up/down/j/k", "move"),
+		)
+		if len(m.data.Issues) > 0 {
+			actions = append(actions, footerAction("i", "issues", "view loaded graph issues"))
+		}
+		if m.listFilter != "" {
+			actions = append(actions, footerAction("esc", "clear filter", "clear filter"))
+		}
+		actions = append(actions, footerAction("q", "quit", "quit"))
+		if hasVisible {
+			actions = append(actions,
+				footerAction("c", "complete", "complete task"),
+				footerAction("d", "delete", "delete task"),
+				helpAction("up/down/j/k", "move"),
+				helpAction("home/end/g/G", "first/last"),
+				helpAction("pgup/pgdn", "page"),
+			)
+		}
+		return append(actions, footerAction("?", "help", "help"))
+	case stateIssues:
+		return []hintAction{
+			footerAction("esc/q", "back to list", "back to list"),
+			helpAction("up/down/j/k", "scroll"),
 			helpAction("home/end/g/G", "first/last"),
 			helpAction("pgup/pgdn", "page"),
 			footerAction("?", "help", "help"),
@@ -212,9 +245,28 @@ func (m Model) pickerActions() []hintAction {
 		enterKey = "Enter"
 		enterDesc = "use and save"
 	}
-	return []hintAction{
+	if m.picker.literal {
+		actions := make([]hintAction, 0, 7)
+		if _, ok := m.picker.selectedEntry(); ok {
+			actions = append(actions, footerAction(enterKey, enterDesc, "select/apply"))
+		}
+		return append(actions,
+			footerAction("esc", "clear", "exit literal mode and clear filter"),
+			footerAction("ctrl+u", "reset", "clear filter"),
+			helpAction("backspace", "edit filter"),
+			helpAction("up/down", "move"),
+			helpAction("home/end/pgup/pgdn", "first/last/page"),
+			helpAction("?", "type literal character"),
+		)
+	}
+	actions := []hintAction{
 		footerAction("type", "filter", "filter options"),
-		footerAction(enterKey, enterDesc, "select/apply"),
+		footerAction("/", "literal", "literal input mode for reserved characters"),
+	}
+	if _, ok := m.picker.selectedEntry(); ok {
+		actions = append(actions, footerAction(enterKey, enterDesc, "select/apply"))
+	}
+	return append(actions,
 		footerAction("esc", "back", "clear filter, then back"),
 		helpAction("backspace", "edit filter"),
 		helpAction("up/down/j/k", "move"),
@@ -222,7 +274,7 @@ func (m Model) pickerActions() []hintAction {
 		helpAction("pgup/pgdn", "page"),
 		footerAction("q", "quit", "quit"),
 		footerAction("?", "help", "help"),
-	}
+	)
 }
 
 func (m Model) footerSegments() []string {
@@ -247,6 +299,8 @@ func (m Model) helpTitle() string {
 	switch m.state {
 	case stateList:
 		return "Help — Tasks"
+	case stateIssues:
+		return "Help — Issues"
 	case stateView:
 		return "Help — Task view"
 	case statePickSource, statePickPage, stateFixMap:

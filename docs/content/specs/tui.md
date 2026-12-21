@@ -43,13 +43,18 @@ Time Maps, priority, deadline. Page names are the canonical resolved page
 names. Columns adapt to the terminal width: Task takes the slack and cells
 truncate with an ellipsis. Graph appears only when multiple task sources are
 loaded; narrow terminals drop Deadline, Pri, Time Maps, and Graph in that order,
-always keeping Task, Page, and Duration. An empty list shows an empty state,
-and the selected row stays visible in concrete themes via reverse video.
+always keeping Task, Page, and Duration. Empty lists show an empty state that
+offers the next valid action: `n: new task` when a writable task source is
+configured, `i: N issues` when loaded graph issues exist (excluded tasks), and
+no unavailable actions; a filter with no matches offers `Esc: clear filter`.
+The selected row stays visible in concrete themes via reverse video.
 
 The rows are the `forecast`/`check` Task set in outline order by default; graph
-issues are counted, not listed (see `lodo check`). The list header shows the
-title, the filtered count when a filter is active, the active query (`/…`), the
-sort label, and the issue shortcut (`i N issues`) when issues exist. Segments
+issues are counted, not listed inline (see `lodo check`). The list header shows
+the title, the filtered count when a filter is active, the active query (`/…`),
+the sort label, and the issue shortcut (`i N issues`) when issues exist.
+`i` opens a scrollable, read-only list of the loaded graph issues (kind,
+context and detail); `esc` or `q` returns to the list without I/O. Segments
 are measured with `lipgloss.Width`; the issue shortcut and active query are
 reserved before spacing or padding the header, narrow terminals use compact
 labels (`2/18`, `by pri`), and secondary metadata is dropped before the query
@@ -62,11 +67,14 @@ video for the selected row.
 Keys: `enter` opens the view, `e` edits the full block, `c` completes the
 selected Task after confirmation, `d` deletes it after confirmation, `n` adds
 a new Task, `r` reloads from the backends, `/` starts an incremental
-case-insensitive filter over Task text, page, and graph (`esc` clears it; the
-header shows `x of y` and the applied query), `s` cycles sort modes (`outline`,
-`deadline`, `priority`, `duration`, `page`) with a stable outline tie-break and
-keeps the cursor on the same Task ID, `?` toggles a help overlay listing keys
-for the current state, and `q` quits. Filter and sort compose; hidden Tasks are
+case-insensitive filter over Task text, page, and graph (`enter` applies it and
+keeps the applied query visible in the header; `esc` clears it; the header
+shows `x of y`), `s` cycles sort modes (`outline`, `deadline`, `priority`,
+`duration`, `page`) with a stable outline tie-break and keeps the cursor on the
+same Task ID, `?` toggles a help overlay listing keys for the current state,
+and `q` quits. While filtering, the footer switches to `enter: apply`,
+`esc: clear`, and `ctrl+u: reset`; other list actions return after `enter`.
+Filter and sort compose; hidden Tasks are
 not actionable, so `enter`, `e`, `c`, `d`, and `n` act on the visible selection.
 
 Footer hints and contextual help are derived from the same available actions
@@ -115,8 +123,15 @@ the destination is known.
    `Time Maps` page. Typing filters existing pages case-insensitively (paste
    works), preferring an exact match over substring matches; the breadcrumb,
    the exact-match message and `enter` all use the same highlighted filtered
-   entry. When the query matches no existing page and the backend supports
-   page creation (`logseq`, `logseq-db`, `sqlite`), it offers
+   entry. `/` enters an explicit literal-input mode for reserved characters:
+   while active, printable keys including `q`, `j`, `k`, `g`, `G`, `?`, space
+   and `/` are typed into the filter, arrow/home/end/pgup/pgdn still navigate,
+   and `esc` exits literal mode and clears the filter. Outside literal mode
+   the picker keeps its navigation keys (`?` opens help; with an empty query
+   `q` quits and `j/k/g/G` move). Pasting while help is open is ignored in
+   every state and never changes the picker. When the query matches no
+   existing page and the backend supports page creation (`logseq`,
+   `logseq-db`, `sqlite`), it offers
    `+ create page "<query>"` as the first row; choosing an existing match
    selects that page, and an existing name typed in another case/whitespace is
    shown as `exists — Enter to use it` rather than an error. An empty query
@@ -298,10 +313,13 @@ without forcing a re-edit.
 ## Help (`?`)
 
 `?` toggles a scrollable help overlay listing every action available in the
-current state (list, view, pickers, confirmation screens, and
+current state (list, issues, view, pickers, confirmation screens, and
 validation/editor/save/conflict failure screens, including partial-save repair
 and uncertain-save reload/inspection screens), derived from the same action set
-as the footer hints. On short terminals `up/down/j/k`, `pgup/pgdn`, and
+as the footer hints. Footer and help do not advertise actions that are
+unavailable in the current state (for example selection actions on an empty or
+unmatched list, or `q`/`?` inside picker literal-input mode). On short
+terminals `up/down/j/k`, `pgup/pgdn`, and
 `home/end/g/G` scroll the overlay; `?`, `esc`, or any other key dismisses it
 (or `ctrl+c` to quit). Conflict and help views are clipped to the terminal
 height and wrap to its width.

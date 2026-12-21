@@ -37,6 +37,7 @@ const (
 	stateReloadFailed
 	statePickSource
 	statePickPage
+	stateIssues
 )
 
 const (
@@ -137,6 +138,7 @@ type Model struct {
 	viewport               viewport.Model
 	helpViewport           viewport.Model
 	conflictViewport       viewport.Model
+	issuesViewport         viewport.Model
 	spinner                spinner.Model
 	state                  state
 	width                  int
@@ -222,10 +224,12 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	helpVP.SoftWrap = true
 	conflictVP := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	conflictVP.SoftWrap = true
+	issuesVP := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
+	issuesVP.SoftWrap = true
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	m := Model{
 		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb,
-		viewport: vp, helpViewport: helpVP, conflictViewport: conflictVP, spinner: sp,
+		viewport: vp, helpViewport: helpVP, conflictViewport: conflictVP, issuesViewport: issuesVP, spinner: sp,
 		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
 	}
 	m.applyTableLayout()
@@ -257,6 +261,13 @@ func (m *Model) resizeOverlays() {
 	}
 	m.conflictViewport.SetHeight(conflictHeight)
 	m.conflictViewport.SetYOffset(m.conflictViewport.YOffset())
+	m.issuesViewport.SetWidth(width)
+	issuesHeight := height - 2
+	if issuesHeight < 1 {
+		issuesHeight = 1
+	}
+	m.issuesViewport.SetHeight(issuesHeight)
+	m.issuesViewport.SetYOffset(m.issuesViewport.YOffset())
 }
 
 func (m Model) taskAtCursor() (model.Task, string, bool) {
@@ -419,6 +430,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.updateKey(msg)
 	case tea.PasteMsg:
+		if m.helpOpen {
+			return m, nil
+		}
 		if m.inPicker() {
 			m.picker.appendQuery(string(msg.Content))
 			return m, nil
@@ -498,6 +512,8 @@ func (m Model) viewContent() string {
 		switch m.state {
 		case stateList:
 			view = m.viewList()
+		case stateIssues:
+			view = m.viewIssues()
 		case stateView:
 			view = m.viewTask()
 		case stateInvalid:

@@ -355,15 +355,29 @@ func (m Model) listHeader() string {
 	return left
 }
 
+func (m Model) emptyListText() string {
+	if m.listFilter != "" {
+		return "No tasks match the current filter.  Esc: clear filter"
+	}
+	text := "No tasks loaded."
+	hints := make([]string, 0, 2)
+	if len(writableTaskSources(m.data)) > 0 {
+		hints = append(hints, "n: new task")
+	}
+	if len(m.data.Issues) > 0 {
+		hints = append(hints, fmt.Sprintf("i: %s", countLabel(len(m.data.Issues), "issue", "issues")))
+	}
+	if len(hints) > 0 {
+		text += "  " + strings.Join(hints, "  ")
+	}
+	return text
+}
+
 func (m Model) viewList() string {
 	width := m.lineWidth()
 	tableBody := m.table.View()
 	if len(m.visibleTasks()) == 0 {
-		empty := "No tasks loaded."
-		if m.listFilter != "" {
-			empty = "No tasks match the current filter."
-		}
-		tableBody = m.st.dim.Render(fitWidth(empty, width))
+		tableBody = m.st.dim.Render(fitWidth(m.emptyListText(), width))
 	}
 	var sb strings.Builder
 	sb.WriteString(m.listHeader() + "\n")
@@ -373,6 +387,42 @@ func (m Model) viewList() string {
 	}
 	sb.WriteString(m.actionsFooter())
 	return sb.String()
+}
+
+func (m Model) issuesBody() string {
+	width := m.lineWidth()
+	var sb strings.Builder
+	for i, is := range m.data.Issues {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		for _, line := range wrapLine(fmt.Sprintf("%d. %s", i+1, termtext.Line(is.Kind)), width) {
+			sb.WriteString(line + "\n")
+		}
+		if context := termtext.Line(is.Context); context != "" {
+			for _, line := range wrapLine("   "+context, width) {
+				sb.WriteString(line + "\n")
+			}
+		}
+		if detail := termtext.Line(is.Detail); detail != "" {
+			for _, line := range wrapLine("   "+detail, width) {
+				sb.WriteString(line + "\n")
+			}
+		}
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m Model) viewIssues() string {
+	width := m.lineWidth()
+	m.resizeOverlays()
+	m.issuesViewport.SetContent(m.issuesBody())
+	title := fmt.Sprintf("Issues  %s", countLabel(len(m.data.Issues), "issue", "issues"))
+	var sb strings.Builder
+	sb.WriteString(m.st.title.Render(fitWidth(title, width)) + "\n")
+	sb.WriteString(m.issuesViewport.View() + "\n")
+	sb.WriteString(m.actionsFooter())
+	return clipLines(sb.String(), m.terminalHeight())
 }
 
 func (m Model) taskResolvedLines() int {

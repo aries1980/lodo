@@ -15,6 +15,7 @@ type pickerState struct {
 	cursor       int
 	footer       string
 	query        string
+	literal      bool
 	creatable    bool
 	timeMapsPage string
 }
@@ -38,6 +39,7 @@ func (p *pickerState) reset() {
 	p.cursor = 0
 	p.footer = ""
 	p.query = ""
+	p.literal = false
 	p.creatable = false
 	p.timeMapsPage = ""
 }
@@ -49,6 +51,7 @@ func (p *pickerState) set(title string, options, values []string, cursor int, fo
 	p.cursor = cursor
 	p.footer = footer
 	p.query = ""
+	p.literal = false
 	p.creatable = false
 	p.timeMapsPage = ""
 	p.clampCursor()
@@ -212,7 +215,7 @@ func (m Model) pickerBaseLines() int {
 	if m.pickerBreadcrumb() != "" {
 		lines++
 	}
-	if m.picker.query != "" {
+	if m.picker.query != "" || m.picker.literal {
 		lines++
 	}
 	if feedback, _ := m.picker.feedback(); feedback != "" {
@@ -287,8 +290,12 @@ func (m Model) pickerView() string {
 	if crumb := m.pickerBreadcrumb(); crumb != "" {
 		sb.WriteString(m.st.dim.Render(fitWidth(crumb, width)) + "\n")
 	}
-	if m.picker.query != "" {
-		sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("Filter: %s  (%d of %d)", m.picker.query, len(entries), len(m.picker.options)), width)) + "\n")
+	if m.picker.query != "" || m.picker.literal {
+		label := "Filter"
+		if m.picker.literal {
+			label = "Filter (literal)"
+		}
+		sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("%s: %s  (%d of %d)", label, m.picker.query, len(entries), len(m.picker.options)), width)) + "\n")
 	}
 	if feedback, isErr := m.picker.feedback(); feedback != "" {
 		style := m.st.dim

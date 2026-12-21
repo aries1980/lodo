@@ -36,7 +36,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.helpOpen = false
 		return m, nil
 	}
-	if key == "?" && (m.state != stateList || !m.filtering) {
+	if key == "?" && !m.literalPickerInput() && (m.state != stateList || !m.filtering) {
 		m.openHelp()
 		return m, nil
 	}
@@ -58,6 +58,14 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "/":
 			m.filtering = true
 			m.clearStatus()
+			return m, nil
+		case "i":
+			if len(m.data.Issues) == 0 {
+				return m, nil
+			}
+			m.state = stateIssues
+			m.issuesViewport.SetContent(m.issuesBody())
+			m.issuesViewport.GotoTop()
 			return m, nil
 		case "s":
 			id := m.currentTaskID()
@@ -107,6 +115,19 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.table, cmd = m.table.Update(msg)
 			return m, cmd
 		}
+	case stateIssues:
+		switch key {
+		case "esc", "q":
+			m.state = stateList
+			return m, nil
+		case "ctrl+c":
+			return m.quit()
+		case "up", "down", "j", "k", "pgup", "pgdown", "home", "end", "g", "G":
+			var cmd tea.Cmd
+			m.issuesViewport, cmd = m.issuesViewport.Update(msg)
+			return m, cmd
+		}
+		return m, nil
 	case stateView:
 		switch key {
 		case "esc", "q":
@@ -372,17 +393,26 @@ func (m Model) inPicker() bool {
 	return m.state == stateFixMap || m.state == statePickSource || m.state == statePickPage
 }
 
+func (m Model) literalPickerInput() bool {
+	return m.inPicker() && m.picker.literal
+}
+
 func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	page := m.pickerWindowSize()
 	if page < 1 {
 		page = 1
 	}
+	if key == "/" && !m.picker.literal {
+		m.picker.literal = true
+		return m, nil
+	}
 	switch key {
 	case "ctrl+c":
 		return m.quit()
 	case "esc":
-		if m.picker.query != "" {
+		if m.picker.literal || m.picker.query != "" {
+			m.picker.literal = false
 			m.picker.clearQuery()
 			return m, nil
 		}
@@ -432,7 +462,7 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.picker.backspaceQuery()
 		return m, nil
 	case "space":
-		if m.picker.query == "" {
+		if m.picker.query == "" && !m.picker.literal {
 			return m, nil
 		}
 		m.picker.appendQuery(" ")
@@ -468,7 +498,7 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if m.picker.query == "" {
+	if !m.picker.literal && m.picker.query == "" {
 		switch key {
 		case "q":
 			return m.quit()
