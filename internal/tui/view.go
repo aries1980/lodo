@@ -442,50 +442,6 @@ func (m Model) viewList() string {
 	return sb.String()
 }
 
-func (m Model) issuesBody() string {
-	width := m.lineWidth()
-	var sb strings.Builder
-	for i, is := range m.data.Issues {
-		if i > 0 {
-			sb.WriteByte('\n')
-		}
-		for _, line := range wrapLine(fmt.Sprintf("%d. %s", i+1, termtext.Line(is.Kind)), width) {
-			sb.WriteString(line + "\n")
-		}
-		if context := termtext.Line(is.Context); context != "" {
-			for _, line := range wrapLine("   "+context, width) {
-				sb.WriteString(line + "\n")
-			}
-		}
-		if detail := termtext.Line(is.Detail); detail != "" {
-			for _, line := range wrapLine("   "+detail, width) {
-				sb.WriteString(line + "\n")
-			}
-		}
-	}
-	return strings.TrimRight(sb.String(), "\n")
-}
-
-func (m Model) issuesViewportHeight() int {
-	return m.terminalHeight() - 2
-}
-
-func (m Model) viewIssues() string {
-	width := m.lineWidth()
-	m.resizeOverlays()
-	title := fmt.Sprintf("Issues  %s", countLabel(len(m.data.Issues), "issue", "issues"))
-	prefix := []string{m.st.title.Render(fitWidth(title, width))}
-	suffix := []string{m.actionsFooter()}
-	height, ok := m.viewportBudget(len(prefix), len(suffix))
-	if !ok {
-		return m.resizePromptView(fmt.Sprintf("Need 3 rows; have %d", m.terminalHeight()), "esc: back to list")
-	}
-	m.issuesViewport.SetWidth(width)
-	m.issuesViewport.SetHeight(height)
-	m.issuesViewport.SetContent(m.issuesBody())
-	return joinRendered(prefix, strings.Split(m.issuesViewport.View(), "\n"), suffix)
-}
-
 func (m Model) taskHeaderLines() []string {
 	width := m.lineWidth()
 	header := "Task"

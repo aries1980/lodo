@@ -55,17 +55,17 @@ issues are counted, not listed inline (see `lodo check`). Containers are marked
 list header shows
 the title, the filtered count when a filter is active, the active query (`/…`),
 the sort label, and the issue shortcut (`i N issues`) when issues exist.
-`i` opens a scrollable, read-only list of the loaded graph issues (kind,
-context and detail); `esc` or `q` returns to the list without I/O. Segments
-are measured with `lipgloss.Width`; the issue shortcut and active query are
-reserved before spacing or padding the header, narrow terminals use compact
-labels (`2/18`, `by pri`), and secondary metadata is dropped before the query
-is hidden. The title and active keys are emphasised while sort labels and
-counts are dim; durations are right-aligned; horizontal cell padding is reduced
-before the Task column shrinks below its readable minimum (and at very narrow
-widths Task keeps the remaining cells rather than being crowded out by metadata
-columns); and the table header's bottom border is the only rule. Concrete
-themes remain plain text with reverse video for the selected row.
+`i` opens the read-only Issues screen even when zero Tasks are listed (see
+below). Segments are measured with `lipgloss.Width`; the issue shortcut and
+active query are reserved before spacing or padding the header, narrow
+terminals use compact labels (`2/18`, `by pri`), and secondary metadata is
+dropped before the query is hidden. The title and active keys are emphasised
+while sort labels and counts are dim; durations are right-aligned; horizontal
+cell padding is reduced before the Task column shrinks below its readable
+minimum (and at very narrow widths Task keeps the remaining cells rather than
+being crowded out by metadata columns); and the table header's bottom border
+is the only rule. Concrete themes remain plain text with reverse video for the
+selected row.
 
 All screens budget their height from the header, status, metadata and footer
 rows they actually render, giving the remaining rows to scrollable content. The
@@ -99,6 +99,39 @@ or omitted rather than overflowing the terminal. Transient success feedback
 (such as `saved.`, `reloaded.`, or the new-task destination confirmation)
 clears on the next navigation or action; error and conflict statuses remain
 visible until resolved or dismissed.
+
+## Issues (`i`)
+
+`i` opens a scrollable, read-only list of every issue already loaded from the
+graph, even with zero Tasks or zero issues. Opening, filtering, scrolling and
+opening a detail view perform no backend reads or writes, no reload, no
+calendar or store I/O, and never change a block. The list header shows the
+issue count (`N issues`, or `x of y` while filtered), the active query, the
+counts of excluded blocks and warnings, and the selected issue's source and
+page when space allows. The selected row is marked `>` so it stays visible in
+concrete themes.
+
+Each issue shows its title, category, stable kind, source, page and a short
+explanation. Excluded blocks (`todo-missing-duration`, `missing-block-id`,
+`dependency-cycle`, `unknown-dependency`, and a `bad-property-value` that
+leaves a block unscheduled) are labelled `[excluded]`; warnings (including
+`unknown-property`, `unknown-time-map`, Time Maps page problems and advisory
+property issues) are labelled `[warning]`.
+
+Keys: `up/down/j/k`, `pgup/pgdn`, `home/end/g/G` move the selection and keep
+it visible; `enter` opens a scrollable read-only detail view with title,
+source, page, kind, category, context, full explanation and guidance; `esc`
+returns from detail to the Issues list with its selection, filter and scroll
+position intact, and `esc`/`q` returns from the Issues list to the Task list
+with the Task selection, filter, sort and scroll position unchanged. `/`
+starts an incremental case-insensitive filter over issue title, source, page,
+kind, category and explanation, independently of the Task filter (`enter`
+applies it and keeps `/query` in the header; `esc` clears it; `ctrl+u`
+resets it; while filtering the footer shows `enter: apply`, `esc: clear`,
+`ctrl+u: reset`). No issues shows `No graph issues.`; a filter with no matches
+shows `No issues match the current filter.` and offers clearing the filter.
+The Issues list and detail view handle long backend text with the same
+escaping, width measurement, wrapping and height budget as other screens.
 
 ## Reload (`r`)
 
@@ -366,7 +399,7 @@ without forcing a re-edit.
 ## Help (`?`)
 
 `?` toggles a scrollable help overlay listing every action available in the
-current state (list, issues, view, pickers, confirmation screens, and
+current state (list, issues list and detail, view, pickers, confirmation screens, and
 validation/editor/save/conflict failure screens, including partial-save repair
 and uncertain-save reload/inspection screens), derived from the same action set
 as the footer hints. Footer and help do not advertise actions that are

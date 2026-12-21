@@ -80,11 +80,44 @@ func (m Model) stateActions() []hintAction {
 		}
 		return append(actions, footerAction("?", "help", "help"))
 	case stateIssues:
+		if m.issueFiltering {
+			return m.issueFilterActions()
+		}
+		if len(m.data.Issues) == 0 {
+			return []hintAction{
+				footerAction("esc/q", "back to list", "back to list"),
+				footerAction("?", "help", "help"),
+			}
+		}
+		entries := m.visibleIssueEntries()
+		hasVisible := len(entries) > 0
+		actions := make([]hintAction, 0, 10)
+		if hasVisible {
+			actions = append(actions,
+				footerAction("enter", "details", "open issue details"),
+				footerAction("/", "filter", "filter issues (esc clears), Enter apply, Ctrl+U reset"),
+			)
+		}
+		if hasVisible {
+			actions = append(actions, footerAction("esc/q", "back to list", "back to list"))
+			actions = append(actions,
+				helpAction("up/down/j/k", "move"),
+				helpAction("home/end/g/G", "first/last"),
+				helpAction("pgup/pgdn", "page"),
+			)
+		} else {
+			actions = append(actions,
+				footerAction("esc", "clear filter", "clear filter"),
+				footerAction("q", "back to list", "back to list"),
+			)
+		}
+		return append(actions, footerAction("?", "help", "help"))
+	case stateIssueDetail:
 		return []hintAction{
-			footerAction("esc/q", "back to list", "back to list"),
+			footerAction("esc/q", "back to issues", "back to issues"),
 			helpAction("up/down/j/k", "scroll"),
-			helpAction("home/end/g/G", "first/last"),
 			helpAction("pgup/pgdn", "page"),
+			helpAction("home/end/g/G", "first/last"),
 			footerAction("?", "help", "help"),
 		}
 	case stateView:
@@ -310,6 +343,8 @@ func (m Model) helpTitle() string {
 		return "Help — Tasks"
 	case stateIssues:
 		return "Help — Issues"
+	case stateIssueDetail:
+		return "Help — Issue detail"
 	case stateView:
 		return "Help — Task view"
 	case statePickSource, statePickPage, stateFixMap:

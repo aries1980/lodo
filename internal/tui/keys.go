@@ -36,7 +36,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.helpOpen = false
 		return m, nil
 	}
-	if key == "?" && !m.literalPickerInput() && (m.state != stateList || !m.filtering) {
+	if key == "?" && !m.literalPickerInput() && (m.state != stateList || !m.filtering) && (m.state != stateIssues || !m.issueFiltering) {
 		m.openHelp()
 		return m, nil
 	}
@@ -60,12 +60,7 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.clearStatus()
 			return m, nil
 		case "i":
-			if len(m.data.Issues) == 0 {
-				return m, nil
-			}
-			m.state = stateIssues
-			m.issuesViewport.SetContent(m.issuesBody())
-			m.issuesViewport.GotoTop()
+			m.openIssues()
 			return m, nil
 		case "s":
 			id := m.currentTaskID()
@@ -117,15 +112,76 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	case stateIssues:
+		if m.issueFiltering {
+			return m.updateIssueFilterKey(msg, key)
+		}
 		switch key {
-		case "esc", "q":
-			m.state = stateList
-			return m, nil
 		case "ctrl+c":
 			return m.quit()
-		case "up", "down", "j", "k", "pgup", "pgdown", "home", "end", "g", "G":
+		case "/":
+			if len(m.data.Issues) == 0 {
+				return m, nil
+			}
+			m.issueFiltering = true
+			m.clearStatus()
+			return m, nil
+		case "enter":
+			entries := m.visibleIssueEntries()
+			if len(entries) == 0 {
+				return m, nil
+			}
+			idx := issueVisibleIndex(entries, m.issueSelected)
+			if idx < 0 {
+				idx = 0
+			}
+			m.openIssueDetail(entries[idx])
+			return m, nil
+		case "esc":
+			if m.issueFilter != "" && len(m.visibleIssueEntries()) == 0 {
+				m.clearIssueFilter()
+				return m, nil
+			}
+			m.closeIssues()
+			return m, nil
+		case "q":
+			m.closeIssues()
+			return m, nil
+		case "up", "k":
+			m.moveIssueSelection(-1)
+			return m, nil
+		case "down", "j":
+			m.moveIssueSelection(1)
+			return m, nil
+		case "pgup":
+			m.moveIssueSelection(-m.issuePageStep())
+			return m, nil
+		case "pgdown":
+			m.moveIssueSelection(m.issuePageStep())
+			return m, nil
+		case "home", "g":
+			m.selectIssueEdge(false)
+			return m, nil
+		case "end", "G":
+			m.selectIssueEdge(true)
+			return m, nil
+		}
+		return m, nil
+	case stateIssueDetail:
+		switch key {
+		case "ctrl+c":
+			return m.quit()
+		case "esc", "q":
+			m.closeIssueDetail()
+			return m, nil
+		case "home", "g":
+			m.issueDetailViewport.GotoTop()
+			return m, nil
+		case "end", "G":
+			m.issueDetailViewport.GotoBottom()
+			return m, nil
+		case "up", "down", "j", "k", "pgup", "pgdown":
 			var cmd tea.Cmd
-			m.issuesViewport, cmd = m.issuesViewport.Update(msg)
+			m.issueDetailViewport, cmd = m.issueDetailViewport.Update(msg)
 			return m, cmd
 		}
 		return m, nil

@@ -38,6 +38,7 @@ const (
 	statePickSource
 	statePickPage
 	stateIssues
+	stateIssueDetail
 )
 
 const (
@@ -139,6 +140,7 @@ type Model struct {
 	helpViewport           viewport.Model
 	conflictViewport       viewport.Model
 	issuesViewport         viewport.Model
+	issueDetailViewport    viewport.Model
 	spinner                spinner.Model
 	state                  state
 	width                  int
@@ -152,6 +154,9 @@ type Model struct {
 	propertiesExpanded     bool
 	listFilter             string
 	filtering              bool
+	issueFilter            string
+	issueFiltering         bool
+	issueSelected          int
 	sortMode               sortMode
 	picker                 pickerState
 	creating               bool
@@ -227,10 +232,12 @@ func NewModel(ctx context.Context, data Data, reload func(context.Context) (Data
 	conflictVP.SoftWrap = true
 	issuesVP := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	issuesVP.SoftWrap = true
+	issueDetailVP := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
+	issueDetailVP.SoftWrap = true
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	m := Model{
 		data: data, ctx: ctx, reload: reload, ops: defaultIOOps(), table: tb,
-		viewport: vp, helpViewport: helpVP, conflictViewport: conflictVP, issuesViewport: issuesVP, spinner: sp,
+		viewport: vp, helpViewport: helpVP, conflictViewport: conflictVP, issuesViewport: issuesVP, issueDetailViewport: issueDetailVP, spinner: sp,
 		state: stateList, width: 80, height: 24, th: th, st: stylesFor(th),
 	}
 	m.applyTableLayout()
@@ -253,6 +260,9 @@ func (m *Model) resizeOverlays() {
 	m.issuesViewport.SetWidth(width)
 	m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
 	m.issuesViewport.SetYOffset(m.issuesViewport.YOffset())
+	m.issueDetailViewport.SetWidth(width)
+	m.issueDetailViewport.SetHeight(max(m.issueDetailViewportHeight(), 1))
+	m.issueDetailViewport.SetYOffset(m.issueDetailViewport.YOffset())
 }
 
 func (m Model) taskAtCursor() (model.Task, string, bool) {
@@ -453,6 +463,8 @@ func (m *Model) syncViewportHeight() {
 		m.viewport.SetHeight(m.taskViewportHeight())
 	case stateIssues:
 		m.issuesViewport.SetHeight(max(m.issuesViewportHeight(), 1))
+	case stateIssueDetail:
+		m.issueDetailViewport.SetHeight(max(m.issueDetailViewportHeight(), 1))
 	case stateConflict:
 		m.conflictViewport.SetHeight(max(m.conflictViewportHeight(), 1))
 	case stateInvalid, stateEditorFailed, stateSaveFailed, stateSavePartial, stateSaveUncertain, stateDuplicateConfirm:
@@ -482,6 +494,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		viewOffset := m.viewport.YOffset()
 		issuesOffset := m.issuesViewport.YOffset()
+		issueDetailOffset := m.issueDetailViewport.YOffset()
 		conflictOffset := m.conflictViewport.YOffset()
 		helpOffset := m.helpViewport.YOffset()
 		m.applyTableLayout()
@@ -491,8 +504,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.state == stateView && m.selectedID != "" {
 			m.refreshTaskView()
 		}
+		if m.state == stateIssues {
+			m.issuesViewport.SetContent(m.issuesListContent(m.visibleIssueEntries()))
+		}
+		if m.state == stateIssueDetail {
+			if entry, _, ok := m.issueDetailEntry(); ok {
+				m.issueDetailViewport.SetContent(m.issueDetailBody(entry))
+			}
+		}
 		m.viewport.SetYOffset(viewOffset)
 		m.issuesViewport.SetYOffset(issuesOffset)
+		m.issueDetailViewport.SetYOffset(issueDetailOffset)
 		m.conflictViewport.SetYOffset(conflictOffset)
 		m.helpViewport.SetYOffset(helpOffset)
 		if m.statusPersistent && m.status == confirmationResizeStatus && m.confirmationFits() {
@@ -530,6 +552,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.appendListFilter(string(msg.Content))
 			return m, nil
 		}
+		if m.state == stateIssues && m.issueFiltering {
+			m.appendIssueFilter(string(msg.Content))
+			return m, nil
+		}
 		return m, nil
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -541,7 +567,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.table, cmd = m.table.Update(msg)
 		return m, cmd
 	}
-	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed || m.state == stateSavePartial || m.state == stateSaveUncertain || m.state == stateDuplicateConfirm {
+	if m.state == stateView || m.state == stateInvalid || m.state == stateEditorFailed || m.state == stateSaveFailed || m.state == stateSavePartial || m.state == stateSaveUncertain || m.state == stateDuplicateConfirm || m.state == stateIssueDetail {
 		var cmd tea.Cmd
 		m.viewport, cmd = m.viewport.Update(msg)
 		return m, cmd
@@ -617,6 +643,8 @@ func (m Model) viewContent() string {
 			view = m.viewList()
 		case stateIssues:
 			view = m.viewIssues()
+		case stateIssueDetail:
+			view = m.viewIssueDetail()
 		case stateView:
 			view = m.viewTask()
 		case stateInvalid:
