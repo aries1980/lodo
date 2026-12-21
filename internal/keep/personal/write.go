@@ -88,7 +88,7 @@ func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
 	defer c.mu.Unlock()
 	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
 		note := c.nodes[noteID]
-		if note == nil || !note.isNote() {
+		if !c.noteVisibleLocked(note) || !note.isNote() {
 			return fmt.Errorf("keep personal: update block %s: note not found", uuid)
 		}
 		text := c.textLocked(note)
@@ -105,10 +105,14 @@ func (c *Client) UpdateBlock(ctx context.Context, uuid, content string) error {
 	if item == nil {
 		return fmt.Errorf("keep personal: update block %s: item not found", uuid)
 	}
-	item.setText(content)
-	item.setChecked(keep.CheckedFor(content))
-	c.touch(item)
-	return c.writeLocked(ctx, item)
+	staged, err := item.clone()
+	if err != nil {
+		return fmt.Errorf("keep personal: update block %s: %w", uuid, err)
+	}
+	staged.setText(content)
+	staged.setChecked(keep.CheckedFor(content))
+	c.touch(staged)
+	return c.writeLocked(ctx, staged)
 }
 
 // DeleteBlock removes one checklist item and its nested children, or one
@@ -121,7 +125,7 @@ func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
 	defer c.mu.Unlock()
 	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
 		note := c.nodes[noteID]
-		if note == nil || !note.isNote() {
+		if !c.noteVisibleLocked(note) || !note.isNote() {
 			return fmt.Errorf("keep personal: delete block %s: note not found", uuid)
 		}
 		text := c.textLocked(note)
@@ -154,11 +158,15 @@ func (c *Client) DeleteBlock(ctx context.Context, uuid string) error {
 	}
 	dirty := make([]*node, 0, len(targets))
 	for _, n := range targets {
-		c.touch(n)
-		ts := n.timestamps
+		staged, err := n.clone()
+		if err != nil {
+			return fmt.Errorf("keep personal: delete block %s: %w", uuid, err)
+		}
+		c.touch(staged)
+		ts := staged.timestamps
 		ts.Deleted = timestamp(now)
-		n.setTimestamps(ts)
-		dirty = append(dirty, n)
+		staged.setTimestamps(ts)
+		dirty = append(dirty, staged)
 	}
 	return c.writeLocked(ctx, dirty...)
 }
@@ -172,7 +180,7 @@ func (c *Client) InsertBlock(ctx context.Context, parentUUID, content string) (*
 	defer c.mu.Unlock()
 	if noteID, index, ok := keep.SplitTextUUID(parentUUID); ok {
 		note := c.nodes[noteID]
-		if note == nil || !note.isNote() {
+		if !c.noteVisibleLocked(note) || !note.isNote() {
 			return nil, fmt.Errorf("keep personal: insert block: note not found")
 		}
 		text := c.textLocked(note)
@@ -195,7 +203,7 @@ func (c *Client) InsertBlock(ctx context.Context, parentUUID, content string) (*
 		return nil, fmt.Errorf("keep personal: insert block: parent %s not found", parentUUID)
 	}
 	note := c.nodes[parent.parentID]
-	if note == nil || !note.topLevel() {
+	if !c.noteVisibleLocked(note) || !note.topLevel() {
 		return nil, fmt.Errorf("keep personal: insert block: parent %s has no note", parentUUID)
 	}
 	if note.isList() {
@@ -241,7 +249,7 @@ func (c *Client) SetBlockProperty(ctx context.Context, uuid, key string, value a
 	defer c.mu.Unlock()
 	if noteID, index, ok := keep.SplitTextUUID(uuid); ok {
 		note := c.nodes[noteID]
-		if note == nil || !note.isNote() {
+		if !c.noteVisibleLocked(note) || !note.isNote() {
 			return fmt.Errorf("keep personal: set property: note not found")
 		}
 		text := c.textLocked(note)
@@ -258,15 +266,20 @@ func (c *Client) SetBlockProperty(ctx context.Context, uuid, key string, value a
 	if item == nil {
 		return fmt.Errorf("keep personal: set property: block %s not found", uuid)
 	}
-	item.setText(keep.SetItemProp(item.text, key, value))
-	c.touch(item)
-	return c.writeLocked(ctx, item)
+	staged, err := item.clone()
+	if err != nil {
+		return fmt.Errorf("keep personal: set property: block %s: %w", uuid, err)
+	}
+	staged.setText(keep.SetItemProp(staged.text, key, value))
+	c.touch(staged)
+	return c.writeLocked(ctx, staged)
 }
 
-// writeLocked sends dirty nodes through the changes endpoint and folds the
-// server's response back into the cache. The caller holds c.mu and has
-// already synced.
-func (c *Client) writeLocked(ctx context.Context, dirty ...*node) error {
+// writeLocked sends staged nodes through the changes endpoint and folds the
+// server's response back into the cache. Cached nodes are never mutated
+// before the acknowledgement; on failure the cache is marked unsynced so the
+// next read refetches the authoritative state. The caller holds c.mu.
+func (c *Client) writeLocked(ctx context.Context, dirty ...*node) (err error) {
 	if !c.synced {
 		if err := c.syncLocked(ctx); err != nil {
 			return err
@@ -291,10 +304,16 @@ func (c *Client) writeLocked(ctx context.Context, dirty ...*node) error {
 	}
 	var out changesResponse
 	if err := c.call(ctx, "/changes", req, &out); err != nil {
+		c.synced = false
 		return err
 	}
+	acknowledged := false
+	defer func() {
+		if !acknowledged {
+			c.synced = false
+		}
+	}()
 	if out.ForceFullResync {
-		c.synced = false
 		return fmt.Errorf("keep personal: Google requested a full resync before the write; retry the command")
 	}
 	if out.UpgradeRecommended {
@@ -308,7 +327,11 @@ func (c *Client) writeLocked(ctx context.Context, dirty ...*node) error {
 			}
 		}
 	}
+	returned := make(map[string]bool, len(out.Nodes))
 	for _, raw := range out.Nodes {
+		if id := rawString(raw["id"]); id != "" {
+			returned[id] = true
+		}
 		if err := c.applyNode(raw); err != nil {
 			return err
 		}
@@ -317,11 +340,35 @@ func (c *Client) writeLocked(ctx context.Context, dirty ...*node) error {
 		c.version = version
 	}
 	if out.Truncated {
-		c.synced = false
 		if err := c.syncLocked(ctx); err != nil {
 			return err
 		}
+		if err := c.verifyNewIDsLocked(newIDs); err != nil {
+			return err
+		}
+		acknowledged = true
+		return nil
 	}
+	for _, n := range dirty {
+		if n == nil || returned[n.id] {
+			continue
+		}
+		existing, ok := c.nodes[n.id]
+		if !ok {
+			continue
+		}
+		if err := existing.apply(cloneRaw(n.raw)); err != nil {
+			return err
+		}
+	}
+	if err := c.verifyNewIDsLocked(newIDs); err != nil {
+		return err
+	}
+	acknowledged = true
+	return nil
+}
+
+func (c *Client) verifyNewIDsLocked(newIDs map[string]bool) error {
 	for id := range newIDs {
 		n := c.nodes[id]
 		if n == nil || n.serverID == "" {
@@ -334,7 +381,7 @@ func (c *Client) writeLocked(ctx context.Context, dirty ...*node) error {
 func (c *Client) findNoteLocked(uuid, name string) (*node, error) {
 	if strings.TrimSpace(uuid) != "" {
 		n := c.nodes[uuid]
-		if n == nil || !n.topLevel() || n.deleted() || n.trashed() || (!n.isNote() && !n.isList()) {
+		if !c.noteVisibleLocked(n) {
 			return nil, nil
 		}
 		return n, nil
@@ -343,10 +390,10 @@ func (c *Client) findNoteLocked(uuid, name string) (*node, error) {
 	var found *node
 	dups := 0
 	for _, n := range c.nodes {
-		if !n.topLevel() || n.deleted() || n.trashed() || (!n.isNote() && !n.isList()) {
+		if !c.noteVisibleLocked(n) {
 			continue
 		}
-		if norm.ID(n.title) == want {
+		if norm.ID(noteTitle(n)) == want {
 			found = n
 			dups++
 		}
@@ -364,7 +411,8 @@ func (c *Client) findItemLocked(uuid string) (*node, *node, error) {
 	}
 	note := c.nodes[noteID]
 	item := c.nodes[itemID]
-	if note == nil || item == nil || !item.isItem() || item.parentID != noteID || item.deleted() || item.trashed() {
+	if !c.noteVisibleLocked(note) || !note.isList() ||
+		item == nil || !item.isItem() || item.parentID != noteID || item.deleted() || item.trashed() {
 		return nil, nil, nil
 	}
 	return note, item, nil
@@ -401,9 +449,13 @@ func (c *Client) setTextNoteLocked(ctx context.Context, note *node, text string)
 		}
 		return c.writeLocked(ctx, item)
 	}
-	carrier.setText(text)
-	c.touch(carrier)
-	return c.writeLocked(ctx, carrier)
+	staged, err := carrier.clone()
+	if err != nil {
+		return fmt.Errorf("keep personal: write text note: %w", err)
+	}
+	staged.setText(text)
+	c.touch(staged)
+	return c.writeLocked(ctx, staged)
 }
 
 func (c *Client) touch(n *node) {

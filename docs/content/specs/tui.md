@@ -55,10 +55,13 @@ statuses remain visible until resolved or dismissed.
 ## Reload (`r`)
 
 `r` reloads from the list and view states (and retries from a post-save reload
-failure), reusing the backend reload path. Reloading shows progress; a successful
-manual reload keeps the cursor on the same Task ID when present. A manual reload
-failure keeps the current data and selection visible and reports the error in the
-status line. A failed post-save reload keeps the reload-failed screen so edits
+failure), reusing the backend reload path. Reloading shows progress; each
+configured source is refreshed once before its pages are read, so cached
+adapters such as Keep Personal pick up external edits without syncing once per
+page. A successful manual reload keeps the cursor on the same Task ID when
+present. A manual reload
+failure keeps the current data and selection visible and reports the error in
+the status line. A failed post-save reload keeps the reload-failed screen so edits
 cannot proceed against stale data. After a partial or uncertain save, `r`
 retries the reload only and never repeats the write; the recovery screen
 remains available with its repair or inspection guidance.
@@ -163,14 +166,17 @@ returns to the list. Viewing is read-only: no calendar, store, or backend I/O.
    hint lines, which are stripped on return and never saved.
 2. The TUI suspends, the editor runs, and the edited file is read back.
 3. The edit is validated (see below) before any backend write.
-4. Before writing, the TUI fetches the block's current content from its
-   backend and compares it with the content loaded when the TUI last loaded
-   data. If it changed remotely, the save is blocked and a scrollable conflict
+4. Before writing, the TUI refreshes the affected source once, then fetches
+   the block's current content from its backend and compares it with the
+   content loaded when the TUI last loaded data. If it changed remotely, the
+   save is blocked and a scrollable conflict
    view describes the situation (`o` overwrites with the drafted content, `r`
    reloads and discards the draft, `e` re-edits, `esc` discards). If the
    remote content is unchanged, the edit saves through the backend (Logseq
    `update_block`, Keep note update, SQLite task block `UpdateBlock`) and the
-   list re-resolves with the cursor kept on the same Task.
+   list re-resolves with the cursor kept on the same Task. Keep writes stage
+   their node changes until the sync API acknowledges them and resync after an
+   uncertain failure.
 5. A blocked edit stays in the TUI with the issues listed: `e` re-edits,
    `t` fixes `time-map::` from a dropdown of resolved slugs when a
    `unknown-time-map` issue is present (`(default)` clears the line), `esc`

@@ -104,6 +104,26 @@ func (n *node) apply(raw map[string]json.RawMessage) error {
 	return n.reparse()
 }
 
+func cloneRaw(raw map[string]json.RawMessage) map[string]json.RawMessage {
+	if raw == nil {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(raw))
+	for k, v := range raw {
+		out[k] = append(json.RawMessage(nil), v...)
+	}
+	return out
+}
+
+// clone returns an independent staged copy of a node. Writes mutate the copy
+// and only apply it to the cache after the server acknowledges the change.
+func (n *node) clone() (*node, error) {
+	if n == nil {
+		return nil, nil
+	}
+	return parseNode(cloneRaw(n.raw))
+}
+
 func (n *node) setText(v string) {
 	n.text = v
 	n.set("text", v)

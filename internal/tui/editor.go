@@ -102,6 +102,9 @@ func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool,
 	if !found || source.Client == nil {
 		return "", false, fmt.Errorf("no task source for graph %q", graphName)
 	}
+	if err := graph.Refresh(ctx, source.Client); err != nil {
+		return "", false, err
+	}
 	pageName := data.PageOf[id]
 	pageUUID := ""
 	if input, ok := data.Inputs[graphName]; ok {

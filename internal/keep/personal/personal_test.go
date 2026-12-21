@@ -17,14 +17,18 @@ import (
 // and write-back. It mirrors the fields the client reads and writes, and
 // assigns server ids/versions like Google does.
 type fakeKeep struct {
-	mu        sync.Mutex
-	nodes     map[string]map[string]json.RawMessage
-	order     []string
-	labels    []labelNode
-	version   int
-	failOnce  bool
-	failments int
-	authCalls int
+	mu             sync.Mutex
+	nodes          map[string]map[string]json.RawMessage
+	order          []string
+	labels         []labelNode
+	version        int
+	failOnce       bool
+	failments      int
+	authCalls      int
+	changesCalls   int
+	failChanges    bool
+	rejectWrites   bool
+	failAfterApply bool
 }
 
 func newFakeKeep() *fakeKeep {
@@ -89,6 +93,11 @@ func (f *fakeKeep) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write([]byte("Error=BadAuthentication\nErrorDetail=test\n"))
 	case "/v1/changes":
+		f.changesCalls++
+		if f.failChanges {
+			http.Error(w, `{"error":{"code":500}}`, http.StatusInternalServerError)
+			return
+		}
 		if f.failOnce && f.failments == 0 {
 			f.failments++
 			http.Error(w, `{"error":{"code":401}}`, http.StatusUnauthorized)
@@ -101,6 +110,11 @@ func (f *fakeKeep) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in changesRequest
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		isWrite := len(in.Nodes) > 0
+		if isWrite && f.rejectWrites {
+			http.Error(w, `{"error":{"code":500}}`, http.StatusInternalServerError)
 			return
 		}
 		var out changesResponse
@@ -131,6 +145,10 @@ func (f *fakeKeep) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			out.Nodes = append(out.Nodes, cur)
 		}
+		if isWrite && f.failAfterApply {
+			http.Error(w, `{"error":{"code":500}}`, http.StatusInternalServerError)
+			return
+		}
 		f.version++
 		out.ToVersion = strconv.Itoa(f.version)
 		w.Header().Set("Content-Type", "application/json")
@@ -147,6 +165,46 @@ func contains(ss []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func (f *fakeKeep) changesCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.changesCalls
+}
+
+func (f *fakeKeep) updateNode(id string, fields map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	raw := f.nodes[id]
+	if raw == nil {
+		return
+	}
+	for key, value := range fields {
+		data, err := json.Marshal(value)
+		if err != nil {
+			continue
+		}
+		raw[key] = data
+	}
+}
+
+func (f *fakeKeep) setFailChanges(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failChanges = fail
+}
+
+func (f *fakeKeep) setRejectWrites(reject bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rejectWrites = reject
+}
+
+func (f *fakeKeep) setFailAfterApply(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failAfterApply = fail
 }
 
 func toRaw(t *testing.T, v any) map[string]json.RawMessage {

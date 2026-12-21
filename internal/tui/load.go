@@ -49,6 +49,12 @@ func Load(ctx context.Context, cfg config.Config, sources []run.Source) (Data, e
 	var maps []model.TimeMap
 	first := true
 	for _, s := range sources {
+		if err := graph.Refresh(ctx, s.Client); err != nil {
+			if s.Name != "" {
+				return Data{}, fmt.Errorf("graph %s: %w", s.Name, err)
+			}
+			return Data{}, err
+		}
 		res, input, blocks, pageOf, err := run.LoadGraph(ctx, s, timeMapsPage, location)
 		if err != nil {
 			if s.Name != "" {

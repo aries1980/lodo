@@ -38,9 +38,13 @@ for why the seam looks like this.
   are separate sources. Each item carries its own properties: there is no
   inheritance, no hierarchy, and no usable `depends::`/`order::`. The
   transport is unofficial, so budget for re-authentication if Google
-  changes it. Write-enabled `lodo schedule` is blocked until the transport
-  is verified (`lodo forecast`, `lodo check`, and `lodo schedule --dry-run`
-  remain supported).
+  changes it. TUI reloads and stale-write guards resync each Keep Personal
+  source once before reading, and writes stage node mutations until the sync
+  API acknowledges them; hidden, archived, unnamed and type-changed notes
+  stay protected by visibility and list-type checks. Write-enabled
+  `lodo schedule` is blocked until the transport is verified
+  (`lodo forecast`, `lodo check`, and `lodo schedule --dry-run` remain
+  supported).
 - **Keep Workspace** is not usable yet; the official API does not expose
   list-item ids, labels or note updates.
 - **SQLite** is the local default for scheduling without an extra app,

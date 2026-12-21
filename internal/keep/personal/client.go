@@ -255,7 +255,8 @@ func (c *Client) header() requestHeader {
 }
 
 // ensureSynced performs one full sync on first use. Later reads use the
-// cached nodes; writes update them from the changes response.
+// cached nodes until Refresh runs; writes update them from the changes
+// response.
 func (c *Client) ensureSynced(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -265,7 +266,16 @@ func (c *Client) ensureSynced(ctx context.Context) error {
 	return c.syncLocked(ctx)
 }
 
+// Refresh performs a full sync so later reads see external edits, then keeps
+// the refreshed cache for the remainder of the reload or write check.
+func (c *Client) Refresh(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.syncLocked(ctx)
+}
+
 func (c *Client) syncLocked(ctx context.Context) error {
+	c.synced = false
 	for attempt := 0; attempt < 3; attempt++ {
 		c.nodes = map[string]*node{}
 		c.labels = map[string]string{}
@@ -282,7 +292,6 @@ func (c *Client) syncLocked(ctx context.Context) error {
 				return err
 			}
 			if out.ForceFullResync {
-				c.synced = false
 				break
 			}
 			if out.UpgradeRecommended {
@@ -338,34 +347,62 @@ func (c *Client) applyNode(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+const untitledNoteTitle = "Untitled"
+
+func noteTitle(n *node) string {
+	if n == nil || n.title == "" {
+		return untitledNoteTitle
+	}
+	return n.title
+}
+
+func (c *Client) noteLabelsLocked(n *node) []string {
+	if n == nil {
+		return nil
+	}
+	var labels []string
+	for _, id := range n.labelIDs() {
+		if name := c.labels[id]; name != "" {
+			labels = append(labels, name)
+		} else {
+			labels = append(labels, id)
+		}
+	}
+	return labels
+}
+
+// noteVisibleLocked reports whether the source exposes this node as a page:
+// live, top-level, not archived, and visible under the source's label filter
+// (checklist notes) or the configured Time Maps page (text notes).
+func (c *Client) noteVisibleLocked(n *node) bool {
+	if n == nil || !n.topLevel() || (!n.isNote() && !n.isList()) {
+		return false
+	}
+	if n.deleted() || n.trashed() || n.isArchived {
+		return false
+	}
+	if n.isNote() {
+		return c.timeMapsPage == "" || norm.ID(noteTitle(n)) == norm.ID(c.timeMapsPage)
+	}
+	if c.label == "" {
+		return true
+	}
+	return keep.HasLabel(keep.Note{Labels: c.noteLabelsLocked(n)}, c.label, "")
+}
+
 func (c *Client) notesLocked() []keep.Note {
 	var lists, texts []keep.Note
 	for _, n := range c.nodes {
-		if !n.topLevel() || (!n.isNote() && !n.isList()) || n.deleted() || n.trashed() || n.isArchived {
+		if !c.noteVisibleLocked(n) {
 			continue
 		}
-		note := keep.Note{ID: n.id, Title: n.title, IsList: n.isList()}
-		if note.Title == "" {
-			note.Title = "Untitled"
-		}
-		for _, id := range n.labelIDs() {
-			if name := c.labels[id]; name != "" {
-				note.Labels = append(note.Labels, name)
-			} else {
-				note.Labels = append(note.Labels, id)
-			}
-		}
+		note := c.noteForLocked(n)
 		if note.IsList {
-			note.Items = c.itemsLocked(n)
 			lists = append(lists, note)
-		} else if c.timeMapsPage == "" || norm.ID(note.Title) == norm.ID(c.timeMapsPage) {
-			note.Text = c.textLocked(n)
+		} else {
 			texts = append(texts, note)
 		}
 	}
-	// Labels select task notes. Text notes are always visible so the Time
-	// Maps page cannot be hidden, and created without a label, by a filter.
-	lists = keep.SelectNotes(lists, c.label, "")
 	all := append(texts, lists...)
 	slices.SortFunc(all, func(a, b keep.Note) int {
 		return strings.Compare(norm.ID(a.Title), norm.ID(b.Title))
@@ -503,7 +540,7 @@ func (c *Client) Tree(ctx context.Context, uuid, name string) ([]*graph.Block, e
 func (c *Client) findLocked(uuid, name string) (*keep.Note, error) {
 	if strings.TrimSpace(uuid) != "" {
 		n, ok := c.nodes[uuid]
-		if !ok || n.deleted() || n.trashed() || !n.topLevel() || (!n.isNote() && !n.isList()) {
+		if !ok || !c.noteVisibleLocked(n) {
 			return nil, nil
 		}
 		note := c.noteForLocked(n)
@@ -521,16 +558,11 @@ func (c *Client) findLocked(uuid, name string) (*keep.Note, error) {
 }
 
 func (c *Client) noteForLocked(n *node) keep.Note {
-	note := keep.Note{ID: n.id, Title: n.title, IsList: n.isList()}
-	if note.Title == "" {
-		note.Title = "Untitled"
-	}
-	for _, id := range n.labelIDs() {
-		if name := c.labels[id]; name != "" {
-			note.Labels = append(note.Labels, name)
-		} else {
-			note.Labels = append(note.Labels, id)
-		}
+	note := keep.Note{
+		ID:     n.id,
+		Title:  noteTitle(n),
+		IsList: n.isList(),
+		Labels: c.noteLabelsLocked(n),
 	}
 	if note.IsList {
 		note.Items = c.itemsLocked(n)

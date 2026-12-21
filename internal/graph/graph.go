@@ -95,6 +95,26 @@ type Client interface {
 	SetBlockProperty(ctx context.Context, uuid, key string, value any) error
 }
 
+// Refresher is optionally implemented by clients that cache remote state.
+// Refresh reloads the client's cache from the source once, before a TUI
+// reload or a stale-write check reads it again.
+type Refresher interface {
+	Refresh(ctx context.Context) error
+}
+
+// Refresh forces a caching client to reload its source; stateless clients
+// need no action.
+func Refresh(ctx context.Context, client Client) error {
+	if client == nil {
+		return nil
+	}
+	r, ok := client.(Refresher)
+	if !ok {
+		return nil
+	}
+	return r.Refresh(ctx)
+}
+
 // WriteOutcome classifies a failed write by what the backend is known to
 // have applied.
 type WriteOutcome uint8
