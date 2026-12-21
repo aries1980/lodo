@@ -3,10 +3,14 @@
 All notable changes to Lodo, generated from the commit history by
 [git-cliff](https://git-cliff.org).
 
-## Unreleased
+## 0.4.1 - 2026-12-21
 
 ### Features
 
+- Add safe fixes to issues screen #72 ([84a4f4a](https://github.com/aries1980/lodo/commit/84a4f4a213a2026d8b877ddcff55d2289784f4c7))
+- Add read-only issues screen #71 ([4d7a49f](https://github.com/aries1980/lodo/commit/4d7a49f8fdbd16c8ced5c078d411733b6a985faa))
+- Confirm actions, viewport overlays, and split model ([9193632](https://github.com/aries1980/lodo/commit/9193632d317bd7ce72689a87f561e9caf30f2f69))
+- Complete and delete tasks with styled footer #53 ([d0677dc](https://github.com/aries1980/lodo/commit/d0677dc5ba5f35f71b4f553e37a28c74dd5847cb))
 - Add help overlay, view header, status lifecycle, width-aware hints #53 ([fb284a7](https://github.com/aries1980/lodo/commit/fb284a7f3f5d7a839616791e3caa8b5e33934b15))
 - Add new-task editor guidance and configurable template #52 ([a630234](https://github.com/aries1980/lodo/commit/a63023486363825a1222b1fe8e925275aad1912a))
 - Refine new-task validation with title, duplicate confirm, destination change, partial failure #51 ([82f01c7](https://github.com/aries1980/lodo/commit/82f01c77a5f71650ff2d8fcb160d78786140235a))
@@ -22,6 +26,23 @@ All notable changes to Lodo, generated from the commit history by
 
 ### Bug fixes
 
+- Align validation with backend parsing and native metadata #70 ([538409a](https://github.com/aries1980/lodo/commit/538409ab678f3e66a7cef6ee9288ff42d4641dc0))
+- Budget height and add expanded properties view #69 ([6e8f692](https://github.com/aries1980/lodo/commit/6e8f692986a8984a24da0a37bc3842d83ed10263))
+- Keep filter state and add literal picker input #68 ([fe1d23c](https://github.com/aries1980/lodo/commit/fe1d23cfefc46344f70db65c22c4230fde1ec5fc))
+- Quiet visual hierarchy and responsive header/footer #67 ([098148d](https://github.com/aries1980/lodo/commit/098148deb60982f1f711b10f06d3a670acf04823))
+- Harden Google OAuth scopes and state checks #66 ([07d06a3](https://github.com/aries1980/lodo/commit/07d06a3efe9834c1fca1e1ec7d3ff381d8380285))
+- Hide and redact secrets in prompts and errors #65 ([065ecb8](https://github.com/aries1980/lodo/commit/065ecb8425382a680c9d46e09fa16e3820bb4d07))
+- Escape control characters in human output #64 ([f1c1cb0](https://github.com/aries1980/lodo/commit/f1c1cb0db9886cd15ba46d99a3afd6285fdd17cc))
+- Require verified TLS with trusted CAs #63 ([40be072](https://github.com/aries1980/lodo/commit/40be072b632d2adc7d62dfc2f9ba1b7a4e56e461))
+- Bind auth and sync to trusted origins #62 ([7cdd8da](https://github.com/aries1980/lodo/commit/7cdd8daad47694152dabb1b21b794f29da39a905))
+- Show delete scope and recheck affected subtree #61 ([5056f4c](https://github.com/aries1980/lodo/commit/5056f4c2ce3af4db4e1714b3a3d43784fb579dfd))
+- Complete latest reviewed content and warn on hidden descendants #60 ([8a7533b](https://github.com/aries1980/lodo/commit/8a7533bb171f5cbe94b6cf305a0627a67ab4dd03))
+- Strengthen conflict guard and conditional writes #59 ([c319fd9](https://github.com/aries1980/lodo/commit/c319fd9f2d2440bc69488f7e47d62495ba4156bc))
+- Refresh sources and stage mutations until acknowledged #58 ([081c392](https://github.com/aries1980/lodo/commit/081c39203c08b04db702f2a758af5670516fdd41))
+- Recover partial and uncertain saves without duplicates #57 ([c2e5e24](https://github.com/aries1980/lodo/commit/c2e5e24c3b2086bb4bdeac6bb53c3d26bd38fcd6))
+- Keep saved identity when filter hides added task #56 ([17cbf5b](https://github.com/aries1980/lodo/commit/17cbf5b39bd8445c87d81a20788bcdaaaabc5991))
+- Make destination cancel side-effect free #55 ([7c1122f](https://github.com/aries1980/lodo/commit/7c1122f4bafb56db0f7b6596a823979c287e6870))
+- Preserve view origin and resolve TUI defects ([8524b17](https://github.com/aries1980/lodo/commit/8524b171671e7386e126343309b3e7dc2eade8a3))
 - Treat unchanged editor sessions as no-op and preserve drafts #47 ([1ecf725](https://github.com/aries1980/lodo/commit/1ecf725f12b83e84ca0f171d4915df4698fe94c4))
 - Handle paste and trimming in new page input #39 ([b58bbce](https://github.com/aries1980/lodo/commit/b58bbced1e0ece563d0e0743ee66b2c632ddbb03))
 - Gate task creation on backend write capabilities #39 ([cc87a22](https://github.com/aries1980/lodo/commit/cc87a2210a8f46b78053f6bbea40d8cdf42dbf77))
@@ -29,12 +50,19 @@ All notable changes to Lodo, generated from the commit history by
 - Sync DB status when appending task blocks #39 ([768d5e2](https://github.com/aries1980/lodo/commit/768d5e286a5605c69f21fcd20511d731de62ad30))
 - Validate new tasks against canonical time maps #39 ([a7e7614](https://github.com/aries1980/lodo/commit/a7e7614bc202a493314b0334ae8f5f8d607e9aaa))
 
+### Documentation
+
+- Update README and CONTEXT for TUI and backends ([1e00276](https://github.com/aries1980/lodo/commit/1e00276ff48a2e557d7011747e6021563bc8b625))
+
 ### Maintenance
 
+- Upgrade YAML library to v4 #54 ([47b1474](https://github.com/aries1980/lodo/commit/47b1474436d50b5e11afacefae7a3fce5c134cab))
 - Bump github.com/charmbracelet/bubbletea (#37) ([bcc2d9b](https://github.com/aries1980/lodo/commit/bcc2d9b3b504cd1291e19f0b4cf4821b4cdda49f))
 - Bump modernc.org/sqlite from 1.63.0 to 1.64.0 (#38) ([4671dfd](https://github.com/aries1980/lodo/commit/4671dfd4104f06a27df803fb4088c3bf5cf7dd31))
 - Bump github.com/charmbracelet/bubbles from 1.0.0 to 1.0.1 (#36) ([09b4bd2](https://github.com/aries1980/lodo/commit/09b4bd234e224dd6c3bb7ac20b9e74f5cafb0223))
 - Bump github.com/charmbracelet/lipgloss from 1.1.0 to 1.1.1 (#35) ([1a3e325](https://github.com/aries1980/lodo/commit/1a3e32541dab140a61c398cb8a29de9cf8c18e4c))
+
+[Full changelog](https://github.com/aries1980/lodo/compare/0.3.0...0.4.1)
 
 ## 0.3.0 - 2026-12-01
 
