@@ -11,6 +11,7 @@ import (
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/sqlite"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 func sourceLabel(s run.Source) string {
@@ -312,7 +313,7 @@ func (m *Model) chooseSource(name string) {
 
 func (m *Model) startNewEditor(page string, newPage bool) tea.Cmd {
 	if newPage {
-		page = strings.TrimSpace(page)
+		page = termtext.Line(strings.TrimSpace(page))
 	} else if input, ok := m.data.Inputs[m.newSource]; ok {
 		page, _ = canonicalPageName(input, page)
 	}

@@ -23,6 +23,18 @@ It does not plan, and it does not touch the calendar or the store.
 `--config` still selects the config file. `--json` never launches the TUI:
 machine-readable output stays pipeable.
 
+## Terminal text
+
+Backend-supplied values — Task text, page and graph names, picker labels,
+source errors, issues, and generated hint metadata — have control characters
+escaped visibly (`\n`, `\r`, `\t`, `\x1b`, `\u009b`, …) before styling or width
+measurement, so they cannot inject terminal sequences or extra rows. Only
+authored multiline block bodies keep real line breaks. Pasted filter and page
+names are constrained to one line, and `# lodo-tui:` hint metadata built from
+a destination or Time Map name stays on its hint line and cannot add draft
+properties. Escaping affects display only: authored Markdown, Unicode, stored
+block values, and JSON payloads are unchanged.
+
 ## List
 
 The TUI lists resolved Tasks in a table: Task text, page, graph, duration,
@@ -105,6 +117,9 @@ the destination is known.
    plan-end, scheduled), and the graph's resolved Time Map slugs. Indented
    `# lodo-tui:` hint lines are stripped on return and never saved; the editor
    session still passes through the same validation gate before any write.
+   Destination and Time Map metadata in the hint is escaped to one line, so a
+   name containing line breaks or control characters cannot add draft
+   properties.
 4. The new block is validated before any write with the same in-graph overlay
    and `resolve` rerun as an edit: it must remain a `TODO`/`DOING` Task with
    a non-empty Task title (new-task path only; existing graph tasks keep

@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -42,6 +43,7 @@ func forceStylerFor(th theme.Theme) styler {
 func forceStyler() styler { return forceStylerFor(theme.For(theme.Monokai)) }
 
 func (s styler) wrap(code, msg string) string {
+	msg = termtext.Multiline(msg)
 	if !s.enabled {
 		return msg
 	}

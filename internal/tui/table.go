@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/aries1980/lodo/internal/model"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -221,39 +222,44 @@ func tableColumns(cols []tableColumn) []table.Column {
 }
 
 func cellValue(key columnKey, t model.Task, data *Data) string {
+	var value string
 	switch key {
 	case colTask:
-		return t.Text
+		value = t.Text
 	case colPage:
 		if page := data.PageOf[t.ID]; page != "" {
-			return page
+			value = page
+		} else {
+			value = "—"
 		}
-		return "—"
 	case colGraph:
 		if t.Graph != "" {
-			return t.Graph
+			value = t.Graph
+		} else {
+			value = "—"
 		}
-		return "—"
 	case colDuration:
-		return formatDuration(t.Duration)
+		value = formatDuration(t.Duration)
 	case colTimeMaps:
 		if len(t.TimeMaps) > 0 {
-			return strings.Join(t.TimeMaps, ", ")
+			value = strings.Join(t.TimeMaps, ", ")
+		} else {
+			value = "(default)"
 		}
-		return "(default)"
 	case colPri:
 		if t.Priority != "" {
-			return string(t.Priority)
+			value = string(t.Priority)
+		} else {
+			value = "—"
 		}
-		return "—"
 	case colDeadline:
 		if t.Deadline != nil {
-			return t.Deadline.String()
+			value = t.Deadline.String()
+		} else {
+			value = "—"
 		}
-		return "—"
-	default:
-		return ""
 	}
+	return termtext.Line(value)
 }
 
 func (m Model) taskRows(tasks []model.Task) []table.Row {

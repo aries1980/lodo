@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -451,7 +449,7 @@ func (m Model) updatePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			page := val
 			isNew := false
 			if val == newPageMarker {
-				page = strings.TrimSpace(m.picker.query)
+				page = m.picker.newPageName()
 				isNew = true
 			}
 			if m.changingDestination {

@@ -13,9 +13,20 @@ import (
 
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 func (m *Model) launchEditor(req editorRequest, returnState state) tea.Cmd {
+	if req.create {
+		req.target = termtext.Line(req.target)
+		if len(req.timeMaps) > 0 {
+			maps := make([]string, len(req.timeMaps))
+			for i, slug := range req.timeMaps {
+				maps[i] = termtext.Line(slug)
+			}
+			req.timeMaps = maps
+		}
+	}
 	m.editorBaseline = normalizeEditorText(req.content)
 	m.editorReturn = returnState
 	m.editorActive = true

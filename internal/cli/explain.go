@@ -16,6 +16,7 @@ import (
 	"github.com/aries1980/lodo/internal/planner"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/wire"
 )
 
@@ -49,7 +50,7 @@ func runExplain(ctx context.Context, opts *options, ov configOverrides, query st
 		if opts.json {
 			_ = printJSON(opts.out, explainErrorView(query, msg, matches))
 		} else {
-			_, _ = fmt.Fprintln(errWriter(opts), cmd.style.danger("lodo:")+" "+msg)
+			_, _ = fmt.Fprintln(errWriter(opts), cmd.style.danger("lodo:")+" "+termtext.Line(msg))
 		}
 		cmd.finish(map[string]any{"matched": false})
 		return fail(errors.New(msg))
@@ -183,7 +184,7 @@ func formatTaskMatches(tasks []model.Task) string {
 		}
 		parts = append(parts, label)
 	}
-	return strings.Join(parts, "; ")
+	return termtext.Line(strings.Join(parts, "; "))
 }
 
 func findDecision(decisions []planner.TaskDecision, id string) *planner.TaskDecision {
@@ -220,28 +221,31 @@ func issuesForTask(issues []resolve.Issue, id string) []resolve.Issue {
 
 func renderExplainText(w io.Writer, cfg config.Config, outcome run.CheckOutcome, task model.Task, d planner.TaskDecision, prov resolve.TaskProvenance, report *planner.TaskReport, issues []resolve.Issue, predecessors []string, spill *wire.Spillover, gran time.Duration, now time.Time, verbose bool, st styler) {
 	loc := schedulingLocation(cfg)
-	_, _ = fmt.Fprintln(w, st.header("Explain: "+graphLabel(outcome.Tasks, task.ID)))
-	_, _ = fmt.Fprintf(w, "  id: %s\n", task.ID)
-	if task.Graph != "" {
-		_, _ = fmt.Fprintf(w, "  graph: %s\n", task.Graph)
+	printLine := func(line string) {
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
-	_, _ = fmt.Fprintf(w, "  marker: %s  duration: %s  container: %v\n", task.Marker, task.Duration, task.Container)
+	_, _ = fmt.Fprintln(w, st.header(termtext.Line("Explain: "+graphLabel(outcome.Tasks, task.ID))))
+	printLine(fmt.Sprintf("  id: %s", task.ID))
+	if task.Graph != "" {
+		printLine(fmt.Sprintf("  graph: %s", task.Graph))
+	}
+	printLine(fmt.Sprintf("  marker: %s  duration: %s  container: %v", task.Marker, task.Duration, task.Container))
 	required := norm.Units(task.Duration, gran)
 	_, _ = fmt.Fprintln(w, st.bold("\nEligibility:"))
-	_, _ = fmt.Fprintf(w, "  considered: %v  required: %d  stood_down: %d  pinned: %d  flexible: %d\n",
-		d.Eligibility.Considered, d.Eligibility.RequiredSlots, d.Eligibility.StoodDownSlots, d.Eligibility.PinnedSlots, d.Eligibility.FlexibleSlots)
-	_, _ = fmt.Fprintf(w, "  granularity: %s → %d slots (ceil duration/granularity); floor %d slots per block%s\n",
-		gran, required, placementFloor(d), floorNote(d))
+	printLine(fmt.Sprintf("  considered: %v  required: %d  stood_down: %d  pinned: %d  flexible: %d",
+		d.Eligibility.Considered, d.Eligibility.RequiredSlots, d.Eligibility.StoodDownSlots, d.Eligibility.PinnedSlots, d.Eligibility.FlexibleSlots))
+	printLine(fmt.Sprintf("  granularity: %s → %d slots (ceil duration/granularity); floor %d slots per block%s",
+		gran, required, placementFloor(d), floorNote(d)))
 	if d.Eligibility.SkipReason != "" {
-		_, _ = fmt.Fprintf(w, "  skip: %s\n", d.Eligibility.SkipReason)
+		printLine(fmt.Sprintf("  skip: %s", d.Eligibility.SkipReason))
 	}
 	if d.Eligibility.BeyondHorizon {
-		_, _ = fmt.Fprintln(w, "  beyond_horizon: true (not due yet)")
+		printLine("  beyond_horizon: true (not due yet)")
 	}
 
 	_, _ = fmt.Fprintln(w, st.bold("\nEffective properties (resolved):"))
 	if len(prov.Properties) == 0 {
-		_, _ = fmt.Fprintln(w, "  (no provenance recorded)")
+		printLine("  (no provenance recorded)")
 	}
 	for _, p := range prov.Properties {
 		src := p.Source
@@ -252,35 +256,36 @@ func renderExplainText(w io.Writer, cfg config.Config, outcome run.CheckOutcome,
 		if p.Inherited {
 			inh = ", inherited"
 		}
-		_, _ = fmt.Fprintf(w, "  %s = %q  [%s%s]\n", p.Property, p.Value, src, inh)
+		printLine(fmt.Sprintf("  %s = %q  [%s%s]", p.Property, p.Value, src, inh))
 	}
 
 	renderDispositionsText(w, d, loc, st)
 
 	_, _ = fmt.Fprintln(w, st.bold("\nOrdering / tie-breaks (actual task ordering):"))
-	_, _ = fmt.Fprintf(w, "  kind: %s  priority: %s (rank %d)  outline_order: %d  graph_order: %d  plan_end: %s\n",
-		d.Ordering.Kind, d.Ordering.Priority, d.Ordering.PriorityRank, d.Ordering.OutlineOrder, d.Ordering.GraphOrder, d.Ordering.PlanEnd)
+	printLine(fmt.Sprintf("  kind: %s  priority: %s (rank %d)  outline_order: %d  graph_order: %d  plan_end: %s",
+		d.Ordering.Kind, d.Ordering.Priority, d.Ordering.PriorityRank, d.Ordering.OutlineOrder, d.Ordering.GraphOrder, d.Ordering.PlanEnd))
 	if d.Ordering.Position > 0 {
-		_, _ = fmt.Fprintf(w, "  consideration: #%d of %d\n", d.Ordering.Position, d.Ordering.Total)
+		printLine(fmt.Sprintf("  consideration: #%d of %d", d.Ordering.Position, d.Ordering.Total))
 	} else {
-		_, _ = fmt.Fprintf(w, "  consideration: unconsidered (total %d in order)\n", d.Ordering.Total)
+		printLine(fmt.Sprintf("  consideration: unconsidered (total %d in order)", d.Ordering.Total))
 	}
 	if d.Ordering.TieBreak != "" {
-		_, _ = fmt.Fprintf(w, "  tie-break: %s\n", d.Ordering.TieBreak)
+		printLine(fmt.Sprintf("  tie-break: %s", d.Ordering.TieBreak))
 	}
 	if d.Ordering.TieBreakDetail != "" {
-		_, _ = fmt.Fprintf(w, "  tie-break detail: %s\n", d.Ordering.TieBreakDetail)
+		printLine(fmt.Sprintf("  tie-break detail: %s", d.Ordering.TieBreakDetail))
 	}
-	_, _ = fmt.Fprintln(w, "  order: dependencies first (topological), then time-bound before flexible; time-bound by plan-end, then graph-order, priority, outline-order, graph, id; flexible by graph-order, priority, outline-order, graph, id. Outline-order is the final positional tie-break among equals: moving a block re-prioritises it.")
+	printLine("  order: dependencies first (topological), then time-bound before flexible; time-bound by plan-end, then graph-order, priority, outline-order, graph, id; flexible by graph-order, priority, outline-order, graph, id. Outline-order is the final positional tie-break among equals: moving a block re-prioritises it.")
 	if len(predecessors) > 0 {
-		_, _ = fmt.Fprintf(w, "  earlier in order (%d): %s\n  (earlier tasks win contested slots; the schedule is computed from scratch, so staying put is emergent, not remembered)\n", len(predecessors), strings.Join(predecessorLabels(outcome, predecessors), ", "))
+		printLine(fmt.Sprintf("  earlier in order (%d): %s", len(predecessors), strings.Join(predecessorLabels(outcome, predecessors), ", ")))
+		printLine("  (earlier tasks win contested slots; the schedule is computed from scratch, so staying put is emergent, not remembered)")
 	}
 
 	_, _ = fmt.Fprintln(w, st.bold("\nDependency gate:"))
-	_, _ = fmt.Fprintf(w, "  depends: %v\n", d.Dependency.Depends)
-	_, _ = fmt.Fprintf(w, "  blocked: %v  reason: %s  blocked_by: %v\n", d.Dependency.Blocked, d.Dependency.BlockReason, d.Dependency.BlockedBy)
+	printLine(fmt.Sprintf("  depends: %v", d.Dependency.Depends))
+	printLine(fmt.Sprintf("  blocked: %v  reason: %s  blocked_by: %v", d.Dependency.Blocked, d.Dependency.BlockReason, d.Dependency.BlockedBy))
 	if !d.Dependency.LowerBound.IsZero() {
-		_, _ = fmt.Fprintf(w, "  dependency lower bound: %s\n", d.Dependency.LowerBound.In(loc).Format(time.RFC3339))
+		printLine(fmt.Sprintf("  dependency lower bound: %s", d.Dependency.LowerBound.In(loc).Format(time.RFC3339)))
 	}
 	if d.Dependency.CycleMember {
 		_, _ = fmt.Fprintln(w, st.danger("  cycle_member: true"))
@@ -290,49 +295,49 @@ func renderExplainText(w io.Writer, cfg config.Config, outcome run.CheckOutcome,
 	}
 
 	_, _ = fmt.Fprintln(w, st.bold("\nPlan / window:"))
-	_, _ = fmt.Fprintf(w, "  overdue: %v  plan_start: %s  plan_end: %s  horizon_end: %s\n",
-		d.Window.Overdue, d.Window.PlanStart, d.Window.PlanEnd, d.Window.HorizonEnd)
+	printLine(fmt.Sprintf("  overdue: %v  plan_start: %s  plan_end: %s  horizon_end: %s",
+		d.Window.Overdue, d.Window.PlanStart, d.Window.PlanEnd, d.Window.HorizonEnd))
 	if !d.Window.From.IsZero() {
-		_, _ = fmt.Fprintf(w, "  effective from: %s\n", d.Window.From.In(loc).Format(time.RFC3339))
+		printLine(fmt.Sprintf("  effective from: %s", d.Window.From.In(loc).Format(time.RFC3339)))
 	}
 	if !d.Window.To.IsZero() {
-		_, _ = fmt.Fprintf(w, "  effective to:   %s\n", d.Window.To.In(loc).Format(time.RFC3339))
+		printLine(fmt.Sprintf("  effective to:   %s", d.Window.To.In(loc).Format(time.RFC3339)))
 	}
 	if !d.Window.Bound.IsZero() {
-		_, _ = fmt.Fprintf(w, "  bound (now/deps): %s\n", d.Window.Bound.In(loc).Format(time.RFC3339))
+		printLine(fmt.Sprintf("  bound (now/deps): %s", d.Window.Bound.In(loc).Format(time.RFC3339)))
 	}
 
 	_, _ = fmt.Fprintln(w, st.bold("\nTime Maps / tiers (actual planner passes, ADR 0014):"))
-	_, _ = fmt.Fprintf(w, "  requested: %v  primary: %v  fallback: %v  best_tier: %s  no_upward_spill: %v\n",
-		d.TimeMaps.Requested, d.TimeMaps.Primary, d.TimeMaps.Fallback, d.TimeMaps.BestTier, d.TimeMaps.NoUpwardSpill)
+	printLine(fmt.Sprintf("  requested: %v  primary: %v  fallback: %v  best_tier: %s  no_upward_spill: %v",
+		d.TimeMaps.Requested, d.TimeMaps.Primary, d.TimeMaps.Fallback, d.TimeMaps.BestTier, d.TimeMaps.NoUpwardSpill))
 	for _, p := range d.TimeMaps.Passes {
 		role := "primary"
 		if !p.Primary {
 			role = "fallback"
 		}
-		_, _ = fmt.Fprintf(w, "  pass tier=%s %s: before=%d placed=%d after=%d floor=%d eligible_tier=%d in_window=%d free=%d runs=%d below_floor_runs=%d rejected_busy=%d (external=%d pin=%d pinned=%d placed-earlier=%d) rejected_out_of_window=%d (before-bound=%d outside-plan=%d) rejected_below_floor_slots=%d\n",
-			p.Tier, role, p.SlotsBefore, p.SlotsPlaced, p.SlotsAfter, p.Floor, p.EligibleTierSlots, p.WindowSlots, p.FreeSlots, p.RunsConsidered, p.RunsBelowFloor, p.RejectedBusy, p.RejectedExternal, p.RejectedPin, p.RejectedPinned, p.RejectedPlaced, p.RejectedOutOfWindow, p.RejectedBeforeBound, p.RejectedOutsidePlan, p.RejectedBelowFloor)
+		printLine(fmt.Sprintf("  pass tier=%s %s: before=%d placed=%d after=%d floor=%d eligible_tier=%d in_window=%d free=%d runs=%d below_floor_runs=%d rejected_busy=%d (external=%d pin=%d pinned=%d placed-earlier=%d) rejected_out_of_window=%d (before-bound=%d outside-plan=%d) rejected_below_floor_slots=%d",
+			p.Tier, role, p.SlotsBefore, p.SlotsPlaced, p.SlotsAfter, p.Floor, p.EligibleTierSlots, p.WindowSlots, p.FreeSlots, p.RunsConsidered, p.RunsBelowFloor, p.RejectedBusy, p.RejectedExternal, p.RejectedPin, p.RejectedPinned, p.RejectedPlaced, p.RejectedOutOfWindow, p.RejectedBeforeBound, p.RejectedOutsidePlan, p.RejectedBelowFloor))
 		if p.Comparator != nil {
-			_, _ = fmt.Fprintf(w, "    comparator (ADR 0010): completeness=%d chosen_blocks=%d keys=%v\n", p.Comparator.Completeness, p.Comparator.ChosenBlocks, p.Comparator.DecisionKeys)
+			printLine(fmt.Sprintf("    comparator (ADR 0010): completeness=%d chosen_blocks=%d keys=%v", p.Comparator.Completeness, p.Comparator.ChosenBlocks, p.Comparator.DecisionKeys))
 			for _, a := range p.Comparator.Allocations {
-				_, _ = fmt.Fprintf(w, "      alloc: %s slots=%d run_slots=%d\n", a.RunStart.In(loc).Format("Mon 15:04"), a.Slots, a.RunSlots)
+				printLine(fmt.Sprintf("      alloc: %s slots=%d run_slots=%d", a.RunStart.In(loc).Format("Mon 15:04"), a.Slots, a.RunSlots))
 			}
 		}
 	}
 	if spill != nil {
-		_, _ = fmt.Fprintf(w, "  spillover: %s\n", spill.Summary)
+		printLine(fmt.Sprintf("  spillover: %s", spill.Summary))
 	}
 
 	_, _ = fmt.Fprintln(w, st.bold("\nFinal blocks / shortfall:"))
 	if len(d.Blocks) == 0 {
-		_, _ = fmt.Fprintln(w, "  (no blocks)")
+		printLine("  (no blocks)")
 	}
 	for _, b := range d.Blocks {
 		line := fmt.Sprintf("  [%d] %s %s-%s (%d slots)", b.Index, b.Kind, b.Start.In(loc).Format("Mon 15:04"), b.End.In(loc).Format("15:04"), b.Slots)
 		if !b.RunStart.IsZero() {
 			line += fmt.Sprintf(" from run %s (%d slots)", b.RunStart.In(loc).Format("Mon 15:04"), b.RunSlots)
 		}
-		_, _ = fmt.Fprintln(w, line)
+		printLine(line)
 	}
 	out := d.Outcome
 	summary := fmt.Sprintf("  outcome: required=%d placed=%d stood_down=%d shortfall=%d reason=%q", out.Required, out.Placed, out.StoodDown, out.Shortfall, out.Reason)
@@ -340,15 +345,15 @@ func renderExplainText(w io.Writer, cfg config.Config, outcome run.CheckOutcome,
 		summary += fmt.Sprintf(" blocked_by=%v", out.BlockedBy)
 	}
 	if out.Reason == "" {
-		_, _ = fmt.Fprintln(w, st.success(summary))
+		_, _ = fmt.Fprintln(w, st.success(termtext.Line(summary)))
 	} else {
-		_, _ = fmt.Fprintln(w, st.warning(summary))
+		_, _ = fmt.Fprintln(w, st.warning(termtext.Line(summary)))
 	}
 
 	if len(issues) > 0 {
 		_, _ = fmt.Fprintln(w, st.warning("\nGraph issues:"))
 		for _, is := range issues {
-			_, _ = fmt.Fprintf(w, "  [%s] %s: %s\n", is.Kind, is.Context, is.Detail)
+			printLine(fmt.Sprintf("  [%s] %s: %s", is.Kind, is.Context, is.Detail))
 		}
 	}
 	if report != nil && report.Reason == planner.ReasonPinPrecedesDependency {
@@ -389,13 +394,16 @@ func renderDispositionsText(w io.Writer, d planner.TaskDecision, loc *time.Locat
 	for _, disp := range d.Dispositions {
 		switch disp.Kind {
 		case model.DispositionPinned:
-			_, _ = fmt.Fprintf(w, "  pinned block %d: %s-%s (user move honoured exactly, never snapped)\n",
+			line := fmt.Sprintf("  pinned block %d: %s-%s (user move honoured exactly, never snapped)",
 				disp.BlockIndex, disp.Start.In(loc).Format("Mon 15:04"), disp.End.In(loc).Format("15:04"))
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		case model.DispositionStoodDown:
-			_, _ = fmt.Fprintf(w, "  stood-down block %d: %d slots (user delete; not recreated until inputs change)\n",
+			line := fmt.Sprintf("  stood-down block %d: %d slots (user delete; not recreated until inputs change)",
 				disp.BlockIndex, disp.Slots)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		default:
-			_, _ = fmt.Fprintf(w, "  %s block %d\n", disp.Kind, disp.BlockIndex)
+			line := fmt.Sprintf("  %s block %d", disp.Kind, disp.BlockIndex)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		}
 	}
 }
@@ -410,7 +418,7 @@ func predecessorLabels(outcome run.CheckOutcome, ids []string) []string {
 		} else {
 			text = id + " " + text
 		}
-		out = append(out, text)
+		out = append(out, termtext.Line(text))
 	}
 	return out
 }
@@ -428,7 +436,8 @@ func renderConsiderationOrder(w io.Writer, outcome run.CheckOutcome, currentID s
 		if d.Ordering.Position > 0 {
 			pos = fmt.Sprintf("#%d/%d", d.Ordering.Position, d.Ordering.Total)
 		}
-		_, _ = fmt.Fprintf(w, "  %s %s %s (%s, tie-break %s): placed=%d shortfall=%d reason=%q\n",
+		line := fmt.Sprintf("  %s %s %s (%s, tie-break %s): placed=%d shortfall=%d reason=%q",
 			marker, pos, graphLabel(outcome.Tasks, d.TaskID), d.Ordering.Kind, d.Ordering.TieBreak, d.Outcome.Placed, d.Outcome.Shortfall, d.Outcome.Reason)
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
 }

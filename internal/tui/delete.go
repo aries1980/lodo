@@ -13,6 +13,7 @@ import (
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 type deleteDescendant struct {
@@ -305,16 +306,16 @@ func predictBrokenReferences(data Data, sourceName, targetID string) []resolve.I
 }
 
 func brokenReferenceLines(data Data, issue resolve.Issue) []string {
-	detail := "    [" + issue.Kind + "] " + issue.Detail
+	detail := "    [" + termtext.Line(issue.Kind) + "] " + termtext.Line(issue.Detail)
 	for _, task := range data.Tasks {
 		if task.ID != "" && containsBlockID(issue.Context, task.ID) {
 			return []string{
-				fmt.Sprintf("  - %q (%s)", task.Text, task.ID),
+				fmt.Sprintf("  - %q (%s)", task.Text, termtext.Line(task.ID)),
 				detail,
 			}
 		}
 	}
-	return []string{"  - " + issue.Context, detail}
+	return []string{"  - " + termtext.Line(issue.Context), detail}
 }
 
 func countLabel(count int, singular, plural string) string {
@@ -339,9 +340,9 @@ func deleteDescendantLines(descendants []deleteDescendant) []string {
 		if descendant.Depth > 1 {
 			indent = strings.Repeat("  ", descendant.Depth-1)
 		}
-		title := descendant.Title
+		title := termtext.Line(descendant.Title)
 		if title == "" {
-			title = descendant.ID
+			title = termtext.Line(descendant.ID)
 		}
 		if title == "" {
 			title = "untitled"
@@ -379,6 +380,9 @@ func (m Model) deleteScopeLines(scope deleteScope) []string {
 		for _, issue := range scope.BrokenRefs {
 			lines = append(lines, brokenReferenceLines(m.data, issue)...)
 		}
+	}
+	for i, line := range lines {
+		lines[i] = termtext.Line(line)
 	}
 	return lines
 }

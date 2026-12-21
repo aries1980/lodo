@@ -5,9 +5,12 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 func wrapLine(s string, width int) []string {
+	s = termtext.Line(s)
 	if width <= 0 {
 		width = 80
 	}
@@ -44,6 +47,7 @@ func wrapLine(s string, width int) []string {
 }
 
 func fitWidth(s string, width int) string {
+	s = termtext.Line(s)
 	if width <= 0 {
 		width = 80
 	}
@@ -82,6 +86,10 @@ func (m Model) footerLine(segments []string) string {
 	}
 	if len(segments) == 0 {
 		return ""
+	}
+	segments = append([]string(nil), segments...)
+	for i, seg := range segments {
+		segments[i] = termtext.Line(seg)
 	}
 	const sepPlain = " · "
 	sep := m.st.dim.Render(sepPlain)
@@ -370,6 +378,9 @@ func (m Model) completeWarningLines() []string {
 	if remaining := len(m.actionDescendants) - len(shown); remaining > 0 {
 		lines = append(lines, fmt.Sprintf("  +%d more", remaining))
 	}
+	for i, line := range lines {
+		lines[i] = termtext.Line(line)
+	}
 	return lines
 }
 
@@ -428,7 +439,7 @@ func (m Model) conflictBody() string {
 	}
 	if !m.conflictMissing && m.conflictHasVersion {
 		if notes := conflictVersionNotes(m.conflictLoadedVersion, m.conflictRemoteVersion); len(notes) > 0 {
-			sb.WriteString("\n" + m.st.dim.Render("Remote details: "+strings.Join(notes, "; ")))
+			sb.WriteString("\n" + m.st.dim.Render(termtext.Line("Remote details: "+strings.Join(notes, "; "))))
 		}
 	}
 	return strings.TrimRight(sb.String(), "\n")
@@ -775,7 +786,7 @@ func (m Model) helpBody() string {
 	_, lines := m.helpContent()
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
-		out = append(out, "  "+line)
+		out = append(out, "  "+termtext.Line(line))
 	}
 	return strings.Join(out, "\n")
 }

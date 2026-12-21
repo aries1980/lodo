@@ -13,6 +13,7 @@ import (
 
 	"github.com/aries1980/lodo/internal/config"
 	"github.com/aries1980/lodo/internal/gauth"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -92,7 +93,7 @@ func printStored(opts *options, path string) error {
 		}
 		return nil
 	}
-	_, _ = fmt.Fprintln(opts.out, st.success(fmt.Sprintf("Google authorization stored in %s.", path)))
+	_, _ = fmt.Fprintln(opts.out, st.success(termtext.Line(fmt.Sprintf("Google authorization stored in %s.", path))))
 	return nil
 }
 
@@ -127,9 +128,9 @@ func raise(opts *options, noBrowser bool) func(string) error {
 					"Copy the whole address from there and paste it here on one line; the\n"+
 					"bare authorization code also works. (Google's codes expire quickly,\n"+
 					"and Ctrl-C ends the wait.)\n",
-				authURL)
+				termtext.Line(authURL))
 		case opts.verbose:
-			_, _ = fmt.Fprintf(out, "Authorize in a browser at:\n%s\nWaiting for the redirect…\n", authURL)
+			_, _ = fmt.Fprintf(out, "Authorize in a browser at:\n%s\nWaiting for the redirect…\n", termtext.Line(authURL))
 		default:
 			if err := xdgOpen(authURL); err == nil {
 				_, _ = fmt.Fprintln(out,
@@ -139,7 +140,7 @@ func raise(opts *options, noBrowser bool) func(string) error {
 					"no browser on this machine (%s). Open this URL yourself — on an SSH-tunnelled redirect\n"+
 						"the flow completes here as well — or re-run with --no-launch-browser to finish the\n"+
 						"grant on any device and paste the redirect back:\n%s\n",
-					err, authURL)
+					termtext.Line(err.Error()), termtext.Line(authURL))
 			}
 		}
 		return nil

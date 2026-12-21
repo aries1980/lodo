@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aries1980/lodo/internal/graph"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 type editorRequest struct {
@@ -98,14 +99,18 @@ func fetchBlockContent(ctx context.Context, data Data, id string) (string, bool,
 func newTaskHintLines(target string, timeMaps []string) string {
 	lines := make([]string, 0, 6)
 	if target != "" {
-		lines = append(lines, "# lodo-tui: new task in "+target)
+		lines = append(lines, "# lodo-tui: new task in "+termtext.Line(target))
 	}
 	lines = append(lines, "# lodo-tui: new task, save+quit to validate. Lines starting with '# lodo-tui:' are stripped.")
 	lines = append(lines, "# lodo-tui: properties: duration:: 30m | time-map:: <slug> | priority:: A|B|C | deadline:: YYYY-MM-DD")
 	lines = append(lines, "# lodo-tui:             order:: sequential|parallel | depends:: <block-uuid> | plan-start:: YYYY-MM-DD | plan-end:: YYYY-MM-DD | scheduled:: <timestamp>")
 	maps := "(none configured)"
 	if len(timeMaps) > 0 {
-		maps = strings.Join(timeMaps, ", ")
+		escaped := make([]string, len(timeMaps))
+		for i, slug := range timeMaps {
+			escaped[i] = termtext.Line(slug)
+		}
+		maps = strings.Join(escaped, ", ")
 	}
 	lines = append(lines, "# lodo-tui: time maps: "+maps)
 	return strings.Join(lines, "\n") + "\n"

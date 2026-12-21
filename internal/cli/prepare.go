@@ -12,6 +12,7 @@ import (
 	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/store"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -120,7 +121,7 @@ func prepare(ctx context.Context, opts *options, ov configOverrides, yes bool, n
 
 	th, warn := resolveTheme(cfg, opts.config)
 	if warn != "" {
-		_, _ = fmt.Fprintln(errWriter(opts), warn)
+		_, _ = fmt.Fprintln(errWriter(opts), termtext.Line(warn))
 	}
 	c.theme = th
 	c.style = newStyler(opts.out, opts.disableColors, th)

@@ -17,6 +17,7 @@ import (
 	"github.com/aries1980/lodo/internal/planner"
 	"github.com/aries1980/lodo/internal/reconcile"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 // loadConfig loads config and credentials and applies the per-run overrides to
@@ -234,7 +235,7 @@ func graphLabel(tasks []model.Task, id string) string {
 	text := labelFor(textByTasks(tasks), id)
 	for _, tk := range tasks {
 		if tk.ID == id && tk.Graph != "" {
-			return "[" + tk.Graph + "] " + text
+			return "[" + termtext.Line(tk.Graph) + "] " + text
 		}
 	}
 	return text
@@ -246,7 +247,8 @@ func renderCheckText(w io.Writer, outcome run.CheckOutcome, verbose bool, st sty
 	} else {
 		_, _ = fmt.Fprintln(w, st.warning(fmt.Sprintf("Graph: %d issues", len(outcome.Issues))))
 		for _, issue := range outcome.Issues {
-			_, _ = fmt.Fprintf(w, "  [%s] %s: %s\n", issue.Kind, issue.Context, issue.Detail)
+			line := fmt.Sprintf("  [%s] %s: %s", issue.Kind, issue.Context, issue.Detail)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		}
 	}
 
@@ -261,7 +263,7 @@ func renderCheckText(w io.Writer, outcome run.CheckOutcome, verbose bool, st sty
 			if len(r.BlockedBy) > 0 {
 				line += fmt.Sprintf(" (blocked by %s)", strings.Join(blockedTaskLabels(outcome.Tasks, r.BlockedBy), ", "))
 			}
-			_, _ = fmt.Fprintln(w, st.warning(line))
+			_, _ = fmt.Fprintln(w, st.warning(termtext.Line(line)))
 		}
 	}
 
@@ -270,8 +272,9 @@ func renderCheckText(w io.Writer, outcome run.CheckOutcome, verbose bool, st sty
 	} else {
 		_, _ = fmt.Fprintln(w, st.warning(fmt.Sprintf("Stood-down: %d Block(s) the user deleted, not recreated until inputs change:", len(outcome.StoodDown))))
 		for _, d := range outcome.StoodDown {
-			_, _ = fmt.Fprintf(w, "  %s block %d (%d slots)\n",
+			line := fmt.Sprintf("  %s block %d (%d slots)",
 				taskLabel(outcome.Tasks, d.TaskID), d.BlockIndex, d.Slots)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		}
 	}
 
@@ -282,16 +285,17 @@ func renderCheckText(w io.Writer, outcome run.CheckOutcome, verbose bool, st sty
 		byText := textByTasks(outcome.Tasks)
 		for _, o := range outcome.Orphans {
 			label := orphanLabel(byText, o)
-			_, _ = fmt.Fprintln(w, st.danger(fmt.Sprintf("  %s — %s (block %d)", o.EventID, label, o.Block)))
+			_, _ = fmt.Fprintln(w, st.danger(termtext.Line(fmt.Sprintf("  %s — %s (block %d)", o.EventID, label, o.Block))))
 		}
 	}
 
 	if verbose {
 		_, _ = fmt.Fprintln(w, st.bold("Explanations:"))
 		for _, e := range outcome.Schedule.Explanations {
-			_, _ = fmt.Fprintf(w, "  %s block %d at %s (%d slots), %s\n",
+			line := fmt.Sprintf("  %s block %d at %s (%d slots), %s",
 				taskLabel(outcome.Tasks, e.TaskID), e.BlockIndex,
 				e.Start.Format("Mon 15:04"), e.Slots, e.Kind)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		}
 		renderDecisionSummaries(w, outcome.Schedule.Decisions, func(id string) string {
 			return taskLabel(outcome.Tasks, id)
@@ -326,14 +330,14 @@ func renderForecastText(w io.Writer, cfg config.Config, scheduled run.Scheduled,
 
 	loc := schedulingLocation(cfg)
 	start := now.In(loc)
-	_, _ = fmt.Fprintln(w, st.header(fmt.Sprintf(
+	_, _ = fmt.Fprintln(w, st.header(termtext.Line(fmt.Sprintf(
 		"Schedule that would be written to calendar %q — %s through %s, %s granularity, %s:",
 		cfg.Calendar.ID,
 		start.Format("Mon 02 Jan 2006"),
 		start.AddDate(0, 0, cfg.Scheduling.WindowDays-1).Format("Mon 02 Jan 2006"),
 		durationMinutes(granularity, 1),
 		loc,
-	)))
+	))))
 	printBusyText(w, scheduled.Busy, st)
 
 	// The known forecast hole, said plainly: Lodo's own events are not in
@@ -347,7 +351,7 @@ func renderForecastText(w io.Writer, cfg config.Config, scheduled run.Scheduled,
 			if summary == "" {
 				summary = "(no title)"
 			}
-			_, _ = fmt.Fprintf(w, "  %s — %s\n", e.ID, summary)
+			_, _ = fmt.Fprintln(w, termtext.Line(fmt.Sprintf("  %s — %s", e.ID, summary)))
 		}
 	}
 
@@ -417,7 +421,7 @@ func renderForecastText(w io.Writer, cfg config.Config, scheduled run.Scheduled,
 			if len(r.BlockedBy) > 0 {
 				line += fmt.Sprintf(" (blocked by %s)", strings.Join(blockedTaskLabels(scheduled.Tasks, r.BlockedBy), ", "))
 			}
-			_, _ = fmt.Fprintln(w, st.warning(line))
+			_, _ = fmt.Fprintln(w, st.warning(termtext.Line(line)))
 		}
 	}
 
@@ -439,7 +443,7 @@ func renderForecastText(w io.Writer, cfg config.Config, scheduled run.Scheduled,
 				line += fmt.Sprintf(" — from the free run starting %s (%d slots)",
 					e.RunStart.In(loc).Format("Mon 15:04"), e.RunSlots)
 			}
-			_, _ = fmt.Fprintln(w, st.dim(line))
+			_, _ = fmt.Fprintln(w, st.dim(termtext.Line(line)))
 		}
 		renderDecisionSummaries(w, scheduled.Schedule.Decisions, func(id string) string {
 			return taskLabel(scheduled.Tasks, id)
@@ -477,7 +481,8 @@ func renderSuggestionText(w io.Writer, tasks []model.Task, suggestions []planner
 		if s.Tier != "" {
 			tier = fmt.Sprintf(" [%s]", s.Tier)
 		}
-		_, _ = fmt.Fprintf(w, "  Suggestion: %s%s — %s (%s, %s)\n", name, tier, s.Change, s.Reason, s.Impact)
+		line := fmt.Sprintf("  Suggestion: %s%s — %s (%s, %s)", name, tier, s.Change, s.Reason, s.Impact)
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
 	_, _ = fmt.Fprintln(w, st.dim("Suggestions are advisory only; Lodo never applies them automatically."))
 }
@@ -513,9 +518,10 @@ func renderDecisionSummaries(w io.Writer, decisions []planner.TaskDecision, labe
 		if len(d.Outcome.BlockedBy) > 0 {
 			line += " (blocked by " + strings.Join(d.Outcome.BlockedBy, ", ") + ")"
 		}
-		_, _ = fmt.Fprintln(w, st.dim(line))
+		_, _ = fmt.Fprintln(w, st.dim(termtext.Line(line)))
 		if d.Ordering.TieBreakDetail != "" {
-			_, _ = fmt.Fprintf(w, "    tie-break: %s\n", d.Ordering.TieBreakDetail)
+			line := fmt.Sprintf("    tie-break: %s", d.Ordering.TieBreakDetail)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/aries1980/lodo/internal/config"
 	"github.com/aries1980/lodo/internal/keep/personal"
 	"github.com/aries1980/lodo/internal/parse"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -97,7 +98,7 @@ func promptOAuthToken(opts *options, source, email string) string {
 		out = errWriter(opts)
 	}
 	st := newStyler(out, opts.disableColors, theme.For(theme.Concrete))
-	_, _ = fmt.Fprintln(out, st.success(fmt.Sprintf("Authorize Google Keep for source %q.", source)))
+	_, _ = fmt.Fprintln(out, st.success(termtext.Line(fmt.Sprintf("Authorize Google Keep for source %q.", source))))
 	_, _ = fmt.Fprintf(out, `
 1. Open https://accounts.google.com/EmbeddedSetup and sign in as %s.
    The page may spin forever afterwards; that is expected. If this
@@ -105,7 +106,7 @@ func promptOAuthToken(opts *options, source, email string) string {
 2. Open DevTools (F12) -> Application -> Cookies -> https://accounts.google.com
 3. Copy the oauth_token value (the whole cookie line works too).
 
-`, email)
+`, termtext.Line(email))
 	_, _ = fmt.Fprint(out, "Paste oauth_token: ")
 	line, err := bufio.NewReader(stdin()).ReadString('\n')
 	if err != nil && err != io.EOF {
@@ -139,6 +140,6 @@ func printKeepStored(opts *options, path, source, email string) error {
 		return printJSON(opts.out, authView(path))
 	}
 	st := newStyler(opts.out, opts.disableColors, theme.For(theme.Concrete))
-	_, _ = fmt.Fprintln(opts.out, st.success(fmt.Sprintf("Keep master token for %s (%s) stored in %s.", source, email, path)))
+	_, _ = fmt.Fprintln(opts.out, st.success(termtext.Line(fmt.Sprintf("Keep master token for %s (%s) stored in %s.", source, email, path))))
 	return nil
 }

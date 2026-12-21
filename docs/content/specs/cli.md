@@ -111,7 +111,11 @@ to stderr, so `--json` stdout stays pipeable.
   `Summary:` footer per command. `ui.theme` set to a shipped scheme
   (e.g. `monokai`) or a custom theme file enables colors; colors stay off with `--disable-colors`,
   `NO_COLOR`, `TERM=dumb`, or a non-TTY. Errors print as
-  `error: <what> — <fix>` (red under a color theme). See [themes](./themes.md).
+  `error: <what> — <fix>` (red under a color theme). Control characters in
+  backend-supplied text are escaped visibly (for example `\x1b`, `\n`, `\r`,
+  `\t`) before styling and tabwriter alignment, keeping each value on its
+  output line; authored Markdown, Unicode, and stored/JSON values are
+  unchanged. See [themes](./themes.md).
 - CI/cron (`--log-format=json` or `LODO_LOG_FORMAT=json`): stderr is
   JSONL, one object per line, with `timestamp` (RFC3339Nano UTC), `level`,
   `message`, plus `service: lodo`, `command`, `event`

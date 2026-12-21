@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 type pickerState struct {
@@ -151,6 +153,7 @@ func (p *pickerState) gotoBottom() {
 }
 
 func (p *pickerState) appendQuery(text string) {
+	text = termtext.Line(text)
 	if text == "" {
 		return
 	}
@@ -198,6 +201,10 @@ func (p pickerState) selectedValue() (string, bool) {
 		return "", false
 	}
 	return entry.value, true
+}
+
+func (p pickerState) newPageName() string {
+	return termtext.Line(strings.TrimSpace(p.query))
 }
 
 func (m Model) pickerBaseLines() int {

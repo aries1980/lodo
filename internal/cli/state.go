@@ -14,6 +14,7 @@ import (
 	"github.com/aries1980/lodo/internal/calendar"
 	"github.com/aries1980/lodo/internal/i18n"
 	"github.com/aries1980/lodo/internal/store"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 	"github.com/aries1980/lodo/internal/wire"
 )
@@ -266,10 +267,10 @@ func verifyStatus(sum store.StateSummary, resolvedID string) string {
 }
 
 func confirmBindState(sum store.StateSummary, resolvedID string, errW io.Writer, st styler) bool {
-	_, _ = fmt.Fprint(errW,
-		st.bold(fmt.Sprintf("State %s has %d disposition(s), %d snapshot(s), %d run(s) and 0 bindings to verify against %q.\n",
-			sum.Path, sum.Dispositions, sum.Snapshots, sum.Runs, resolvedID))+
-			fmt.Sprintf("Bind this state file to %q? [y/N] ", resolvedID))
+	line := fmt.Sprintf("State %s has %d disposition(s), %d snapshot(s), %d run(s) and 0 bindings to verify against %q.",
+		sum.Path, sum.Dispositions, sum.Snapshots, sum.Runs, resolvedID)
+	prompt := fmt.Sprintf("Bind this state file to %q? [y/N] ", resolvedID)
+	_, _ = fmt.Fprint(errW, st.bold(termtext.Line(line))+"\n"+termtext.Line(prompt))
 	line, err := bufio.NewReader(stdin()).ReadString('\n')
 	if err != nil && len(line) == 0 {
 		return false
@@ -315,25 +316,28 @@ func stateView(sum store.StateSummary, configuredID, resolvedID, status string, 
 
 func renderStateText(w io.Writer, v wire.State, st styler) {
 	_, _ = fmt.Fprintln(w, st.header("State:"))
-	_, _ = fmt.Fprintf(w, "  path: %s\n", v.Path)
+	_, _ = fmt.Fprintln(w, termtext.Line(fmt.Sprintf("  path: %s", v.Path)))
 	bound := v.WriteCalendarID
 	if bound == "" {
 		bound = "(unbound)"
 	}
-	_, _ = fmt.Fprintf(w, "  bound_calendar: %s\n", bound)
+	_, _ = fmt.Fprintln(w, termtext.Line(fmt.Sprintf("  bound_calendar: %s", bound)))
 	if v.ResolvedID != "" {
-		_, _ = fmt.Fprintf(w, "  target_calendar: %s (config %q)\n", v.ResolvedID, v.ConfiguredID)
+		line := fmt.Sprintf("  target_calendar: %s (config %q)", v.ResolvedID, v.ConfiguredID)
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
-	_, _ = fmt.Fprintf(w, "  status: %s\n", v.Status)
+	_, _ = fmt.Fprintln(w, termtext.Line(fmt.Sprintf("  status: %s", v.Status)))
 	_, _ = fmt.Fprintf(w, "  rows: %d binding(s), %d disposition(s), %d snapshot(s), %d pending_delete(s), %d run(s)\n",
 		v.Bindings, v.Dispositions, v.Snapshots, v.PendingDeletes, v.Runs)
 	if v.LastRunAt != nil {
-		_, _ = fmt.Fprintf(w, "  last_run: %s %s (%s)\n", v.LastRunCommand, v.LastRunCalendar, v.LastRunAt.Format("2006-01-02 15:04:05Z07:00"))
+		line := fmt.Sprintf("  last_run: %s %s (%s)", v.LastRunCommand, v.LastRunCalendar, v.LastRunAt.Format("2006-01-02 15:04:05Z07:00"))
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
 	if len(v.VerifiedBindings) > 0 {
 		_, _ = fmt.Fprintln(w, st.bold("  verified_bindings:"))
 		for _, c := range v.VerifiedBindings {
-			_, _ = fmt.Fprintf(w, "    %s block %d (%s): %s\n", c.TaskID, c.BlockIndex, c.EventID, c.Status)
+			line := fmt.Sprintf("    %s block %d (%s): %s", c.TaskID, c.BlockIndex, c.EventID, c.Status)
+			_, _ = fmt.Fprintln(w, termtext.Line(line))
 		}
 	}
 }

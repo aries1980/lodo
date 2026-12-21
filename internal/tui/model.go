@@ -14,6 +14,7 @@ import (
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/resolve"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -285,11 +286,15 @@ func footerFor(id string, data *Data) string {
 		sb.WriteString("duration: " + formatDuration(t.Duration) + "\n")
 		maps := "(global default)"
 		if len(t.TimeMaps) > 0 {
-			maps = strings.Join(t.TimeMaps, ", ")
+			parts := make([]string, len(t.TimeMaps))
+			for i, slug := range t.TimeMaps {
+				parts[i] = termtext.Line(slug)
+			}
+			maps = strings.Join(parts, ", ")
 		}
 		sb.WriteString("time-map: " + maps + "\n")
 		if t.Priority != "" {
-			sb.WriteString("priority: " + string(t.Priority) + "\n")
+			sb.WriteString("priority: " + termtext.Line(string(t.Priority)) + "\n")
 		}
 		if t.Deadline != nil {
 			sb.WriteString("deadline: " + t.Deadline.String() + "\n")
@@ -297,7 +302,9 @@ func footerFor(id string, data *Data) string {
 		if p, ok := data.Provenance[id]; ok {
 			for _, pp := range p.Properties {
 				if pp.Inherited {
-					fmt.Fprintf(&sb, "%s: %s (inherited %s %s)\n", pp.Property, pp.Value, pp.Source, pp.SourceID)
+					fmt.Fprintf(&sb, "%s: %s (inherited %s %s)\n",
+						termtext.Line(pp.Property), termtext.Line(pp.Value),
+						termtext.Line(pp.Source), termtext.Line(pp.SourceID))
 				}
 			}
 		}
@@ -438,7 +445,7 @@ func issuesText(issues []resolve.Issue, st styles) string {
 	sb.WriteString(st.err.Render(fmt.Sprintf("%d problem(s) — save blocked:", len(issues))))
 	sb.WriteByte('\n')
 	for _, is := range issues {
-		fmt.Fprintf(&sb, "  [%s] %s: %s\n", is.Kind, is.Context, is.Detail)
+		fmt.Fprintf(&sb, "  [%s] %s: %s\n", termtext.Line(is.Kind), termtext.Line(is.Context), termtext.Line(is.Detail))
 	}
 	sb.WriteString(st.dim.Render(validationHints(issues)))
 	return sb.String()

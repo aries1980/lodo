@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/aries1980/lodo/internal/model"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 type sortMode int
@@ -173,6 +174,7 @@ func (m Model) taskVisible(id string) bool {
 }
 
 func (m *Model) appendListFilter(text string) {
+	text = termtext.Line(text)
 	if text == "" {
 		return
 	}

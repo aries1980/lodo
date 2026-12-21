@@ -8,6 +8,7 @@ import (
 	"github.com/aries1980/lodo/internal/calendar"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 // busySourcesLine renders the audit line every calendar-reading command
@@ -26,7 +27,7 @@ func busySourcesLine(r calendar.BusyReport) string {
 		}
 		parts = append(parts, fmt.Sprintf("%s %s", s.CalendarID, s.Status))
 	}
-	return "busy sources: " + strings.Join(parts, ", ")
+	return termtext.Line("busy sources: " + strings.Join(parts, ", "))
 }
 
 // printBusyText prints the busy sources line plus one warning line per
@@ -40,7 +41,7 @@ func printBusyText(w io.Writer, r calendar.BusyReport, st styler) {
 		_, _ = fmt.Fprintln(w, st.dim(line))
 	}
 	for _, warn := range r.Warnings {
-		_, _ = fmt.Fprintln(w, st.warning("warning: "+warn))
+		_, _ = fmt.Fprintln(w, st.warning(termtext.Line("warning: "+warn)))
 	}
 }
 
@@ -59,7 +60,8 @@ func printConflictsText(w io.Writer, tasks []model.Task, conflicts []run.Conflic
 			}
 			label = fmt.Sprintf("%s block %d (%s)", name, c.BlockIndex, c.EventID)
 		}
-		_, _ = fmt.Fprintln(w, st.warning("warning: Managed Block "+label+" now overlaps shared busy time (no moves, no stand-downs; re-placement happens only in schedule)"))
+		line := "warning: Managed Block " + label + " now overlaps shared busy time (no moves, no stand-downs; re-placement happens only in schedule)"
+		_, _ = fmt.Fprintln(w, st.warning(termtext.Line(line)))
 	}
 }
 

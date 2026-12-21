@@ -8,6 +8,7 @@ import (
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/planner"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/wire"
 )
 
@@ -55,9 +56,9 @@ func textByTasks(tasks []model.Task) map[string]string {
 // labelFor prefers mapped text, falling back to the id.
 func labelFor(byText map[string]string, id string) string {
 	if text, ok := byText[id]; ok && text != "" {
-		return text
+		return termtext.Line(text)
 	}
-	return id
+	return termtext.Line(id)
 }
 
 // blockerLabels maps dependency IDs to display text.
@@ -76,17 +77,18 @@ func graphByTasks(tasks []model.Task) map[string]string {
 func renderSQLiteVacuumText(w io.Writer, view wire.SQLiteVacuum, st styler) {
 	_, _ = fmt.Fprintln(w, st.header("SQLite task databases:"))
 	for _, r := range view.Results {
-		_, _ = fmt.Fprintf(w, "  %s (%s): before %d bytes, after %d bytes\n", r.Name, r.Path, r.BeforeBytes, r.AfterBytes)
+		line := fmt.Sprintf("  %s (%s): before %d bytes, after %d bytes", r.Name, r.Path, r.BeforeBytes, r.AfterBytes)
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
 }
 
 // orphanLabel renders one orphan's task reference for text output.
 func orphanLabel(byText map[string]string, o run.Orphan) string {
 	if text, ok := byText[o.TaskID]; ok && text != "" {
-		return text
+		return termtext.Line(text)
 	}
 	if o.TaskID == "" {
 		return "(unreadable pointer)"
 	}
-	return o.TaskID
+	return termtext.Line(o.TaskID)
 }

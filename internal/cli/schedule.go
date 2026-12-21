@@ -10,6 +10,7 @@ import (
 	"github.com/aries1980/lodo/internal/config"
 	"github.com/aries1980/lodo/internal/model"
 	"github.com/aries1980/lodo/internal/run"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 // runSchedule implements lodo schedule: reconcile first, compute, write the
@@ -84,14 +85,17 @@ func renderScheduleText(w interface {
 		for _, wr := range outcome.Writes {
 			switch wr.Op {
 			case "insert":
-				_, _ = fmt.Fprintln(w, st.success(fmt.Sprintf("  + %s  %s block %d (%s)",
-					wr.EventID, taskLabel(outcome.Tasks, wr.TaskID), wr.BlockIndex, wr.Summary)))
+				line := fmt.Sprintf("  + %s  %s block %d (%s)",
+					wr.EventID, taskLabel(outcome.Tasks, wr.TaskID), wr.BlockIndex, wr.Summary)
+				_, _ = fmt.Fprintln(w, st.success(termtext.Line(line)))
 			case "patch":
-				_, _ = fmt.Fprintln(w, st.warning(fmt.Sprintf("  ~ %s  %s block %d → %s",
+				line := fmt.Sprintf("  ~ %s  %s block %d → %s",
 					wr.EventID, taskLabel(outcome.Tasks, wr.TaskID), wr.BlockIndex,
-					wr.Start.Format("Mon 15:04"))))
+					wr.Start.Format("Mon 15:04"))
+				_, _ = fmt.Fprintln(w, st.warning(termtext.Line(line)))
 			case "delete":
-				_, _ = fmt.Fprintln(w, st.danger(fmt.Sprintf("  - %s", wr.EventID)))
+				line := fmt.Sprintf("  - %s", wr.EventID)
+				_, _ = fmt.Fprintln(w, st.danger(termtext.Line(line)))
 			}
 		}
 	}
@@ -100,7 +104,8 @@ func renderScheduleText(w interface {
 		byText := textByTasks(outcome.Tasks)
 		for _, o := range outcome.Orphans {
 			label := orphanLabel(byText, o)
-			_, _ = fmt.Fprintln(w, st.danger(fmt.Sprintf("  %s — %s (block %d)", o.EventID, label, o.Block)))
+			line := fmt.Sprintf("  %s — %s (block %d)", o.EventID, label, o.Block)
+			_, _ = fmt.Fprintln(w, st.danger(termtext.Line(line)))
 		}
 	}
 	if verbose {
@@ -114,8 +119,9 @@ func renderScheduleText(w interface {
 				return cmp.Or(cmp.Compare(a.TaskID, b.TaskID), cmp.Compare(a.BlockIndex, b.BlockIndex))
 			})
 			for _, d := range ordered {
-				_, _ = fmt.Fprintf(w, "  %s block %d: %s\n",
+				line := fmt.Sprintf("  %s block %d: %s",
 					taskLabel(outcome.Tasks, d.TaskID), d.BlockIndex, d.Kind)
+				_, _ = fmt.Fprintln(w, termtext.Line(line))
 			}
 		}
 	}

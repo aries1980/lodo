@@ -20,6 +20,7 @@ import (
 	"github.com/aries1980/lodo/internal/logseq"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/sqlite"
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -117,7 +118,7 @@ func makeLogseqProbeNotify(opts *options, command string, th theme.Theme) func(l
 	st := newStyler(errWriter(opts), opts.disableColors, th)
 	return func(a logseqProbeAttempt) {
 		msg := logseqProbeRetryMessage(a)
-		_, _ = fmt.Fprintln(errWriter(opts), st.warning(msg))
+		_, _ = fmt.Fprintln(errWriter(opts), st.warning(termtext.Line(msg)))
 		attrs := map[string]any{
 			"endpoint":        displayLogseqEndpoint(a.Source),
 			"attempt":         a.Attempt,

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/aries1980/lodo/internal/termtext"
 	"github.com/aries1980/lodo/internal/theme"
 )
 
@@ -34,6 +35,7 @@ func highlightInline(s string, st styles) string {
 }
 
 func Highlight(content string, th theme.Theme) string {
+	content = termtext.Multiline(content)
 	st := stylesFor(th)
 	var b strings.Builder
 	for line := range strings.SplitSeq(content, "\n") {

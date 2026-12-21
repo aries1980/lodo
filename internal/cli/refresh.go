@@ -7,6 +7,7 @@ import (
 
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/store"
+	"github.com/aries1980/lodo/internal/termtext"
 )
 
 // runRefresh implements lodo refresh: pull-only, reconcile plus store
@@ -66,10 +67,12 @@ func renderRefreshText(w interface {
 		return a.Compare(b.BindingKey)
 	})
 	for _, b := range adopted {
-		_, _ = fmt.Fprintf(w, "  adopted %s → %s block %d\n", b.EventID, b.TaskID, b.BlockIndex)
+		line := fmt.Sprintf("  adopted %s → %s block %d", b.EventID, b.TaskID, b.BlockIndex)
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
 	for _, d := range outcome.Captured {
-		_, _ = fmt.Fprintf(w, "  %s block %d: %s\n", d.TaskID, d.BlockIndex, d.Kind)
+		line := fmt.Sprintf("  %s block %d: %s", d.TaskID, d.BlockIndex, d.Kind)
+		_, _ = fmt.Fprintln(w, termtext.Line(line))
 	}
 	_, _ = fmt.Fprintln(w, st.success(fmt.Sprintf("Summary: %d adopted, %d captured, %d conflict(s)",
 		len(outcome.Adopted), len(outcome.Captured), len(outcome.Conflicts))))
