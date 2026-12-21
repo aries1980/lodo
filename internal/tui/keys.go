@@ -12,6 +12,7 @@ func (m *Model) openHelp() {
 
 func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.resizeOverlays()
+	m.syncViewportHeight()
 	key := msg.String()
 	if m.helpOpen {
 		if key == "ctrl+c" {

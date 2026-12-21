@@ -47,23 +47,37 @@ always keeping Task, Page, and Duration. An empty list shows an empty state,
 and the selected row stays visible in concrete themes via reverse video.
 
 The rows are the `forecast`/`check` Task set in outline order by default; graph
-issues are counted, not listed (see `lodo check`). Keys: `enter` opens the view,
-`e` edits the full block, `c` completes the selected Task after confirmation,
-`d` deletes it after confirmation, `n` adds a new Task, `r` reloads from the
-backends,
-`/` starts an incremental case-insensitive filter over Task text, page, and
-graph (`esc` clears it; the header shows `x of y`), `s` cycles sort modes
-(`outline`, `deadline`, `priority`, `duration`, `page`) with a stable outline
-tie-break and keeps the cursor on the same Task ID, `?` toggles a help overlay
-listing keys for the current state, and `q` quits. Filter and sort compose;
-hidden Tasks are not actionable, so `enter`, `e`, `c`, `d`, and `n` act on the
-visible selection.
+issues are counted, not listed (see `lodo check`). The list header shows the
+title, the filtered count when a filter is active, the active query (`/…`), the
+sort label, and the issue shortcut (`i N issues`) when issues exist. Segments
+are measured with `lipgloss.Width`; the issue shortcut and active query are
+reserved before spacing or padding the header, narrow terminals use compact
+labels (`2/18`, `by pri`), and secondary metadata is dropped before the query
+is hidden. The title and active keys are emphasised while sort labels and
+counts are dim; durations are right-aligned; horizontal cell padding is reduced
+before the Task column shrinks below its readable minimum; and the table header's
+bottom border is the only rule. Concrete themes remain plain text with reverse
+video for the selected row.
 
-Footer hints reflect the active screen's keys and are width-aware: segments
-are shortened or dropped rather than overflowing the terminal. Transient
-success feedback (such as `saved.`, `reloaded.`, or the new-task destination
-confirmation) clears on the next navigation or action; error and conflict
-statuses remain visible until resolved or dismissed.
+Keys: `enter` opens the view, `e` edits the full block, `c` completes the
+selected Task after confirmation, `d` deletes it after confirmation, `n` adds
+a new Task, `r` reloads from the backends, `/` starts an incremental
+case-insensitive filter over Task text, page, and graph (`esc` clears it; the
+header shows `x of y` and the applied query), `s` cycles sort modes (`outline`,
+`deadline`, `priority`, `duration`, `page`) with a stable outline tie-break and
+keeps the cursor on the same Task ID, `?` toggles a help overlay listing keys
+for the current state, and `q` quits. Filter and sort compose; hidden Tasks are
+not actionable, so `enter`, `e`, `c`, `d`, and `n` act on the visible selection.
+
+Footer hints and contextual help are derived from the same available actions
+for each state. Common reversible actions come first (`enter` view, `n` new,
+`/` filter, `e` edit, `s` sort, `r` reload), followed by secondary and
+destructive actions; all available actions remain in `?`. Hints are
+width-aware: rendered segments are measured with `lipgloss.Width` and shortened
+or omitted rather than overflowing the terminal. Transient success feedback
+(such as `saved.`, `reloaded.`, or the new-task destination confirmation)
+clears on the next navigation or action; error and conflict statuses remain
+visible until resolved or dismissed.
 
 ## Reload (`r`)
 
@@ -283,13 +297,20 @@ without forcing a re-edit.
 
 ## Help (`?`)
 
-`?` toggles a scrollable help overlay listing the keys for the current state
-(list, view, pickers, confirmation screens, and validation/editor/save/conflict
-failure screens, including partial-save repair and uncertain-save
-reload/inspection screens). On short terminals `up/down/j/k`, `pgup/pgdn`, and
+`?` toggles a scrollable help overlay listing every action available in the
+current state (list, view, pickers, confirmation screens, and
+validation/editor/save/conflict failure screens, including partial-save repair
+and uncertain-save reload/inspection screens), derived from the same action set
+as the footer hints. On short terminals `up/down/j/k`, `pgup/pgdn`, and
 `home/end/g/G` scroll the overlay; `?`, `esc`, or any other key dismisses it
 (or `ctrl+c` to quit). Conflict and help views are clipped to the terminal
 height and wrap to its width.
+
+Confirmations name the action verb, source and consequences, and wrap long Task
+titles and destination metadata across lines (using terminal cell widths and
+whole graphemes) instead of hiding them behind an ellipsis. Failure and
+destructive confirmation views reserve the error colour; ordinary list rows,
+titles, counts, and sort labels stay quiet.
 
 ## What the TUI never does
 

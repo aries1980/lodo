@@ -33,6 +33,21 @@ func (s sortMode) String() string {
 	}
 }
 
+func (s sortMode) short() string {
+	switch s {
+	case sortDeadline:
+		return "deadline"
+	case sortPriority:
+		return "pri"
+	case sortDuration:
+		return "dur"
+	case sortPage:
+		return "page"
+	default:
+		return "outline"
+	}
+}
+
 func (s sortMode) next() sortMode {
 	switch s {
 	case sortOutline:

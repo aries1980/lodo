@@ -80,7 +80,7 @@ func TestListFilterMatchesTextPageAndGraph(t *testing.T) {
 				t.Fatalf("visible IDs = %s, want %s", got, strings.Join(tt.ids, ","))
 			}
 			view := m.View().Content
-			if !strings.Contains(view, tt.count) || !strings.Contains(view, "filter: "+tt.query) {
+			if !strings.Contains(view, tt.count) || !strings.Contains(view, "/"+tt.query) {
 				t.Fatalf("filtered header missing count/query:\n%s", view)
 			}
 			next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})

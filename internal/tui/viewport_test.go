@@ -23,6 +23,32 @@ func assertViewFits(t *testing.T, view string, width, height int) {
 	}
 }
 
+func TestPrimaryViewsFitAtMockupTerminalSizes(t *testing.T) {
+	for _, size := range []struct {
+		width, height int
+	}{
+		{80, 24},
+		{40, 10},
+	} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			data := listTestData()
+			m := modelForTest(context.Background(), data, nil)
+			next, _ := m.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
+			m = next.(Model)
+			assertViewFits(t, m.View().Content, size.width, size.height)
+
+			next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			view := next.(Model)
+			assertViewFits(t, view.View().Content, size.width, size.height)
+
+			next, _ = view.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+			m = next.(Model)
+			next, _ = m.Update(runeKey('?'))
+			assertViewFits(t, next.(Model).View().Content, size.width, size.height)
+		})
+	}
+}
+
 func TestConflictViewClipsLongDraftAndScrolls(t *testing.T) {
 	data := editOriginTestData()
 	m := modelForTest(context.Background(), data, nil)

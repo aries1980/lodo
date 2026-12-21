@@ -232,7 +232,7 @@ func TestTUIListFilterPasteStaysOneLine(t *testing.T) {
 			t.Fatalf("pasted newline added a filter row:\n%s", view)
 		}
 	}
-	if !strings.Contains(view, `filter: Alpha\nInjected\x1b[2J`) {
+	if !strings.Contains(view, `/Alpha\nInjected\x1b[2J`) {
 		t.Fatalf("filter header missing escaped paste:\n%s", view)
 	}
 }

@@ -137,6 +137,7 @@ func TestResolvedPropertiesStayInStickyViewFooter(t *testing.T) {
 	m = next.(Model)
 
 	view := m.View().Content
+	assertViewFits(t, view, 80, 10)
 	for _, want := range []string{
 		"-- resolved --",
 		"duration: 45m",
@@ -158,11 +159,7 @@ func TestResolvedPropertiesStayInStickyViewFooter(t *testing.T) {
 	if !strings.Contains(view, "-- resolved --") || !strings.Contains(view, "deadline: 2026-12-31") {
 		t.Fatalf("resolved footer scrolled away:\n%s", view)
 	}
-	for _, line := range strings.Split(view, "\n") {
-		if w := lipgloss.Width(line); w > 80 {
-			t.Fatalf("view line width %d > 80: %q", w, line)
-		}
-	}
+	assertViewFits(t, view, 80, 10)
 }
 
 func TestFooterForShowsInheritedProvenanceLines(t *testing.T) {
@@ -207,8 +204,8 @@ func TestListShowsGraphIssueCountOnlyWhenPresent(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 20})
 	m = next.(Model)
 	view := m.View().Content
-	if !strings.Contains(view, "graph issues: 2 (see lodo") {
-		t.Fatalf("list missing graph issue count:\n%s", view)
+	if !strings.Contains(view, "i 2 issues") {
+		t.Fatalf("list missing graph issue shortcut count:\n%s", view)
 	}
 	if strings.Contains(view, resolve.IssueUnknownTimeMap) || strings.Contains(view, resolve.IssueUnknownProperty) {
 		t.Fatalf("list must count issues, not list them:\n%s", view)

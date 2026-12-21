@@ -529,7 +529,7 @@ func TestHelpAndFooterListCompleteAndDeleteKeys(t *testing.T) {
 	m = modelForTest(context.Background(), listTestData(), nil)
 	footer := strings.Split(m.View().Content, "\n")
 	last := footer[len(footer)-1]
-	for _, want := range []string{"c: complete", "d: delete", "?: help", "q: quit"} {
+	for _, want := range []string{"enter: view", "n: new", "e: edit", "/: filter", "s: sort", "r: reload", "q: quit", "?: help"} {
 		if !strings.Contains(last, want) {
 			t.Fatalf("list footer missing %q: %q", want, last)
 		}

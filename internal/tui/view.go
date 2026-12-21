@@ -19,31 +19,91 @@ func wrapLine(s string, width int) []string {
 	}
 	indent := s[:len(s)-len(strings.TrimLeft(s, " \t"))]
 	body := strings.TrimLeft(s, " \t")
+	if lipgloss.Width(indent) >= width {
+		indent = ""
+	}
+	avail := width - lipgloss.Width(indent)
+	if avail < 1 {
+		avail = width
+		indent = ""
+	}
 	words := strings.Fields(body)
 	if len(words) == 0 {
-		return []string{fitWidth(s, width)}
+		return splitWidth(s, width)
 	}
 	lines := make([]string, 0, len(words)/4+1)
-	current := indent
-	for _, word := range words {
-		candidate := current
-		if current != indent {
-			candidate += " "
+	current := ""
+	flush := func() {
+		if current != "" {
+			lines = append(lines, indent+current)
+			current = ""
 		}
-		candidate += word
-		if lipgloss.Width(candidate) <= width {
-			current = candidate
+	}
+	for _, word := range words {
+		if lipgloss.Width(word) > avail {
+			flush()
+			chunks := splitWidth(word, avail)
+			for i, chunk := range chunks {
+				if i < len(chunks)-1 {
+					lines = append(lines, indent+chunk)
+				} else {
+					current = chunk
+				}
+			}
 			continue
 		}
-		if current != indent {
-			lines = append(lines, current)
+		if current == "" {
+			current = word
+			continue
 		}
-		current = indent + fitWidth(word, width-lipgloss.Width(indent))
+		if lipgloss.Width(current)+1+lipgloss.Width(word) <= avail {
+			current += " " + word
+			continue
+		}
+		flush()
+		current = word
 	}
-	if current != "" {
-		lines = append(lines, current)
+	flush()
+	if len(lines) == 0 {
+		return []string{""}
 	}
 	return lines
+}
+
+func splitWidth(s string, width int) []string {
+	if width <= 0 {
+		width = 1
+	}
+	if lipgloss.Width(s) <= width {
+		return []string{s}
+	}
+	chunks := make([]string, 0, lipgloss.Width(s)/width+1)
+	for s != "" {
+		if lipgloss.Width(s) <= width {
+			chunks = append(chunks, s)
+			break
+		}
+		prefix := truncateCells(s, width)
+		if prefix == "" {
+			break
+		}
+		chunks = append(chunks, prefix)
+		s = strings.TrimPrefix(s, prefix)
+	}
+	if len(chunks) == 0 {
+		return []string{""}
+	}
+	return chunks
+}
+
+func truncateCells(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= width {
+		return s
+	}
+	return lipgloss.NewStyle().MaxWidth(width).Inline(true).Render(s)
 }
 
 func fitWidth(s string, width int) string {
@@ -57,18 +117,7 @@ func fitWidth(s string, width int) string {
 	if width == 1 {
 		return "…"
 	}
-	target := width - 1
-	var b strings.Builder
-	used := 0
-	for _, r := range s {
-		rw := lipgloss.Width(string(r))
-		if used+rw > target {
-			break
-		}
-		b.WriteRune(r)
-		used += rw
-	}
-	return b.String() + "…"
+	return truncateCells(s, width-1) + "…"
 }
 
 func (m Model) renderFooterHint(seg string) string {
@@ -80,10 +129,7 @@ func (m Model) renderFooterHint(seg string) string {
 }
 
 func (m Model) footerLine(segments []string) string {
-	width := m.width
-	if width <= 0 {
-		width = 80
-	}
+	width := m.lineWidth()
 	if len(segments) == 0 {
 		return ""
 	}
@@ -91,12 +137,12 @@ func (m Model) footerLine(segments []string) string {
 	for i, seg := range segments {
 		segments[i] = termtext.Line(seg)
 	}
-	const sepPlain = " · "
+	const sepPlain = "  "
 	sep := m.st.dim.Render(sepPlain)
-	sepWidth := lipgloss.Width(sepPlain)
+	sepWidth := lipgloss.Width(sep)
 	tail := segments[len(segments)-1]
 	tailRendered := m.renderFooterHint(tail)
-	tailWidth := lipgloss.Width(tail)
+	tailWidth := lipgloss.Width(tailRendered)
 	if tailWidth > width {
 		return m.st.dim.Render(fitWidth(tail, width))
 	}
@@ -104,19 +150,20 @@ func (m Model) footerLine(segments []string) string {
 	out := ""
 	outWidth := 0
 	for _, seg := range segments[:len(segments)-1] {
-		segWidth := lipgloss.Width(seg)
+		rendered := m.renderFooterHint(seg)
+		segWidth := lipgloss.Width(rendered)
 		if out == "" {
 			if segWidth > maxPrefixWidth {
-				break
+				continue
 			}
-			out = m.renderFooterHint(seg)
+			out = rendered
 			outWidth = segWidth
 			continue
 		}
 		if outWidth+sepWidth+segWidth > maxPrefixWidth {
-			break
+			continue
 		}
-		out += sep + m.renderFooterHint(seg)
+		out += sep + rendered
 		outWidth += sepWidth + segWidth
 	}
 	if out == "" {
@@ -150,6 +197,23 @@ func clipLines(s string, maxLines int) string {
 	return strings.Join(lines[:maxLines], "\n")
 }
 
+func clampViewHeight(view string, height int) string {
+	if height <= 0 || view == "" {
+		return view
+	}
+	lines := strings.Split(view, "\n")
+	if len(lines) <= height {
+		return view
+	}
+	if height == 1 {
+		return lines[len(lines)-1]
+	}
+	out := make([]string, 0, height)
+	out = append(out, lines[:height-1]...)
+	out = append(out, lines[len(lines)-1])
+	return strings.Join(out, "\n")
+}
+
 func (m Model) statusStyle() lipgloss.Style {
 	if m.statusPersistent {
 		return m.st.err
@@ -164,19 +228,135 @@ func (m Model) statusLine() string {
 	return m.statusStyle().Render(fitWidth(m.status, m.lineWidth()))
 }
 
-func (m Model) viewList() string {
-	title := "Tasks"
-	if m.listFilter != "" {
-		title += fmt.Sprintf(" (%d of %d)", len(m.visibleTasks()), len(m.data.Tasks))
-	}
-	title += "  sort: " + m.sortMode.String()
-	if m.filtering {
-		title += "  filter: " + m.listFilter
-	}
+type headerPiece struct {
+	rendered string
+	width    int
+}
+
+func styledHeaderPiece(text string, style lipgloss.Style) headerPiece {
+	rendered := style.Render(text)
+	return headerPiece{rendered: rendered, width: lipgloss.Width(rendered)}
+}
+
+func (m Model) listHeader() string {
 	width := m.lineWidth()
-	help := m.footerLine([]string{
-		"c: complete", "d: delete", "r: reload", "/: filter", "s: sort", "q: quit", "enter", "e: edit", "n: new", "?: help",
-	})
+	st := m.st
+	hasIssues := len(m.data.Issues) > 0
+	issueRendered := ""
+	issueWidth := 0
+	if hasIssues {
+		label := "i"
+		count := countLabel(len(m.data.Issues), "issue", "issues")
+		issueRendered = st.select_.Render(label) + st.dim.Render(" "+count)
+		issueWidth = lipgloss.Width(issueRendered)
+	}
+	query := ""
+	if m.filtering || m.listFilter != "" {
+		query = "/" + termtext.Line(m.listFilter)
+	}
+	countWide, countCompact := "", ""
+	if m.listFilter != "" {
+		countWide = fmt.Sprintf("%d of %d", len(m.visibleTasks()), len(m.data.Tasks))
+		countCompact = fmt.Sprintf("%d/%d", len(m.visibleTasks()), len(m.data.Tasks))
+	}
+	title := styledHeaderPiece("Tasks", st.title)
+	sortWide := "sort: " + m.sortMode.String()
+	sortCompact := "by " + m.sortMode.short()
+
+	build := func(count, queryText, sortText string) []headerPiece {
+		pieces := []headerPiece{title}
+		if count != "" {
+			pieces = append(pieces, styledHeaderPiece(count, st.dim))
+		}
+		if queryText != "" {
+			pieces = append(pieces, styledHeaderPiece(queryText, st.select_))
+		}
+		if sortText != "" {
+			pieces = append(pieces, styledHeaderPiece(sortText, st.dim))
+		}
+		return pieces
+	}
+	widthOf := func(pieces []headerPiece, gap int) int {
+		total := 0
+		for i, piece := range pieces {
+			if i > 0 {
+				total += gap
+			}
+			total += piece.width
+		}
+		if hasIssues {
+			total += gap + issueWidth
+		}
+		return total
+	}
+	fits := func(pieces []headerPiece, gap int) bool {
+		return widthOf(pieces, gap) <= width
+	}
+	candidates := make([][]headerPiece, 0, 4)
+	if width >= 60 {
+		candidates = append(candidates, build(countWide, query, sortWide))
+	}
+	candidates = append(candidates,
+		build(countCompact, query, sortCompact),
+		build(countCompact, query, ""),
+		build("", query, ""),
+	)
+	gap := 2
+	var pieces []headerPiece
+	for _, candidate := range candidates {
+		if fits(candidate, gap) {
+			pieces = candidate
+			break
+		}
+	}
+	if pieces == nil {
+		gap = 1
+		for _, candidate := range candidates {
+			if fits(candidate, gap) {
+				pieces = candidate
+				break
+			}
+		}
+	}
+	if pieces == nil {
+		pieces = []headerPiece{title}
+		if query != "" {
+			available := width - title.width - gap
+			if hasIssues {
+				available -= gap + issueWidth
+			}
+			if available >= 1 {
+				pieces = append(pieces, styledHeaderPiece(fitWidth(query, available), st.select_))
+			}
+		}
+		if hasIssues && widthOf(pieces, gap) > width {
+			pieces = []headerPiece{title}
+		}
+	}
+	left := pieces[0].rendered
+	leftWidth := pieces[0].width
+	for _, piece := range pieces[1:] {
+		left += strings.Repeat(" ", gap) + piece.rendered
+		leftWidth += gap + piece.width
+	}
+	if hasIssues {
+		space := width - leftWidth - issueWidth
+		if space < gap {
+			space = gap
+		}
+		if leftWidth+space+issueWidth > width {
+			space = width - leftWidth - issueWidth
+			if space < 1 {
+				return st.title.Render(fitWidth("Tasks", width))
+			}
+		}
+		return left + strings.Repeat(" ", space) + issueRendered
+	}
+	return left
+}
+
+func (m Model) viewList() string {
+	width := m.lineWidth()
 	tableBody := m.table.View()
 	if len(m.visibleTasks()) == 0 {
 		empty := "No tasks loaded."
@@ -185,14 +365,35 @@ func (m Model) viewList() string {
 		}
 		tableBody = m.st.dim.Render(fitWidth(empty, width))
 	}
-	s := m.st.title.Render(fitWidth(title, width)) + "\n" + tableBody + "\n" + help
+	var sb strings.Builder
+	sb.WriteString(m.listHeader() + "\n")
+	sb.WriteString(tableBody + "\n")
 	if line := m.statusLine(); line != "" {
-		s += "\n" + line
+		sb.WriteString(line + "\n")
 	}
-	if len(m.data.Issues) > 0 {
-		s += "\n" + m.st.dim.Render(fitWidth(fmt.Sprintf("graph issues: %d (see lodo check)", len(m.data.Issues)), width))
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
+}
+
+func (m Model) taskResolvedLines() int {
+	footer := m.resolvedFooter()
+	if footer == "" {
+		return 0
 	}
-	return s
+	return strings.Count(footer, "\n")
+}
+
+func (m Model) taskViewportHeight() int {
+	reserved := 3
+	reserved += m.taskResolvedLines()
+	if m.status != "" {
+		reserved++
+	}
+	height := m.terminalHeight() - reserved
+	if height < 1 {
+		height = 1
+	}
+	return height
 }
 
 func (m Model) viewTask() string {
@@ -220,6 +421,7 @@ func (m Model) viewTask() string {
 			graph = g
 		}
 	}
+	m.viewport.SetHeight(m.taskViewportHeight())
 	var sb strings.Builder
 	sb.WriteString(m.st.title.Render(fitWidth(header, width)) + "\n")
 	sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("page: %s  graph: %s", page, graph), width)) + "\n")
@@ -228,7 +430,7 @@ func (m Model) viewTask() string {
 	if line := m.statusLine(); line != "" {
 		sb.WriteString(line + "\n")
 	}
-	sb.WriteString(m.footerLine([]string{"esc/q: back to list", "e: edit", "c: complete", "d: delete", "r: reload", "n: new", "?: help"}))
+	sb.WriteString(m.actionsFooter())
 	return sb.String()
 }
 
@@ -252,7 +454,15 @@ func (m Model) breadcrumbLine() string {
 	if crumb == "" {
 		return ""
 	}
-	return m.st.dim.Render(fitWidth(crumb, m.lineWidth())) + "\n"
+	var sb strings.Builder
+	writeWrapped(&sb, m.st.dim, crumb, m.lineWidth())
+	return sb.String()
+}
+
+func writeWrapped(sb *strings.Builder, style lipgloss.Style, text string, width int) {
+	for _, line := range wrapLine(text, width) {
+		sb.WriteString(style.Render(line) + "\n")
+	}
 }
 
 func (m Model) pickerBreadcrumb() string {
@@ -285,43 +495,48 @@ func (m Model) pickerBreadcrumb() string {
 	}
 }
 
-func (m Model) failureHelp(hints string) string {
-	segments := strings.Split(hints, "  ")
-	segments = append(segments, "q: quit", "?: help")
-	return m.footerLine(segments)
-}
-
 func (m Model) viewInvalid() string {
-	hints := validationHints(m.issues)
-	if m.creating {
-		hints += "  d: change destination"
-	}
-	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Validation failed — save blocked", m.lineWidth())) + "\n" +
-		m.viewport.View() + "\n" + m.failureHelp(hints)
+	var sb strings.Builder
+	sb.WriteString(m.breadcrumbLine())
+	sb.WriteString(m.st.err.Render(fitWidth("Validation failed — save blocked", m.lineWidth())) + "\n")
+	sb.WriteString(m.viewport.View() + "\n")
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
 }
 
 func (m Model) viewDuplicateConfirm() string {
-	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Duplicate task text — confirm save", m.lineWidth())) + "\n" +
-		m.st.dim.Render(fitWidth("Warning: "+m.duplicateWarning, m.lineWidth())) + "\n" +
-		m.viewport.View() + "\n" + m.failureHelp("y: save anyway  d: change destination  e: re-edit  esc: discard")
+	width := m.lineWidth()
+	var sb strings.Builder
+	sb.WriteString(m.breadcrumbLine())
+	writeWrapped(&sb, m.st.title, "Duplicate task text — confirm save", width)
+	writeWrapped(&sb, m.st.select_, "Warning: "+m.duplicateWarning, width)
+	sb.WriteString(m.viewport.View() + "\n")
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
 }
 
 func (m Model) viewEditorFailed() string {
-	detail := ""
+	var sb strings.Builder
+	sb.WriteString(m.breadcrumbLine())
+	writeWrapped(&sb, m.st.err, "Editor failed", m.lineWidth())
 	if m.status != "" {
-		detail = fitWidth(m.status, m.lineWidth()) + "\n"
+		writeWrapped(&sb, lipgloss.NewStyle(), m.status, m.lineWidth())
 	}
-	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Editor failed", m.lineWidth())) + "\n" + detail +
-		m.viewport.View() + "\n" + m.failureHelp(editorHints())
+	sb.WriteString(m.viewport.View() + "\n")
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
 }
 
 func (m Model) viewSaveFailed() string {
-	detail := ""
+	var sb strings.Builder
+	sb.WriteString(m.breadcrumbLine())
+	writeWrapped(&sb, m.st.err, "Save failed", m.lineWidth())
 	if m.status != "" {
-		detail = fitWidth(m.status, m.lineWidth()) + "\n"
+		writeWrapped(&sb, lipgloss.NewStyle(), m.status, m.lineWidth())
 	}
-	return m.breadcrumbLine() + m.st.err.Render(fitWidth("Save failed", m.lineWidth())) + "\n" + detail +
-		m.viewport.View() + "\n" + m.failureHelp(saveHints())
+	sb.WriteString(m.viewport.View() + "\n")
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
 }
 
 func (m Model) viewSavePartial() string {
@@ -331,36 +546,33 @@ func (m Model) viewSavePartial() string {
 	}
 	width := m.lineWidth()
 	title := rec.title()
-	detail := ""
+	var sb strings.Builder
+	writeWrapped(&sb, m.st.err, title, width)
 	if m.status != "" && m.status != title {
-		detail = fitWidth(m.status, width) + "\n"
+		writeWrapped(&sb, lipgloss.NewStyle(), m.status, width)
 	} else if rec.err != nil {
-		detail = fitWidth(rec.err.Error(), width) + "\n"
+		writeWrapped(&sb, lipgloss.NewStyle(), rec.err.Error(), width)
 	}
-	idLine := ""
 	if rec.id != "" {
-		idLine = m.st.dim.Render(fitWidth("block: "+rec.id, width)) + "\n"
+		writeWrapped(&sb, m.st.dim, "block: "+rec.id, width)
 	}
-	hints := "r: reload  esc: dismiss"
-	if m.canRepairRecovery() {
-		hints = "s/ctrl+s: repair " + rec.step + "  " + hints
-	}
-	body := Highlight(rec.content, m.th)
-	return m.st.err.Render(fitWidth(title, width)) + "\n" + detail + idLine + body + "\n" + m.failureHelp(hints)
+	sb.WriteString(Highlight(rec.content, m.th) + "\n")
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
 }
 
 func (m Model) viewSaveUncertain() string {
 	width := m.lineWidth()
-	detail := ""
+	var sb strings.Builder
+	writeWrapped(&sb, m.st.err, "Save outcome unknown", width)
 	if m.status != "" {
-		detail = fitWidth(m.status, width) + "\n"
+		writeWrapped(&sb, lipgloss.NewStyle(), m.status, width)
 	}
-	draft := ""
 	if m.editedContent != "" {
-		draft = Highlight(m.editedContent, m.th) + "\n"
+		sb.WriteString(Highlight(m.editedContent, m.th) + "\n")
 	}
-	return m.st.err.Render(fitWidth("Save outcome unknown", width)) + "\n" + detail + draft +
-		m.failureHelp("r: reload/inspect  esc: discard draft")
+	sb.WriteString(m.actionsFooter())
+	return sb.String()
 }
 
 func (m Model) completeWarningLines() []string {
@@ -459,26 +671,11 @@ func (m Model) viewConflict() string {
 	m.syncConflictViewport()
 	width := m.lineWidth()
 	title := "Remote content changed — save blocked"
-	hints := "o: overwrite with draft  r: reload/discard  e: re-edit  esc: discard"
-	if m.conflictMissing {
-		hints = "r: reload/discard  e: re-edit  esc: discard"
-	}
 	switch m.conflictAction {
 	case actionComplete:
 		title = "Remote content changed — complete blocked"
-		hints = "r: reload/discard  esc: cancel"
-		if m.conflictOverwriteAllowed() {
-			hints = "o: complete anyway  " + hints
-		}
 	case actionDelete:
 		title = "Remote content changed — delete blocked"
-		hints = "r: reload/discard  esc: cancel"
-		if m.conflictOverwriteAllowed() {
-			hints = "o: delete anyway  " + hints
-		}
-	}
-	if m.conflictMissing && m.conflictAction != actionNone {
-		hints = "r: reload/discard  esc: cancel"
 	}
 	var sb strings.Builder
 	sb.WriteString(m.st.err.Render(fitWidth(title, width)) + "\n")
@@ -488,7 +685,7 @@ func (m Model) viewConflict() string {
 		sb.WriteString(fitWidth("The task block was changed by another writer since the TUI loaded it.", width) + "\n")
 	}
 	sb.WriteString(m.conflictViewport.View() + "\n")
-	sb.WriteString(m.failureHelp(hints))
+	sb.WriteString(m.actionsFooter())
 	return clipLines(sb.String(), m.terminalHeight())
 }
 
@@ -498,9 +695,7 @@ func (m Model) viewSaving() string {
 
 func (m Model) viewReloadFailed() string {
 	title := m.reloadAction.reloadFailureTitle()
-	hints := "r: retry reload"
 	if m.recovery != nil {
-		hints = "r: retry reload  esc: dismiss"
 		switch m.recovery.outcome {
 		case saveOutcomePartial:
 			if m.recovery.repaired {
@@ -518,27 +713,49 @@ func (m Model) viewReloadFailed() string {
 	}
 	return m.st.err.Render(fitWidth(title, m.lineWidth())) + "\n" +
 		m.st.dim.Render(fitWidth(m.status, m.lineWidth())) + "\n" +
-		m.failureHelp(hints)
+		m.actionsFooter()
+}
+
+func (m Model) taskSourceLabel(id, fallback string) string {
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	graphName := m.data.GraphOf[id]
+	if src, ok := findSource(m.data, graphName); ok {
+		return sourceLabel(src)
+	}
+	if strings.TrimSpace(graphName) != "" {
+		return graphName
+	}
+	if t, ok := m.taskByID(id); ok && strings.TrimSpace(t.Graph) != "" {
+		if src, ok := findSource(m.data, t.Graph); ok {
+			return sourceLabel(src)
+		}
+		return t.Graph
+	}
+	return "default"
 }
 
 func (m Model) viewCompleteConfirm() string {
 	width := m.lineWidth()
 	var sb strings.Builder
-	sb.WriteString(m.st.err.Render(fitWidth("Complete task — confirmation", width)) + "\n")
-	sb.WriteString(fitWidth(fmt.Sprintf("Complete %q?", m.actionText), width) + "\n")
-	detail := "This marks the block DONE and removes it from the Task list."
-	if page := m.data.PageOf[m.selectedID]; page != "" {
-		detail = fmt.Sprintf("Page: %s  %s", page, detail)
+	writeWrapped(&sb, m.st.title, "Complete task — confirmation", width)
+	writeWrapped(&sb, lipgloss.NewStyle(), fmt.Sprintf("Complete %q?", m.actionText), width)
+	page := m.data.PageOf[m.selectedID]
+	if page == "" {
+		page = "—"
 	}
-	sb.WriteString(m.st.dim.Render(fitWidth(detail, width)) + "\n")
+	source := m.taskSourceLabel(m.selectedID, "")
+	writeWrapped(&sb, m.st.dim, fmt.Sprintf("Source: %s  Page: %s", source, page), width)
+	writeWrapped(&sb, m.st.dim, "This marks the block DONE and removes it from the Task list.", width)
 	for i, line := range m.completeWarningLines() {
+		style := m.st.dim
 		if i == 0 {
-			sb.WriteString(m.st.err.Render(fitWidth(line, width)) + "\n")
-		} else {
-			sb.WriteString(m.st.dim.Render(fitWidth(line, width)) + "\n")
+			style = m.st.select_
 		}
+		writeWrapped(&sb, style, line, width)
 	}
-	sb.WriteString(m.failureHelp("y: complete  esc/n: cancel"))
+	sb.WriteString(m.actionsFooter())
 	return sb.String()
 }
 
@@ -568,218 +785,34 @@ func (m Model) viewDeleteConfirm() string {
 		page = "—"
 	}
 	var sb strings.Builder
-	sb.WriteString(m.st.err.Render(fitWidth("Delete task — confirmation", width)) + "\n")
-	sb.WriteString(fitWidth(fmt.Sprintf("Delete %q?", title), width) + "\n")
-	sb.WriteString(m.st.dim.Render(fitWidth(fmt.Sprintf("Source: %s  Page: %s", source, page), width)) + "\n")
-	sb.WriteString(m.st.dim.Render(fitWidth("This removes the block and every affected descendant from its backend.", width)) + "\n")
+	writeWrapped(&sb, m.st.err, "Delete task — confirmation", width)
+	writeWrapped(&sb, lipgloss.NewStyle(), fmt.Sprintf("Delete %q?", title), width)
+	writeWrapped(&sb, m.st.dim, fmt.Sprintf("Source: %s  Page: %s", source, page), width)
+	writeWrapped(&sb, m.st.dim, "This removes the block and every affected descendant from its backend.", width)
 	for _, line := range m.deleteScopeLines(scope) {
 		style := m.st.dim
 		if strings.HasPrefix(line, "Affected descendants: unknown") || strings.HasPrefix(line, "Broken references") {
 			style = m.st.err
 		}
-		for _, wrapped := range wrapLine(line, width) {
-			sb.WriteString(style.Render(wrapped) + "\n")
-		}
+		writeWrapped(&sb, style, line, width)
 	}
-	sb.WriteString(m.failureHelp("y: delete  esc/n: cancel"))
+	sb.WriteString(m.actionsFooter())
 	return sb.String()
 }
 
 func (m Model) helpContent() (string, []string) {
-	title := "Help"
 	lines := []string{
 		"?: close this help",
 		"esc: close help",
 		"ctrl+c: quit",
 	}
-	switch m.state {
-	case stateList:
-		title = "Help — Tasks"
-		lines = append(lines,
-			"enter: view selected task",
-			"e: edit in $EDITOR",
-			"c: complete task",
-			"d: delete task",
-			"n: new task",
-			"r: reload",
-			"/: filter (esc clears)",
-			"s: cycle sort mode",
-			"up/down/j/k: move",
-			"home/end/g/G: first/last",
-			"pgup/pgdn: page",
-			"q: quit",
-			"?: help",
-		)
-	case stateView:
-		title = "Help — Task view"
-		lines = append(lines,
-			"esc/q: back to list",
-			"e: edit in $EDITOR",
-			"c: complete task",
-			"d: delete task",
-			"n: new task",
-			"r: reload",
-			"up/down/j/k: scroll",
-			"pgup/pgdn: page",
-			"?: help",
-		)
-	case statePickSource, statePickPage, stateFixMap:
-		title = "Help — Picker"
-		enterAction := "enter: select/apply"
-		if m.changingDestination && m.state == statePickPage {
-			enterAction = "Enter: use and save"
+	lines = append(lines, m.helpContextLines()...)
+	for _, action := range m.stateActions() {
+		if line := action.helpLine(); line != "" {
+			lines = append(lines, line)
 		}
-		lines = append(lines,
-			"type: filter options",
-			"backspace: edit filter",
-			"esc: clear filter, then back",
-			"up/down/j/k: move",
-			"home/end/g/G: first/last",
-			"pgup/pgdn: page",
-			enterAction,
-			"?: help",
-			"q: quit",
-		)
-	case stateInvalid:
-		title = "Help — Validation failed"
-		lines = append(lines,
-			"e: re-edit in $EDITOR",
-			"t: fix time-map (when offered)",
-			"d: change destination (new task)",
-			"esc: discard",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateEditorFailed:
-		title = "Help — Editor failed"
-		lines = append(lines,
-			"e: re-edit in $EDITOR",
-			"esc: discard",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateSaveFailed:
-		title = "Help — Save failed"
-		lines = append(lines,
-			"s/ctrl+s: retry save",
-			"e: re-edit in $EDITOR",
-			"esc: discard",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateSavePartial:
-		title = "Help — Partial save"
-		if m.canRepairRecovery() {
-			lines = append(lines, "s/ctrl+s: repair "+m.recovery.step+" by block ID")
-		}
-		lines = append(lines,
-			"r: reload",
-			"esc: dismiss",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateSaveUncertain:
-		title = "Help — Save outcome unknown"
-		lines = append(lines,
-			"r: reload and inspect before any new save",
-			"esc: discard draft",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateDuplicateConfirm:
-		title = "Help — Duplicate task text"
-		lines = append(lines,
-			"y: save anyway",
-			"d: change destination",
-			"e: re-edit in $EDITOR",
-			"esc: discard",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateCompleteConfirm:
-		title = "Help — Complete task"
-		if len(m.actionDescendants) > 0 {
-			lines = append(lines, "warning: completing this container hides pending descendants")
-		}
-		lines = append(lines,
-			"y: complete task",
-			"esc/n: cancel",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateDeleteConfirm:
-		title = "Help — Delete task"
-		lines = append(lines,
-			"delete removes the block and all affected descendants",
-		)
-		if m.deleteScope.UnknownImpact {
-			lines = append(lines, "warning: affected descendant count is unknown")
-		}
-		if len(m.deleteScope.BrokenRefs) > 0 {
-			lines = append(lines, "warning: deletion breaks references shown in the confirmation")
-		}
-		lines = append(lines,
-			"y: delete task",
-			"esc/n: cancel",
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateConflict:
-		title = "Help — Remote content changed"
-		switch m.conflictAction {
-		case actionComplete:
-			if m.conflictOverwriteAllowed() {
-				lines = append(lines, "o: complete anyway")
-			}
-			lines = append(lines,
-				"r: reload/discard",
-				"esc: cancel",
-				"up/down/j/k: scroll",
-				"pgup/pgdn: page",
-				"?: help",
-				"q/ctrl+c: quit",
-			)
-		case actionDelete:
-			if m.conflictOverwriteAllowed() {
-				lines = append(lines, "o: delete anyway")
-			}
-			lines = append(lines,
-				"r: reload/discard",
-				"esc: cancel",
-				"up/down/j/k: scroll",
-				"pgup/pgdn: page",
-				"?: help",
-				"q/ctrl+c: quit",
-			)
-		default:
-			if m.conflictOverwriteAllowed() {
-				lines = append(lines, "o: overwrite with draft")
-			}
-			lines = append(lines,
-				"r: reload/discard",
-				"e: re-edit in $EDITOR",
-				"esc: discard",
-				"up/down/j/k: scroll",
-				"pgup/pgdn: page",
-				"?: help",
-				"q/ctrl+c: quit",
-			)
-		}
-	case stateReloadFailed:
-		title = "Help — Reload failed"
-		lines = append(lines, "r: retry reload")
-		if m.recovery != nil {
-			lines = append(lines, "esc: dismiss")
-		}
-		lines = append(lines,
-			"?: help",
-			"q/ctrl+c: quit",
-		)
-	case stateSaving:
-		title = "Help — Working"
-		lines = append(lines, "ctrl+c: quit", "?: help")
 	}
-	return title, lines
+	return m.helpTitle(), lines
 }
 
 func (m Model) helpBody() string {

@@ -359,7 +359,20 @@ func (m Model) taskExists(id string) bool {
 }
 
 func (m *Model) refreshTaskView() {
+	m.syncViewportHeight()
 	m.viewport.SetContent(Highlight(m.rawContent(m.selectedID), m.th))
+}
+
+func (m *Model) syncViewportHeight() {
+	if m.state == stateView {
+		m.viewport.SetHeight(m.taskViewportHeight())
+		return
+	}
+	height := m.terminalHeight() - 6
+	if height < 5 {
+		height = 5
+	}
+	m.viewport.SetHeight(height)
 }
 
 func (m *Model) restoreOrigin(origin state) {
@@ -376,13 +389,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		h := msg.Height - 6
-		if h < 5 {
-			h = 5
-		}
 		m.applyTableLayout()
 		m.viewport.SetWidth(msg.Width)
-		m.viewport.SetHeight(h)
+		m.syncViewportHeight()
 		m.resizeOverlays()
 		if m.state == stateView && m.selectedID != "" {
 			offset := m.viewport.YOffset()
@@ -475,14 +484,6 @@ func validationHints(issues []resolve.Issue) string {
 	return strings.Join(hints, "  ")
 }
 
-func editorHints() string {
-	return "e: re-edit  esc: discard"
-}
-
-func saveHints() string {
-	return "s/ctrl+s: retry save  e: re-edit  esc: discard"
-}
-
 func (m Model) View() tea.View {
 	v := tea.NewView(m.viewContent())
 	v.AltScreen = true
@@ -490,39 +491,40 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) viewContent() string {
+	var view string
 	if m.helpOpen {
-		return m.viewHelp()
+		view = m.viewHelp()
+	} else {
+		switch m.state {
+		case stateList:
+			view = m.viewList()
+		case stateView:
+			view = m.viewTask()
+		case stateInvalid:
+			view = m.viewInvalid()
+		case stateEditorFailed:
+			view = m.viewEditorFailed()
+		case stateSaveFailed:
+			view = m.viewSaveFailed()
+		case stateSavePartial:
+			view = m.viewSavePartial()
+		case stateSaveUncertain:
+			view = m.viewSaveUncertain()
+		case stateDuplicateConfirm:
+			view = m.viewDuplicateConfirm()
+		case stateCompleteConfirm:
+			view = m.viewCompleteConfirm()
+		case stateDeleteConfirm:
+			view = m.viewDeleteConfirm()
+		case stateConflict:
+			view = m.viewConflict()
+		case stateFixMap, statePickSource, statePickPage:
+			view = m.pickerView()
+		case stateSaving:
+			view = m.viewSaving()
+		case stateReloadFailed:
+			view = m.viewReloadFailed()
+		}
 	}
-	switch m.state {
-	case stateList:
-		return m.viewList()
-	case stateView:
-		return m.viewTask()
-	case stateInvalid:
-		return m.viewInvalid()
-	case stateEditorFailed:
-		return m.viewEditorFailed()
-	case stateSaveFailed:
-		return m.viewSaveFailed()
-	case stateSavePartial:
-		return m.viewSavePartial()
-	case stateSaveUncertain:
-		return m.viewSaveUncertain()
-	case stateDuplicateConfirm:
-		return m.viewDuplicateConfirm()
-	case stateCompleteConfirm:
-		return m.viewCompleteConfirm()
-	case stateDeleteConfirm:
-		return m.viewDeleteConfirm()
-	case stateConflict:
-		return m.viewConflict()
-	case stateFixMap, statePickSource, statePickPage:
-		return m.pickerView()
-	case stateSaving:
-		return m.viewSaving()
-	case stateReloadFailed:
-		return m.viewReloadFailed()
-	default:
-		return ""
-	}
+	return clampViewHeight(view, m.terminalHeight())
 }

@@ -108,6 +108,9 @@ func layoutTable(width int, multiSource bool) tableLayout {
 		}
 		specs = append(specs[:drop], specs[drop+1:]...)
 	}
+	if pad > 0 && renderedMinWidth(specs, pad) > width {
+		pad = 0
+	}
 	n := len(specs)
 	budget := width - 2*pad*n
 	if budget < n {
@@ -267,7 +270,13 @@ func (m Model) taskRows(tasks []model.Task) []table.Row {
 	for _, t := range tasks {
 		row := make(table.Row, 0, len(m.tableCols))
 		for _, c := range m.tableCols {
-			row = append(row, cellValue(c.key, t, &m.data))
+			value := cellValue(c.key, t, &m.data)
+			if c.key == colDuration {
+				if cellWidth := lipgloss.Width(value); cellWidth < c.width {
+					value = strings.Repeat(" ", c.width-cellWidth) + value
+				}
+			}
+			row = append(row, value)
 		}
 		rows = append(rows, row)
 	}
@@ -279,6 +288,7 @@ func tableStyles(th theme.Theme, pad int) table.Styles {
 	s.Header = s.Header.Padding(0, pad).BorderStyle(lipgloss.NormalBorder()).BorderBottom(true).Bold(true)
 	s.Cell = s.Cell.Padding(0, pad)
 	if th.Concrete {
+		s.Header = s.Header.Bold(false)
 		s.Selected = lipgloss.NewStyle().Reverse(true).Bold(false)
 		return s
 	}
