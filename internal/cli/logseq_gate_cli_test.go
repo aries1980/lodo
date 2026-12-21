@@ -35,8 +35,8 @@ func TestCheckFailsEarlyWhenLogseqDown(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1 when Logseq is down (stdout %q stderr %q)", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "logseq unavailable") || !strings.Contains(errOut, deadURL) {
-		t.Fatalf("stderr must name the dead endpoint: %q", errOut)
+	if !strings.Contains(errOut, "logseq unavailable") || strings.Contains(errOut, deadURL) {
+		t.Fatalf("stderr must carry the availability diagnostic without the endpoint: %q", errOut)
 	}
 	if !strings.Contains(errOut, "HTTP API enabled") {
 		t.Fatalf("stderr must hint the fix: %q", errOut)

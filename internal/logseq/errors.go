@@ -2,7 +2,8 @@ package logseq
 
 import "fmt"
 
-// APIError is an unsuccessful HTTP response, with its status separate from the diagnostic text.
+// APIError is an unsuccessful HTTP response, with its status separate from any
+// safe diagnostic phrase; Message never carries a response body.
 type APIError struct {
 	StatusCode int
 	Method     string
@@ -11,5 +12,8 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("logseq api: %s: HTTP %s: %s", e.Method, e.Status, e.Message)
+	if e.Message != "" {
+		return fmt.Sprintf("logseq api: %s: HTTP %s: %s", e.Method, e.Status, e.Message)
+	}
+	return fmt.Sprintf("logseq api: %s: HTTP %s", e.Method, e.Status)
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/aries1980/lodo/internal/jsonx"
 	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/norm"
+	"github.com/aries1980/lodo/internal/redact"
 )
 
 // KeepBase is the official Keep API root, bound to Google's Keep origin.
@@ -60,7 +61,7 @@ func NewClient(hc *http.Client, base, label string) (*Client, error) {
 		base = KeepBase
 	}
 	if err := keep.ValidateEndpointURL(base); err != nil {
-		return nil, fmt.Errorf("keep client: base %q: %w", base, err)
+		return nil, fmt.Errorf("keep client: %w", err)
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
@@ -124,17 +125,17 @@ type wireLabelsOut struct {
 // toNote validates and converts the wire shape to the protocol-neutral note.
 func toNote(w wireNote) (keep.Note, error) {
 	if strings.TrimSpace(w.Name) == "" {
-		return keep.Note{}, fmt.Errorf("keep workspace: note %q has empty resource name", w.Title)
+		return keep.Note{}, fmt.Errorf("keep workspace: note has empty resource name")
 	}
 	n := keep.Note{ID: w.Name, Title: w.Title}
 	if w.Body != nil && w.Body.List != nil {
 		n.IsList = true
 		for i, it := range w.Body.List.ListItems {
 			if len(it.ChildListItems) > 0 {
-				return keep.Note{}, fmt.Errorf("keep workspace: note %q (%s) contains nested checklist items (childListItems), which are unsupported; see issue #29", w.Title, w.Name)
+				return keep.Note{}, fmt.Errorf("keep workspace: note contains nested checklist items (childListItems), which are unsupported; see issue #29")
 			}
 			if strings.TrimSpace(it.Name) == "" {
-				return keep.Note{}, fmt.Errorf("keep workspace: note %q (%s) checklist item %d has no item ID (the published Keep REST v1 Note schema does not expose list item IDs); see issue #29", w.Title, w.Name, i)
+				return keep.Note{}, fmt.Errorf("keep workspace: checklist item %d has no item ID (the published Keep REST v1 Note schema does not expose list item IDs); see issue #29", i)
 			}
 			text := ""
 			if it.Text != nil {
@@ -177,40 +178,34 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
-		return fmt.Errorf("keep api: %w", err)
+		return fmt.Errorf("keep api: %w", redact.HTTPError(err, c.base))
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("keep api: %s %s: %w", method, path, err)
+		return fmt.Errorf("keep api: %s %s: %w", method, path, redact.HTTPError(err, c.base))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
-		return fmt.Errorf("keep api: %s %s: %w", method, path, err)
+		return fmt.Errorf("keep api: %s %s: %w", method, path, redact.Error(err))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &keep.APIError{StatusCode: resp.StatusCode, Op: method + " " + path, Status: resp.Status, Message: snippet(data)}
+		return &keep.APIError{
+			StatusCode: resp.StatusCode,
+			Op:         method + " " + path,
+			Status:     redact.Status(resp.StatusCode),
+		}
 	}
 	if out == nil || len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}
 	if err := jsonx.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("keep api: %s %s: decode: %w (body: %s)", method, path, err, snippet(data))
+		return fmt.Errorf("keep api: %s %s: decode response: %w", method, path, redact.Error(err))
 	}
 	return nil
-}
-
-// snippet renders a short body prefix for error messages.
-func snippet(data []byte) string {
-	const at = 300
-	s := string(data)
-	if len(s) > at {
-		s = s[:at] + "…"
-	}
-	return strings.TrimSpace(s)
 }
 
 // labelID resolves the configured label to its id via labels.list, or ""

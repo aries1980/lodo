@@ -18,6 +18,7 @@ import (
 	"github.com/aries1980/lodo/internal/config"
 	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/logseq"
+	"github.com/aries1980/lodo/internal/redact"
 	"github.com/aries1980/lodo/internal/run"
 	"github.com/aries1980/lodo/internal/sqlite"
 	"github.com/aries1980/lodo/internal/termtext"
@@ -61,7 +62,7 @@ type logseqProbeAttempt struct {
 
 // checkLogseqAvailable pings every source in order. The first source that
 // stays down through all its attempts aborts the run; later graphs are not
-// probed so the error names one endpoint to fix. Each attempt gets its own
+// probed so the error names one source to fix. Each attempt gets its own
 // probe timeout from the logarithmic schedule, so one hung app cannot
 // stall the gate past the schedule sum (times the graph count).
 //
@@ -110,22 +111,25 @@ func checkLogseqAvailable(ctx context.Context, sources []run.Source, notify func
 	return nil
 }
 
-// makeLogseqProbeNotify renders each pending retry twice: a one-line note
-// on stderr for humans (stdout stays machine-readable for --json) and a
-// run.warn record for JSON logs (a no-op in text mode by construction of
-// logRunWarn).
+// makeLogseqProbeNotify reports each pending retry as a one-line note on
+// stderr in text mode, or as a run.warn JSONL record in JSON mode (stdout
+// stays machine-readable for --json).
 func makeLogseqProbeNotify(opts *options, command string, th theme.Theme) func(logseqProbeAttempt) {
 	st := newStyler(errWriter(opts), opts.disableColors, th)
 	return func(a logseqProbeAttempt) {
 		msg := logseqProbeRetryMessage(a)
-		_, _ = fmt.Fprintln(errWriter(opts), st.warning(termtext.Line(msg)))
+		if !isJSONLog(opts) {
+			_, _ = fmt.Fprintln(errWriter(opts), st.warning(termtext.Line(msg)))
+		}
 		attrs := map[string]any{
-			"endpoint":        displayLogseqEndpoint(a.Source),
 			"attempt":         a.Attempt,
 			"attempts":        a.Attempts,
 			"timeout_ms":      a.Timeout.Milliseconds(),
 			"next_timeout_ms": a.NextTimeout.Milliseconds(),
-			"error":           strings.TrimSpace(a.Err.Error()),
+			"error": redact.Secrets(
+				strings.TrimSpace(a.Err.Error()),
+				redact.EndpointParts(a.Source.APIURL)...,
+			),
 		}
 		if a.Source.Name != "" {
 			attrs["graph"] = a.Source.Name
@@ -138,32 +142,32 @@ func makeLogseqProbeNotify(opts *options, command string, th theme.Theme) func(l
 	}
 }
 
-// logseqProbeRetryMessage is the human retry note: where, how long the
-// failed attempt waited, which attempt it was, and what comes next.
+// logseqProbeRetryMessage is the human retry note: which source, how long
+// the failed attempt waited, which attempt it was, and what comes next.
+// Endpoints stay out of diagnostics.
 func logseqProbeRetryMessage(a logseqProbeAttempt) string {
-	where := displayLogseqEndpoint(a.Source)
-	if a.Source.Name != "" {
-		where = fmt.Sprintf("graph %q at %s", a.Source.Name, where)
-	}
 	if keepBackend(a.Source.Backend) {
-		where = displayLogseqEndpoint(a.Source)
+		where := "keep"
 		if a.Source.Name != "" {
-			where = fmt.Sprintf("keep source %q at %s", a.Source.Name, where)
+			where = fmt.Sprintf("keep source %q", a.Source.Name)
 		}
-		return fmt.Sprintf("keep: no answer from %s after %s (attempt %d of %d); retrying with a %s timeout...",
+		return fmt.Sprintf("%s: no answer after %s (attempt %d of %d); retrying with a %s timeout...",
 			where, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
 	}
 	if logseq.IsDBBackend(a.Source.Backend) {
 		if a.Source.Name != "" {
-			where = fmt.Sprintf("graph %q (db) at %s", a.Source.Name, displayLogseqEndpoint(a.Source))
-		} else {
-			where = fmt.Sprintf("%s (db)", where)
+			return fmt.Sprintf("logseq: no answer from graph %q (db) after %s (attempt %d of %d); retrying with a %s timeout...",
+				a.Source.Name, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
 		}
-		return fmt.Sprintf("logseq: no answer from %s after %s (attempt %d of %d); retrying with a %s timeout...",
-			where, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
+		return fmt.Sprintf("logseq (db): no answer after %s (attempt %d of %d); retrying with a %s timeout...",
+			a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
 	}
-	return fmt.Sprintf("logseq: no answer from %s after %s (attempt %d of %d); retrying with a %s timeout...",
-		where, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
+	if a.Source.Name != "" {
+		return fmt.Sprintf("logseq: no answer from graph %q after %s (attempt %d of %d); retrying with a %s timeout...",
+			a.Source.Name, a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
+	}
+	return fmt.Sprintf("logseq: no answer after %s (attempt %d of %d); retrying with a %s timeout...",
+		a.Timeout, a.Attempt, a.Attempts, a.NextTimeout)
 }
 
 // keepBackend reports whether the source is a Keep backend (any flavour).
@@ -171,17 +175,19 @@ func keepBackend(backend string) bool {
 	return backend == keep.BackendWorkspace || backend == keep.BackendPersonal
 }
 
-// logseqUnavailableError wraps the last Ping failure with where to look:
-// the endpoint (and graph, in multi-graph mode), what the transport said,
-// and the fix. Auth rejections name the token; everything else names the
-// running app and api_url. TLS trust failures already carry the scheme
-// hint from the adapter and are preserved verbatim inside the cause.
-// Timeout causes name the final attempt's budget and the attempt count.
+// logseqUnavailableError wraps the last Ping failure with which source
+// failed (graph in multi-graph mode), what the transport said, and the fix.
+// Auth rejections name the token; everything else names the running app and
+// api_url. Endpoint URLs and response bodies are never included. TLS trust
+// failures already carry the scheme hint from the adapter and are preserved
+// verbatim inside the cause. Timeout causes name the final attempt's budget
+// and the attempt count.
 func logseqUnavailableError(s run.Source, err error, attempts int) error {
 	cause := strings.TrimSpace(err.Error())
 	if s.Backend == sqlite.Backend {
 		return sqliteUnavailableError(s, cause)
 	}
+	cause = redact.Secrets(cause, redact.EndpointParts(s.APIURL)...)
 	if isLogseqTimeout(cause) {
 		cause += fmt.Sprintf(" (timed out after %s, %d attempt(s))", logseqProbeTimeoutForAttempt(attempts-1), attempts)
 	} else if attempts > 1 {
@@ -196,28 +202,28 @@ func logseqUnavailableError(s run.Source, err error, attempts int) error {
 	}
 	if isLogseqAuthFailure(err) {
 		if s.Name != "" {
-			return fmt.Errorf("graph %q: logseq%s denied access at %s: %s; check logseq.token (Logseq Settings → Integrations), %s, or pass --logseq-token / --logseq-graph-token %s=TOKEN",
-				s.Name, flavour, displayLogseqEndpoint(s), cause, config.EnvLogseqToken, s.Name)
+			return fmt.Errorf("graph %q: logseq%s denied access: %s; check logseq.token (Logseq Settings → Integrations), %s, or pass --logseq-token / --logseq-graph-token %s=TOKEN",
+				s.Name, flavour, cause, config.EnvLogseqToken, s.Name)
 		}
-		return fmt.Errorf("logseq%s denied access at %s: %s; check logseq.token (paste the Logseq API token from the app (Settings → Integrations), set %s, or pass --logseq-token)",
-			flavour, displayLogseqEndpoint(s), cause, config.EnvLogseqToken)
+		return fmt.Errorf("logseq%s denied access: %s; check logseq.token (paste the Logseq API token from the app (Settings → Integrations), set %s, or pass --logseq-token)",
+			flavour, cause, config.EnvLogseqToken)
 	}
 	if s.Name != "" {
-		return fmt.Errorf("graph %q: logseq%s unavailable at %s: %s; is Logseq%s running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
-			s.Name, flavour, displayLogseqEndpoint(s), cause, flavour)
+		return fmt.Errorf("graph %q: logseq%s unavailable: %s; is Logseq%s running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
+			s.Name, flavour, cause, flavour)
 	}
-	return fmt.Errorf("logseq%s unavailable at %s: %s; is Logseq%s running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
-		flavour, displayLogseqEndpoint(s), cause, flavour)
+	return fmt.Errorf("logseq%s unavailable: %s; is Logseq%s running with the HTTP API enabled (Settings → Integrations)? check logseq.api_url and logseq.token",
+		flavour, cause, flavour)
 }
 
 // keepUnavailableError wraps the last Ping failure for a Keep source:
 // auth rejections name the token or the OAuth re-grant, everything else
-// names the endpoint and the sync setup docs.
+// points at the sync setup docs. Endpoints and response bodies stay out.
 func keepUnavailableError(s run.Source, err error, cause string) error {
-	endpoint := displayLogseqEndpoint(s)
-	where := fmt.Sprintf("keep source %q at %s", s.Name, endpoint)
-	if s.Name == "" {
-		where = fmt.Sprintf("keep at %s", endpoint)
+	cause = redact.Secrets(cause, redact.EndpointParts(s.APIURL)...)
+	where := "keep"
+	if s.Name != "" {
+		where = fmt.Sprintf("keep source %q", s.Name)
 	}
 	if isLogseqAuthFailure(err) {
 		if s.Backend == keep.BackendPersonal {
@@ -238,7 +244,7 @@ func keepUnavailableError(s run.Source, err error, cause string) error {
 // sqliteUnavailableError names the SQLite source and database path without
 // Logseq/network hints: a local database failure is fixed on this machine.
 func sqliteUnavailableError(s run.Source, cause string) error {
-	path := displayLogseqEndpoint(s)
+	path := displaySQLitePath(s)
 	where := fmt.Sprintf("sqlite source %q at %s", s.Name, path)
 	if s.Name == "" {
 		where = fmt.Sprintf("sqlite at %s", path)
@@ -246,16 +252,13 @@ func sqliteUnavailableError(s run.Source, cause string) error {
 	return fmt.Errorf("%s: task database unavailable: %s; check sqlite.sources[].path and file permissions, or inspect it with `lodo sqlite db`", where, cause)
 }
 
-// displayLogseqEndpoint names the endpoint in diagnostics; sources built
-// by hand in tests may carry none.
-func displayLogseqEndpoint(s run.Source) string {
+// displaySQLitePath names the local database path in diagnostics; sources
+// built by hand in tests may carry none.
+func displaySQLitePath(s run.Source) string {
 	if strings.TrimSpace(s.APIURL) != "" {
 		return s.APIURL
 	}
-	if s.Backend == sqlite.Backend {
-		return "(unknown path)"
-	}
-	return "(unknown api_url)"
+	return "(unknown path)"
 }
 
 // isLogseqAuthFailure recognizes HTTP 401/403 and the denial messages,

@@ -408,13 +408,13 @@ var ErrLogseqInsecure = errors.New("logseq.insecure is no longer supported becau
 func checkAPIURL(field, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Opaque != "" || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
-		return fmt.Errorf("%s %q: must be an absolute http(s) URL", field, raw)
+		return fmt.Errorf("%s: must be an absolute http(s) URL", field)
 	}
 	if u.User != nil {
-		return fmt.Errorf("%s %q: must not include userinfo", field, raw)
+		return fmt.Errorf("%s: must not include userinfo", field)
 	}
 	if u.Scheme == "http" && !norm.IsLoopbackHost(u.Hostname()) {
-		return fmt.Errorf("%s %q: plain http is only allowed on loopback; use https with a trusted CA (logseq.ca_file or logseq.graphs[].ca_file)", field, raw)
+		return fmt.Errorf("%s: plain http is only allowed on loopback; use https with a trusted CA (logseq.ca_file or logseq.graphs[].ca_file)", field)
 	}
 	return nil
 }
@@ -669,7 +669,7 @@ func resolveConfigPath(raw, configDir string) (string, error) {
 // clear text.
 func checkKeepURL(field, raw string) error {
 	if err := keep.ValidateEndpointURL(raw); err != nil {
-		return fmt.Errorf("keep.%s %q: %w", field, raw, err)
+		return fmt.Errorf("keep.%s: %w", field, err)
 	}
 	return nil
 }
@@ -1011,7 +1011,7 @@ func (c Credentials) KeepTrustedOrigins() ([]string, error) {
 		}
 		origin, err := keep.ParseTrustedOrigin(raw)
 		if err != nil {
-			return nil, fmt.Errorf("keep.trusted_origins[%d] %q: %w", i, raw, err)
+			return nil, fmt.Errorf("keep.trusted_origins[%d]: %w", i, err)
 		}
 		if !seen[origin] {
 			seen[origin] = true

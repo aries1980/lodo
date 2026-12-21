@@ -15,6 +15,7 @@ import (
 	"github.com/aries1980/lodo/internal/graph"
 	"github.com/aries1980/lodo/internal/keep"
 	"github.com/aries1980/lodo/internal/norm"
+	"github.com/aries1980/lodo/internal/redact"
 )
 
 // MobileBase is the private mobile Keep API root, bound to Google's API
@@ -83,7 +84,7 @@ func NewClient(opts Options) (*Client, error) {
 		base = MobileBase
 	}
 	if _, err := keep.ValidateEndpoint(base, keep.ProductionSyncOrigin, opts.TrustedOrigins); err != nil {
-		return nil, fmt.Errorf("keep personal: base %q: %w", base, err)
+		return nil, fmt.Errorf("keep personal: %w", err)
 	}
 	hc := opts.HTTPClient
 	if hc == nil {
@@ -154,7 +155,7 @@ func (c *Client) call(ctx context.Context, path string, in, out any) error {
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("keep personal: encode %s: %w", path, err)
+			return fmt.Errorf("keep personal: encode %s: %w", path, redact.Error(err, c.master))
 		}
 		body = data
 	}
@@ -163,21 +164,22 @@ func (c *Client) call(ctx context.Context, path string, in, out any) error {
 		if err != nil {
 			return err
 		}
+		secrets := []string{c.master, token}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 		if err != nil {
-			return fmt.Errorf("keep personal: %w", err)
+			return fmt.Errorf("keep personal: %w", redact.HTTPError(err, c.baseURL, secrets...))
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Authorization", "OAuth "+token)
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return fmt.Errorf("keep personal: %s: %w", path, err)
+			return fmt.Errorf("keep personal: %s: %w", path, redact.HTTPError(err, c.baseURL, secrets...))
 		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 		_ = resp.Body.Close()
 		if readErr != nil {
-			return fmt.Errorf("keep personal: %s: read response: %w", path, readErr)
+			return fmt.Errorf("keep personal: %s: read response: %w", path, redact.Error(readErr, secrets...))
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			c.invalidateToken()
@@ -187,15 +189,14 @@ func (c *Client) call(ctx context.Context, path string, in, out any) error {
 			return &keep.APIError{
 				StatusCode: resp.StatusCode,
 				Op:         "POST " + path,
-				Status:     resp.Status,
-				Message:    snippet(data),
+				Status:     redact.Status(resp.StatusCode),
 			}
 		}
 		if out == nil || len(bytes.TrimSpace(data)) == 0 {
 			return nil
 		}
 		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("keep personal: %s: decode: %w (body: %s)", path, err, snippet(data))
+			return fmt.Errorf("keep personal: %s: decode response: %w", path, redact.Error(err, secrets...))
 		}
 		return nil
 	}

@@ -39,10 +39,10 @@ type BusySource interface {
 // Source is one task backend to read: its client plus identity.
 // Name is the source slug (empty in single-source mode), Order the config
 // index for deterministic cross-source ordering, DefaultTimeMap the
-// source-level fallback Time Map slug. APIURL is the endpoint the client
-// dials; it is carried for diagnostics so an unreachable source names
-// itself. Backend names the adapter ("logseq", "keep-official",
-// "keep-unofficial", …) for diagnostics and probe messages.
+// source-level fallback Time Map slug. APIURL is the endpoint (or SQLite
+// path) the client dials; it is carried only to redact transport errors and
+// for local SQLite path diagnostics. Backend names the adapter ("logseq",
+// "keep-official", "keep-unofficial", …) for diagnostics and probe messages.
 type Source struct {
 	Name           string
 	Order          int

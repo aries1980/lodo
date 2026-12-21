@@ -125,7 +125,7 @@ func TestInsertPatchDeleteRoundTrip(t *testing.T) {
 	}
 }
 
-func TestWriteErrorSurfacesMessage(t *testing.T) {
+func TestWriteErrorRedactsBodyKeepsStatus(t *testing.T) {
 	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -137,7 +137,8 @@ func TestWriteErrorSurfacesMessage(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 	if _, err := c.Insert(t.Context(), Event{ID: "x"}); err == nil ||
-		!strings.Contains(err.Error(), "calendar is read-only") {
-		t.Fatalf("Insert err = %v, want the API message", err)
+		strings.Contains(err.Error(), "calendar is read-only") ||
+		!strings.Contains(err.Error(), "403") {
+		t.Fatalf("Insert err = %v, want status 403 without the response body", err)
 	}
 }

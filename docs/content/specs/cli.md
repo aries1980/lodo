@@ -68,15 +68,21 @@ pipes, CI, or `--json` runs.
 | `--keep-token TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | One-run personal Keep master token (overrides file and `LODO_KEEP_TOKEN`). Not persisted. |
 | `--keep-source-token NAME=TOKEN` | `check`, `schedule`, `forecast`, `refresh`, `explain` | Repeatable per-source Keep master token (overrides file and `LODO_KEEP_TOKEN_<SOURCE>`). Not persisted. |
 | `--source NAME`, `--email ADDRESS` | `auth keep` | Source name and Google account to authenticate. |
-| `--oauth-token COOKIE` | `auth keep` | Browser `oauth_token` cookie to exchange; otherwise prompted. |
-| `--master-token TOKEN` | `auth keep` | Store a master token minted elsewhere. |
+| `--oauth-token COOKIE` | `auth keep` | Automation only: browser `oauth_token` cookie to exchange; prefer the hidden prompt. |
+| `--master-token TOKEN` | `auth keep` | Automation only: store a master token minted elsewhere; prefer the prompt. |
 | `--google-client-id ID`, `--google-client-secret SECRET`, `--google-refresh-token TOKEN` | `check`, `schedule`, `forecast`, `refresh` | One-run Google credentials (override file and `LODO_GOOGLE_*`). Not persisted. |
-| `--google-client-id ID`, `--google-client-secret SECRET` | `auth google` | Client pair for the flow (overrides file and env). |
-| `--google-refresh-token TOKEN` | `auth google` | Store this grant directly without running the browser flow. |
+| `--google-client-id ID`, `--google-client-secret SECRET` | `auth google` | Client pair for the flow (overrides file and env; prefer the credentials file or environment for the secret). |
+| `--google-refresh-token TOKEN` | `auth google` | Automation only: store this grant directly without running the browser flow; prefer the browser flow or `LODO_GOOGLE_REFRESH_TOKEN`. |
 | `--strict` | `check`, `schedule` (including `schedule --dry-run`) | Treat reported problems as a non-zero exit. Dry-run strict checks forecast shortfalls without writing to the calendar. |
 | `--verbose` | all | Show placement reasoning: `check`/`forecast`/`schedule` add per-task decision summaries (consideration order, tie-break, outcome); `explain` is always full detail and `--verbose` adds the whole consideration order. Full per-task detail lives in `lodo explain <task-id>`. |
 | `--yes`, `-y` | `check`, `forecast`, `schedule`, `explain`, `state bind` | Answer yes to prompts: create a missing Time Maps page or confirm binding a zero-binding unbound store without asking. Not persisted. |
 | `--force` | `state bind` | Bind an unbound legacy state file even if some stored bindings are absent or unmanaged on the target calendar. |
+
+Prefer prompts over secret flags: `lodo auth keep` hides typed input on a TTY
+and still accepts piped stdin, while `lodo auth google` completes the browser
+(or pasted redirect) flow. Put long-lived secrets in `credentials.json` or
+environment variables when possible; flags suit automation only because they
+can surface in shell history or process listings.
 
 ### Missing Time Maps page
 
@@ -111,7 +117,8 @@ to stderr, so `--json` stdout stays pipeable.
   `Summary:` footer per command. `ui.theme` set to a shipped scheme
   (e.g. `monokai`) or a custom theme file enables colors; colors stay off with `--disable-colors`,
   `NO_COLOR`, `TERM=dumb`, or a non-TTY. Errors print as
-  `error: <what> — <fix>` (red under a color theme). Control characters in
+  `error: <what> — <fix>` (red under a color theme). Errors never include
+  tokens, cookies, response bodies or endpoint URLs. Control characters in
   backend-supplied text are escaped visibly (for example `\x1b`, `\n`, `\r`,
   `\t`) before styling and tabwriter alignment, keeping each value on its
   output line; authored Markdown, Unicode, and stored/JSON values are
@@ -121,8 +128,8 @@ to stderr, so `--json` stdout stays pipeable.
   `message`, plus `service: lodo`, `command`, `event`
   (`run.start`, `run.finish`, `calendar.warning`, `run.error`), and
   counts (`blocks`, `shortfalls`, `writes`, `orphaned`, `duration_ms`,
-  `exit_code`). No tokens are logged. Pair with `--json` for a
-  machine-readable result on stdout:
+  `exit_code`). No tokens, cookies, response bodies or endpoint URLs are
+  logged. Pair with `--json` for a machine-readable result on stdout:
 
 ```sh
 lodo --log-format=json --json schedule 1>result.json 2>run.log.jsonl

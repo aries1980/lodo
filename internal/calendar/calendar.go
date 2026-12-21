@@ -22,6 +22,7 @@ import (
 
 	"github.com/aries1980/lodo/internal/grid"
 	"github.com/aries1980/lodo/internal/jsonx"
+	"github.com/aries1980/lodo/internal/redact"
 )
 
 // GoogleBase is the Calendar API v3 root the real client talks to.
@@ -76,7 +77,7 @@ func NewClient(hc *http.Client, id, base string) (*Client, error) {
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("google calendar client: base %q: must be an absolute http(s) URL", base)
+		return nil, fmt.Errorf("google calendar client: base URL must be an absolute http(s) URL")
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
@@ -412,7 +413,7 @@ func (c *Client) get(ctx context.Context, path []string, q url.Values, out any) 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return fmt.Errorf("google calendar api: %s: %w", c.label, err)
+		return fmt.Errorf("google calendar api: %s: %w", c.label, redact.HTTPError(err, c.base.String()))
 	}
 	return c.do(req, strings.Join(path, "/"), out, http.StatusOK)
 }
@@ -432,13 +433,13 @@ func (c *Client) writeIfMatch(ctx context.Context, method string, path []string,
 	if in != nil {
 		raw, err := jsonx.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("google calendar api: %s (%s): %w", c.label, strings.Join(path, "/"), err)
+			return fmt.Errorf("google calendar api: %s (%s): %w", c.label, strings.Join(path, "/"), redact.Error(err))
 		}
 		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return fmt.Errorf("google calendar api: %s: %w", c.label, err)
+		return fmt.Errorf("google calendar api: %s: %w", c.label, redact.HTTPError(err, c.base.String()))
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -450,21 +451,22 @@ func (c *Client) writeIfMatch(ctx context.Context, method string, path []string,
 }
 
 // do executes one API request, checks its status, and decodes out when the
-// body is non-empty. Failures carry Google's {"error":{"message"}} or a body
-// snippet. A response body's close error is never actionable.
+// body is non-empty. Failures keep the HTTP status only; response bodies never
+// reach an error. A response body's close error is never actionable.
 func (c *Client) do(req *http.Request, path string, out any, okStatuses ...int) error {
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		if isAuthFailure(err) {
-			return fmt.Errorf("google calendar api: %s (%s): google auth expired or revoked (invalid_grant); run `lodo auth google` again to re-authorize: %w", c.label, path, errorCause(err))
+		cause := redact.HTTPError(err, c.base.String())
+		if isAuthFailure(err) || isAuthFailure(cause) {
+			return fmt.Errorf("google calendar api: %s (%s): google auth expired or revoked (invalid_grant); run `lodo auth google` again to re-authorize: %w", c.label, path, cause)
 		}
-		return fmt.Errorf("google calendar api: %s (%s): %w", c.label, path, errorCause(err))
+		return fmt.Errorf("google calendar api: %s (%s): %w", c.label, path, cause)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
-		return fmt.Errorf("google calendar api: %s (%s): %w", c.label, path, err)
+		return fmt.Errorf("google calendar api: %s (%s): %w", c.label, path, redact.Error(err))
 	}
 	ok := false
 	for _, s := range okStatuses {
@@ -474,27 +476,23 @@ func (c *Client) do(req *http.Request, path string, out any, okStatuses ...int) 
 		}
 	}
 	if !ok {
-		msg := decodeError(data)
-		if msg == "" {
-			msg = snippet(data)
-		}
-		return &APIError{StatusCode: resp.StatusCode, Message: msg, Path: path, Calendar: c.label}
+		return &APIError{StatusCode: resp.StatusCode, Path: path, Calendar: c.label}
 	}
 	if out == nil || len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}
 	if err := jsonx.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("google calendar api: %s (%s): decode: %w (body: %s)", c.label, path, err, snippet(data))
+		return fmt.Errorf("google calendar api: %s (%s): decode response: %w", c.label, path, redact.Error(err))
 	}
 	return nil
 }
 
 // APIError is one Google Calendar API failure with its HTTP status, so the
 // multi-calendar read can tell a per-calendar 403/404 (warn-and-continue)
-// from an auth or network failure (fail the run). Message is Google's own
-// {"error":{"message"}} or a body snippet. Calendar names the calendar in
-// errors (`write calendar "id"`, `read calendar "id"`, or `calendar "id"`
-// standalone); empty keeps the legacy path-only shape.
+// from an auth or network failure (fail the run). Message is optional safe
+// diagnostic text; response bodies never populate it. Calendar names the
+// calendar in errors (`write calendar "id"`, `read calendar "id"`, or
+// `calendar "id"` standalone); empty keeps the legacy path-only shape.
 type APIError struct {
 	StatusCode int
 	Message    string
@@ -503,13 +501,20 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.Calendar != "" {
-		if e.StatusCode == http.StatusUnauthorized {
-			return fmt.Sprintf("google calendar api: %s (%s): HTTP %d: %s; google auth expired or revoked; run `lodo auth google` again to re-authorize", e.Calendar, e.Path, e.StatusCode, e.Message)
-		}
-		return fmt.Sprintf("google calendar api: %s (%s): HTTP %d: %s", e.Calendar, e.Path, e.StatusCode, e.Message)
+	prefix := fmt.Sprintf("google calendar api: %s (%s): HTTP %d", e.Calendar, e.Path, e.StatusCode)
+	if e.Calendar == "" {
+		prefix = fmt.Sprintf("google calendar api: %s: HTTP %d", e.Path, e.StatusCode)
 	}
-	return fmt.Sprintf("google calendar api: %s: HTTP %d: %s", e.Path, e.StatusCode, e.Message)
+	if e.Message != "" {
+		prefix += ": " + e.Message
+	}
+	if e.Calendar != "" && e.StatusCode == http.StatusUnauthorized {
+		return prefix + "; google auth expired or revoked; run `lodo auth google` again to re-authorize"
+	}
+	if e.StatusCode == http.StatusUnauthorized {
+		return prefix + "; google auth expired or revoked; run `lodo auth google` again to re-authorize"
+	}
+	return prefix
 }
 
 // isAuthFailure reports whether err is a failed OAuth refresh because the
@@ -534,36 +539,4 @@ func StatusCodeOf(err error) (int, bool) {
 		return apiErr.StatusCode, true
 	}
 	return 0, false
-}
-
-// decodeError reads Google's error body: {"error": {"message": "…"}}.
-func decodeError(data []byte) string {
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if jsonx.Unmarshal(data, &e) == nil && e.Error.Message != "" {
-		return e.Error.Message
-	}
-	return ""
-}
-
-// errorCause shortens the transport noise: a *url.Error wraps the real
-// cause (dial refused, timeout), so it is unwrapped for the message.
-func errorCause(err error) error {
-	if uErr, ok := errors.AsType[*url.Error](err); ok {
-		return uErr.Err
-	}
-	return err
-}
-
-// snippet renders a short body prefix for error messages.
-func snippet(data []byte) string {
-	const at = 300
-	s := string(data)
-	if len(s) > at {
-		s = s[:at] + "…"
-	}
-	return strings.TrimSpace(s)
 }

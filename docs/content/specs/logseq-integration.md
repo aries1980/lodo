@@ -83,8 +83,9 @@ probes.
 - Auth rejections (401/403, access denied) fail immediately without retry: a wrong
   token will not fix itself. A cancelled run aborts without further attempts.
 - The first source that stays down aborts the run; later graphs are not probed, so the
-  error names the one endpoint to fix (`graph "family" at http://...` in multi-graph
-  mode). DB-graph failures say `DB graph` (`graph "work": logseq DB graph
+  error names the failing graph (`graph "family"` in multi-graph mode) and points at
+  `logseq.api_url`. Diagnostics never include endpoint URLs, tokens or response bodies.
+  DB-graph failures say `DB graph` (`graph "work": logseq DB graph
   unavailable ...`), so the flavour in use is visible in the error.
 
 ## Flavours

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aries1980/lodo/internal/keep"
+	"github.com/aries1980/lodo/internal/redact"
 )
 
 const (
@@ -106,7 +107,7 @@ func (a *authClient) ExchangeToken(ctx context.Context, email, oauthToken, devic
 	}
 	token := strings.TrimSpace(values.Get("Token"))
 	if token == "" {
-		return "", authFailure("keep denied access: the browser oauth_token was rejected; sign in again and copy a fresh oauth_token cookie", values)
+		return "", authFailure("keep denied access: the browser oauth_token was rejected; sign in again and copy a fresh oauth_token cookie")
 	}
 	return token, nil
 }
@@ -136,7 +137,7 @@ func (a *authClient) OAuthToken(ctx context.Context, email, masterToken, deviceI
 	}
 	token := strings.TrimSpace(values.Get("Auth"))
 	if token == "" {
-		return "", time.Time{}, authFailure("keep denied access: the master token was rejected; re-run `lodo auth keep --source <name>`", values)
+		return "", time.Time{}, authFailure("keep denied access: the master token was rejected; re-run `lodo auth keep --source <name>`")
 	}
 	expiry := a.now().Add(50 * time.Minute)
 	if raw := strings.TrimSpace(values.Get("Expiry")); raw != "" {
@@ -148,9 +149,10 @@ func (a *authClient) OAuthToken(ctx context.Context, email, masterToken, deviceI
 }
 
 func (a *authClient) post(ctx context.Context, form url.Values) (url.Values, error) {
+	secrets := []string{form.Get("Token"), form.Get("EncryptedPasswd")}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.url, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("keep auth: %w", err)
+		return nil, fmt.Errorf("keep auth: %w", redact.HTTPError(err, a.url, secrets...))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept-Encoding", "identity")
@@ -158,15 +160,15 @@ func (a *authClient) post(ctx context.Context, form url.Values) (url.Values, err
 
 	resp, err := a.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("keep auth: %s: %w", a.url, err)
+		return nil, fmt.Errorf("keep auth: request failed: %w", redact.HTTPError(err, a.url, secrets...))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("keep auth: read response: %w", err)
+		return nil, fmt.Errorf("keep auth: read response: %w", redact.Error(err, secrets...))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("keep auth: %s: HTTP %s: %s", a.url, resp.Status, snippet(data))
+		return nil, fmt.Errorf("keep auth: HTTP %s", redact.Status(resp.StatusCode))
 	}
 	return parseAuthResponse(data), nil
 }
@@ -200,19 +202,8 @@ func parseAuthResponse(data []byte) url.Values {
 	return values
 }
 
-func authFailure(prefix string, values url.Values) error {
-	code := strings.TrimSpace(values.Get("Error"))
-	detail := strings.TrimSpace(values.Get("ErrorDetail"))
-	switch {
-	case code == "" && detail == "":
-		return fmt.Errorf("%s", prefix)
-	case detail == "":
-		return fmt.Errorf("%s (%s)", prefix, code)
-	case code == "":
-		return fmt.Errorf("%s (%s)", prefix, detail)
-	default:
-		return fmt.Errorf("%s (%s: %s)", prefix, code, detail)
-	}
+func authFailure(prefix string) error {
+	return fmt.Errorf("%s", prefix)
 }
 
 // defaultHTTPClient builds the client the Android auth endpoint and the
@@ -227,13 +218,4 @@ func defaultHTTPClient(timeout time.Duration) *http.Client {
 	tr := transport.Clone()
 	tr.ForceAttemptHTTP2 = true
 	return &http.Client{Timeout: timeout, Transport: tr}
-}
-
-func snippet(data []byte) string {
-	const at = 300
-	s := strings.TrimSpace(string(data))
-	if len(s) > at {
-		return s[:at] + "…"
-	}
-	return s
 }

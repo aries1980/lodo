@@ -33,7 +33,8 @@ authored multiline block bodies keep real line breaks. Pasted filter and page
 names are constrained to one line, and `# lodo-tui:` hint metadata built from
 a destination or Time Map name stays on its hint line and cannot add draft
 properties. Escaping affects display only: authored Markdown, Unicode, stored
-block values, and JSON payloads are unchanged.
+block values, and JSON payloads are unchanged. Backend errors shown in the
+status line never include tokens, cookies, response bodies or endpoint URLs.
 
 ## List
 

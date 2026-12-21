@@ -20,6 +20,7 @@ import (
 	"github.com/aries1980/lodo/internal/jsonx"
 	"github.com/aries1980/lodo/internal/norm"
 	"github.com/aries1980/lodo/internal/parse"
+	"github.com/aries1980/lodo/internal/redact"
 )
 
 // DefaultTimeout bounds one API call. The app runs locally; a call that sits
@@ -56,10 +57,10 @@ func NewClientForFlavour(apiURL, token string, hc *http.Client, flavour string) 
 		u.Scheme = strings.ToLower(u.Scheme)
 	}
 	if err != nil || u.Opaque != "" || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" || u.User != nil {
-		return nil, fmt.Errorf("logseq client: %q: must be an absolute http(s) URL", apiURL)
+		return nil, fmt.Errorf("logseq client: api_url must be an absolute http(s) URL")
 	}
 	if u.Scheme == "http" && !norm.IsLoopbackHost(u.Hostname()) {
-		return nil, fmt.Errorf("logseq client: %q: plain http is only allowed on loopback; use https with logseq.ca_file for a private CA", apiURL)
+		return nil, fmt.Errorf("logseq client: plain http is only allowed on loopback; use https with logseq.ca_file for a private CA")
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
@@ -166,14 +167,14 @@ func (c *apiClient) call(ctx context.Context, method string, args []any, out any
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base.String(), bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("logseq api: %w", err)
+		return fmt.Errorf("logseq api: %s: %w", method, redact.HTTPError(err, c.base.String(), c.token))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		cause := errorCause(err)
+		cause := redact.HTTPError(err, c.base.String(), c.token)
 		wrapped := fmt.Errorf("logseq api: %s: %w", method, cause)
 		if tlsHint(cause) != "" {
 			wrapped = fmt.Errorf("logseq api: %s: %w (%s)", method, cause, tlsHint(cause))
@@ -187,23 +188,60 @@ func (c *apiClient) call(ctx context.Context, method string, args []any, out any
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
-		return &uncertainCallError{err: fmt.Errorf("logseq api: %s: %w", method, err)}
+		return &uncertainCallError{err: fmt.Errorf("logseq api: %s: %w", method, redact.Error(err, c.token))}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &APIError{StatusCode: resp.StatusCode, Method: method, Status: resp.Status, Message: snippet(data)}
+		apiErr := &APIError{
+			StatusCode: resp.StatusCode,
+			Method:     method,
+			Status:     redact.Status(resp.StatusCode),
+		}
+		if reason := authDenialReason(data); reason != "" {
+			apiErr.Message = reason
+		}
+		return apiErr
 	}
 
 	var apiErr errorBody
 	if err := jsonx.Unmarshal(data, &apiErr); err == nil && apiErr.Error != "" {
-		return fmt.Errorf("logseq api: %s: %s", method, apiErr.Error)
+		if reason := authDenialReason([]byte(apiErr.Error)); reason != "" {
+			return fmt.Errorf("logseq api: %s: %s", method, reason)
+		}
+		return fmt.Errorf("logseq api: %s: server error", method)
 	}
 	if out == nil {
 		return nil
 	}
 	if err := jsonx.Unmarshal(data, out); err != nil {
-		return &uncertainCallError{err: fmt.Errorf("logseq api: %s: decode: %w (body: %s)", method, err, snippet(data))}
+		return &uncertainCallError{err: fmt.Errorf("logseq api: %s: decode response: %w", method, redact.Error(err, c.token))}
 	}
 	return nil
+}
+
+// authDenialReason extracts only a canonical auth-denial phrase from a
+// response body; the body itself never reaches an error.
+func authDenialReason(data []byte) string {
+	text := ""
+	var parsed errorBody
+	if jsonx.Unmarshal(data, &parsed) == nil && parsed.Error != "" {
+		text = parsed.Error
+	} else {
+		if len(data) > 300 {
+			data = data[:300]
+		}
+		text = string(data)
+	}
+	lower := strings.ToLower(text)
+	switch {
+	case strings.Contains(lower, "access denied"):
+		return "Access Denied"
+	case strings.Contains(lower, "unauthorized"):
+		return "Unauthorized"
+	case strings.Contains(lower, "forbidden"):
+		return "Forbidden"
+	default:
+		return ""
+	}
 }
 
 // callWrite is call for a mutating method: transport and success-decode
@@ -229,15 +267,6 @@ func (c *apiClient) callWrite(ctx context.Context, method string, args []any, ou
 // to have.
 const readLimit = 64 << 20
 
-// errorCause shortens the transport noise: a *url.Error wraps the real
-// cause (dial refused, timeout), so it is unwrapped for the message.
-func errorCause(err error) error {
-	if uErr, ok := errors.AsType[*url.Error](err); ok {
-		return uErr.Err
-	}
-	return err
-}
-
 // tlsHint names the fix when the handshake failed on trust: the stock app
 // serves plain HTTP, so an https api_url against a self-signed or
 // private-CA endpoint fails here with x509 unknown authority. The hint
@@ -256,16 +285,6 @@ func tlsHint(err error) string {
 		return hint
 	}
 	return ""
-}
-
-// snippet renders a short body prefix for error messages.
-func snippet(data []byte) string {
-	const at = 300
-	s := string(data)
-	if len(s) > at {
-		s = s[:at] + "…"
-	}
-	return strings.TrimSpace(s)
 }
 
 // Ping probes whether the app answers at all by calling

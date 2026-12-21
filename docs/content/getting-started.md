@@ -93,9 +93,11 @@ calendar:
 ```
 
 Secrets also work as env vars (`LODO_LOGSEQ_TOKEN`, `LODO_GOOGLE_CLIENT_ID`,
-`LODO_GOOGLE_CLIENT_SECRET`, `LODO_GOOGLE_REFRESH_TOKEN`) and one-run flags
-(`--logseq-token`, `--window-days`, `--read-calendar`, …). Overrides are never
-persisted. Full table: [Configuration](specs/configuration.md).
+`LODO_GOOGLE_CLIENT_SECRET`, `LODO_GOOGLE_REFRESH_TOKEN`); prefer the
+credentials file or environment over secret flags, which can surface in shell
+history or process listings. Interactive auth prompts hide secret input, and
+one-run overrides such as `--window-days` and `--read-calendar` never persist.
+Full table: [Configuration](specs/configuration.md).
 
 Multiple graphs (work / family / personal)? Give each Logseq window its own
 HTTP port and list them under `logseq.graphs` with a `default_time_map` each —
@@ -167,7 +169,8 @@ runs is never clobbered.
   by default) and token. Remote URLs require HTTPS; for a self-signed or private-CA
   certificate set `logseq.ca_file` (or per graph `logseq.graphs[].ca_file`) instead
   of the removed `logseq.insecure`. 401/403 fails immediately without retry — fix
-  the token (`LODO_LOGSEQ_TOKEN`, `--logseq-token`, per-graph `--logseq-graph-token`).
+  the token (`logseq.token` in `credentials.json`, `LODO_LOGSEQ_TOKEN`, or as a
+  last resort one-run `--logseq-token` / `--logseq-graph-token`).
 * **Calendar auth failed** — HTTP 401 or `invalid_grant` names the calendar
   (`write calendar "primary"`, `read calendar "…"`) and means the grant is expired or
   revoked: re-run `auth google` with the account whose calendar `calendar.id` names;

@@ -349,19 +349,24 @@ Lowest to highest, per field, for one run. Nothing but the files persists:
    | `--window-days`, `--timezone`, `--read-calendar` | `scheduling.*`, `calendar.read_calendars` |
 
 In other words: files first, environment overrides the files, command-line
-flags always overwrite whatever was set before. `lodo auth google
---google-refresh-token` with the client pair stores the grant directly
-without running the browser flow.
+flags always overwrite whatever was set before. Prefer the interactive auth
+prompts (for example `lodo auth keep`, whose TTY input is hidden and which
+still accepts piped input) and the browser flow; `lodo auth google
+--google-refresh-token` with the client pair stores the grant directly for
+automation without running the browser flow.
 
 {{< hint type="warning" title="Secrets on the command line" >}}
-Flags suit one-off runs; they can surface in shell history or `ps`,
-so environment or files remain the default for routine use.
+Prefer interactive prompts, `credentials.json` or environment variables for
+secrets. Flags suit one-off automation only; they can surface in shell history
+or `ps`.
 {{< /hint >}}
 
 ## Overrides
 
 Settings and secrets with a CLI twin may be overridden for a single run (e.g.
-`--window-days 30`, `--logseq-token …`). Overrides are not persisted.
+`--window-days 30`, `--timezone Europe/Paris`). Overrides are not persisted.
+Prefer env vars or `credentials.json` for secrets; secret flags are for
+automation only and can surface in shell history or `ps`.
 The repeatable `--read-calendar` flag replaces the `read_calendars` list for one
 run when given at least once. See Precedence above for how files, environment,
 and flags combine.

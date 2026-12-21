@@ -24,7 +24,7 @@ func ValidateEndpointURL(raw string) error {
 		return err
 	}
 	if u.Scheme != "https" && !IsLoopbackHost(u.Hostname()) {
-		return fmt.Errorf("endpoint %q must use https (plain http only on loopback)", raw)
+		return fmt.Errorf("endpoint must use https (plain http only on loopback)")
 	}
 	return nil
 }
@@ -41,18 +41,18 @@ func ValidateEndpoint(raw, productionOrigin string, trustedOrigins []string) (st
 		return origin, nil
 	}
 	if u.Scheme != "https" && !IsLoopbackHost(u.Hostname()) {
-		return "", fmt.Errorf("endpoint %q must use https (plain http only on loopback)", raw)
+		return "", fmt.Errorf("endpoint must use https (plain http only on loopback)")
 	}
 	for _, candidate := range trustedOrigins {
 		trusted, err := ParseTrustedOrigin(candidate)
 		if err != nil {
-			return "", fmt.Errorf("trusted origin %q: %w", candidate, err)
+			return "", fmt.Errorf("trusted origin: %w", err)
 		}
 		if trusted == origin {
 			return origin, nil
 		}
 	}
-	return "", fmt.Errorf("endpoint %q origin %s is not trusted; add it to keep.trusted_origins in credentials.json or set LODO_KEEP_TRUSTED_ORIGINS", raw, origin)
+	return "", fmt.Errorf("endpoint origin is not trusted; add it to keep.trusted_origins in credentials.json or set LODO_KEEP_TRUSTED_ORIGINS")
 }
 
 // ParseTrustedOrigin validates one explicitly trusted origin and returns its

@@ -109,7 +109,7 @@ func TestCheckLogseqAvailablePassesWhenAllAnswer(t *testing.T) {
 	}
 }
 
-func TestCheckLogseqAvailableNamesUnreachableEndpoint(t *testing.T) {
+func TestCheckLogseqAvailableNamesUnreachableSource(t *testing.T) {
 	c := &pingClient{pingErr: errors.New("logseq api: logseq.Editor.get_all_pages: connection refused")}
 	sources := []run.Source{
 		{Client: c, APIURL: "http://127.0.0.1:12315/api"},
@@ -122,10 +122,13 @@ func TestCheckLogseqAvailableNamesUnreachableEndpoint(t *testing.T) {
 		t.Fatal("check succeeded against a dead app")
 	}
 	msg := err.Error()
-	for _, want := range []string{"logseq unavailable", "http://127.0.0.1:12315/api", "connection refused", "HTTP API enabled", "logseq.api_url"} {
+	for _, want := range []string{"logseq unavailable", "connection refused", "HTTP API enabled", "logseq.api_url"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("error = %q, want %q", msg, want)
 		}
+	}
+	if strings.Contains(msg, "http://127.0.0.1:12315/api") {
+		t.Fatalf("error = %q, must not name the endpoint", msg)
 	}
 	// Refused is retried (cheap) and each retry is announced.
 	if int(c.calls.Load()) != logseqProbeAttempts {
@@ -149,10 +152,11 @@ func TestCheckLogseqAvailableNamesGraph(t *testing.T) {
 		t.Fatal("check succeeded with the second graph down")
 	}
 	msg := err.Error()
-	for _, want := range []string{`graph "family"`, "http://127.0.0.1:12316/api"} {
-		if !strings.Contains(msg, want) {
-			t.Fatalf("error = %q, want %q", msg, want)
-		}
+	if !strings.Contains(msg, `graph "family"`) {
+		t.Fatalf("error = %q, want the failing graph named", msg)
+	}
+	if strings.Contains(msg, "http://127.0.0.1:12316/api") {
+		t.Fatalf("error = %q, must not name the endpoint", msg)
 	}
 	if strings.Contains(msg, `"work"`) {
 		t.Fatalf("error = %q, must name the failing graph, not the healthy one", msg)
@@ -294,10 +298,13 @@ func TestProbeRetryMessageNamesGraphAndTimeouts(t *testing.T) {
 		Err:         errors.New("boom"),
 	}
 	msg := logseqProbeRetryMessage(a)
-	for _, want := range []string{`graph "family"`, "http://127.0.0.1:12316/api", "2s", "attempt 1 of 3", "retrying"} {
+	for _, want := range []string{`graph "family"`, "2s", "attempt 1 of 3", "retrying"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("message = %q, want %q", msg, want)
 		}
+	}
+	if strings.Contains(msg, "http://127.0.0.1:12316/api") {
+		t.Fatalf("message = %q, must not name the endpoint", msg)
 	}
 }
 
@@ -333,7 +340,7 @@ func TestCheckLogseqAvailableRetriesPortsContainingStatusCodes(t *testing.T) {
 					t.Fatal("dead endpoint was accepted")
 				}
 				msg := err.Error()
-				if !strings.Contains(msg, "logseq unavailable") || !strings.Contains(msg, endpoint) || !strings.Contains(msg, "HTTP API enabled") {
+				if !strings.Contains(msg, "logseq unavailable") || strings.Contains(msg, endpoint) || !strings.Contains(msg, "HTTP API enabled") {
 					t.Fatalf("wrong availability diagnostic: %s", msg)
 				}
 				if strings.Contains(msg, "denied access") {

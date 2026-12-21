@@ -181,21 +181,21 @@ func TestGetByIDAndNotFound(t *testing.T) {
 		t.Fatalf("Get id = %q", e.ID)
 	}
 	if _, err := c.Get(t.Context(), "absent"); err == nil ||
-		!strings.Contains(err.Error(), "no such event") {
-		t.Fatalf("Get(absent) = %v, want the 404's message", err)
+		!strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "no such event") {
+		t.Fatalf("Get(absent) = %v, want HTTP 404 without the response body", err)
 	}
 }
 
-func TestAPIErrorSurfacesTheMessage(t *testing.T) {
+func TestAPIErrorRedactsBodyKeepsStatus(t *testing.T) {
 	fa := &fakeAPI{fail: true}
 	c, err := NewClient(nil, "primary", fa.serve(t))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 	if _, err := c.List(t.Context(), london32(t), london32(t).Add(time.Hour)); err == nil ||
-		!strings.Contains(err.Error(), "your calendar is not shared") ||
+		strings.Contains(err.Error(), "your calendar is not shared") ||
 		!strings.Contains(err.Error(), "403") {
-		t.Fatalf("List err = %v, want the calendar's own message", err)
+		t.Fatalf("List err = %v, want status 403 without the response body", err)
 	}
 }
 
@@ -431,10 +431,13 @@ func TestAPI401HintsReauth(t *testing.T) {
 		t.Fatal("List succeeded, want the 401 to fail")
 	}
 	msg := err.Error()
-	for _, want := range []string{`calendar "primary"`, "401", "invalid authentication", "lodo auth google"} {
+	for _, want := range []string{`calendar "primary"`, "401", "lodo auth google"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("List err = %q, want it to contain %q", msg, want)
 		}
+	}
+	if strings.Contains(msg, "invalid authentication") {
+		t.Fatalf("List err = %q leaked the response body", msg)
 	}
 }
 

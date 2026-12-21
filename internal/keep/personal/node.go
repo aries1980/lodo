@@ -85,13 +85,13 @@ func (n *node) reparse() error {
 	n.timestamps = nodeTimestamps{}
 	if raw := n.raw["timestamps"]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &n.timestamps); err != nil {
-			return fmt.Errorf("keep personal: node %s timestamps: %w", n.id, err)
+			return fmt.Errorf("keep personal: node timestamps: %w", err)
 		}
 	}
 	n.labels = nil
 	if raw := n.raw["labelIds"]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &n.labels); err != nil {
-			return fmt.Errorf("keep personal: node %s labels: %w", n.id, err)
+			return fmt.Errorf("keep personal: node labels: %w", err)
 		}
 	}
 	return nil

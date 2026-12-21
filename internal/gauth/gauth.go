@@ -24,6 +24,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/aries1980/lodo/internal/config"
+	"github.com/aries1980/lodo/internal/redact"
 )
 
 // Scope is exactly what one Calendar needs in v0.1: read and write events
@@ -194,7 +195,7 @@ func Run(ctx context.Context, in Inputs) (Result, error) {
 	defer cancel()
 	tok, err := conf.Exchange(xctx, code, oauth2.SetAuthURLParam("code_verifier", verifier))
 	if err != nil {
-		return Result{}, fmt.Errorf("google auth: exchange the authorization code: %w", err)
+		return Result{}, fmt.Errorf("google auth: exchange the authorization code: %w", redact.OAuthError(err))
 	}
 	if tok.RefreshToken == "" {
 		return Result{}, fmt.Errorf(
@@ -270,10 +271,10 @@ func redirect(conn net.Conn, state string) (code string, done bool, err error) {
 
 	if e := q.Get("error"); e != "" {
 		answer(conn, http.StatusBadRequest, "Lodo did not receive authorization. Close this page and run `lodo auth google` again.")
-		if desc := q.Get("error_description"); desc != "" {
-			return "", true, fmt.Errorf("google auth: Google reported %s: %s", e, desc)
+		if code := redact.OAuthCode(e); code != "" {
+			return "", true, fmt.Errorf("google auth: Google reported %s", code)
 		}
-		return "", true, fmt.Errorf("google auth: Google reported %s", e)
+		return "", true, fmt.Errorf("google auth: Google reported an authorization error")
 	}
 	if q.Get("state") != state {
 		answer(conn, http.StatusBadRequest, "The redirect does not belong to this `lodo auth google` run. Close this page and start the command again.")
@@ -345,10 +346,10 @@ func pasted(line, state string) (code string, usable bool, err error) {
 	}
 	q := u.Query()
 	if e := q.Get("error"); e != "" {
-		if desc := q.Get("error_description"); desc != "" {
-			return "", true, fmt.Errorf("google auth: Google reported %s: %s", e, desc)
+		if code := redact.OAuthCode(e); code != "" {
+			return "", true, fmt.Errorf("google auth: Google reported %s", code)
 		}
-		return "", true, fmt.Errorf("google auth: Google reported %s", e)
+		return "", true, fmt.Errorf("google auth: Google reported an authorization error")
 	}
 	if s := q.Get("state"); s != "" && s != state {
 		return "", true, fmt.Errorf("google auth: the pasted address's state does not match this run — start `lodo auth google` again")
@@ -456,5 +457,17 @@ func TokenSourceWithScopes(ctx context.Context, endpoint oauth2.Endpoint, g conf
 		Endpoint:     endpoint,
 		Scopes:       scopes,
 	}
-	return conf.TokenSource(ctx, &oauth2.Token{RefreshToken: g.RefreshToken}), nil
+	return &redactingTokenSource{src: conf.TokenSource(ctx, &oauth2.Token{RefreshToken: g.RefreshToken})}, nil
+}
+
+type redactingTokenSource struct {
+	src oauth2.TokenSource
+}
+
+func (s *redactingTokenSource) Token() (*oauth2.Token, error) {
+	token, err := s.src.Token()
+	if err != nil {
+		return nil, redact.OAuthError(err)
+	}
+	return token, nil
 }

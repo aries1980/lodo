@@ -5,7 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"github.com/charmbracelet/x/term"
 
 	"github.com/aries1980/lodo/internal/config"
 	"github.com/aries1980/lodo/internal/keep/personal"
@@ -108,11 +111,25 @@ func promptOAuthToken(opts *options, source, email string) string {
 
 `, termtext.Line(email))
 	_, _ = fmt.Fprint(out, "Paste oauth_token: ")
-	line, err := bufio.NewReader(stdin()).ReadString('\n')
+	line, hidden, err := readSecretLine(stdin())
+	if hidden {
+		_, _ = fmt.Fprintln(out)
+	}
 	if err != nil && err != io.EOF {
 		return ""
 	}
 	return normalizeOAuthToken(line)
+}
+
+// readSecretLine disables terminal echo when reading a secret from a TTY;
+// piped or redirected input keeps working unchanged for scripts and CI.
+func readSecretLine(r io.Reader) (line string, hidden bool, err error) {
+	if f, ok := r.(*os.File); ok && isTTY(f) {
+		data, err := term.ReadPassword(f.Fd())
+		return string(data), true, err
+	}
+	line, err = bufio.NewReader(r).ReadString('\n')
+	return line, false, err
 }
 
 // normalizeOAuthToken accepts the bare oauth_token value, an

@@ -208,7 +208,7 @@ func TestAppErrorSurfaces(t *testing.T) {
 	}
 }
 
-func TestHTTPErrorSurfacesBody(t *testing.T) {
+func TestHTTPErrorRedactsBody(t *testing.T) {
 	client, _ := newStubApp(t, func(_ stubCall) (string, int) {
 		return "the graph is closed", http.StatusBadGateway
 	})
@@ -217,14 +217,14 @@ func TestHTTPErrorSurfacesBody(t *testing.T) {
 	if err == nil {
 		t.Fatal("Pages succeeded against a broken app")
 	}
-	if !strings.Contains(err.Error(), "502") || !strings.Contains(err.Error(), "the graph is closed") {
-		t.Fatalf("error = %q, want status and body", err.Error())
+	if !strings.Contains(err.Error(), "502") || strings.Contains(err.Error(), "the graph is closed") {
+		t.Fatalf("error = %q, want status without the response body", err.Error())
 	}
 	apiErr, ok := errors.AsType[*logseq.APIError](err)
 	if !ok || apiErr.StatusCode != http.StatusBadGateway {
 		t.Fatalf("error lost HTTP status: %v", err)
 	}
-	if want := "logseq api: logseq.Editor.get_all_pages: HTTP 502 Bad Gateway: the graph is closed"; err.Error() != want {
+	if want := "logseq api: logseq.Editor.get_all_pages: HTTP 502 Bad Gateway"; err.Error() != want {
 		t.Fatalf("diagnostic changed: %q, want %q", err, want)
 	}
 }

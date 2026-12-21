@@ -281,11 +281,12 @@ first source overall. A missing or revoked token fails closed with the
 lodo auth keep --source personal --email me@gmail.com
 ```
 
-The command prints the EmbeddedSetup instructions, accepts the browser
+The command prints the EmbeddedSetup instructions, prompts for the browser
 `oauth_token` cookie (the bare value or a whole cookie line), exchanges it
-for a master token, and stores the token with mode `0600`. On a machine
-without a browser, do the sign-in on another device and paste the value
-into the prompt:
+for a master token, and stores the token with mode `0600`. On a terminal the
+prompt hides typed input; piped stdin still works for scripts. On a machine
+without a browser, do the sign-in on another device and paste the value into
+the prompt:
 
 ```json
 {
@@ -298,13 +299,16 @@ into the prompt:
 ```
 
 The master token grants full access to the Google account. Lodo never
-sees the account password or 2FA code, never logs the token, and uses it
+sees the account password or 2FA code, never logs the token, cookie,
+response bodies or endpoint URLs in errors and diagnostics, and uses it
 only to mint short-lived Keep OAuth tokens. If it is ever exposed, revoke
 it at `myaccount.google.com/permissions` and run the auth command again.
 App passwords do not work with Keep's mobile protocol.
 
-`--master-token` stores a token minted elsewhere; `--oauth-token` skips
-the prompt.
+Prefer the interactive prompt and its hidden input. `--master-token` stores
+a token minted elsewhere; `--oauth-token` supplies the cookie
+non-interactively. Use those flags only for automation, because
+command-line flags can appear in shell history and process listings.
 
 ### 2. Configure the source
 

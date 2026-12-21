@@ -314,8 +314,8 @@ func newAuthCmd(opts *options) *cobra.Command {
 	}
 	keepCmd.Flags().StringVar(&keepSource, "source", "", i18n.T("Keep source name from keep.sources[] (e.g. personal)"))
 	keepCmd.Flags().StringVar(&keepEmail, "email", "", i18n.T("Google account for this source (also LODO_KEEP_EMAIL_<SOURCE>)"))
-	keepCmd.Flags().StringVar(&keepMaster, "master-token", "", i18n.T("store this master token directly instead of exchanging an oauth_token cookie"))
-	keepCmd.Flags().StringVar(&keepOAuth, "oauth-token", "", i18n.T("browser accounts.google.com oauth_token cookie (value or whole cookie line) to exchange; otherwise prompted"))
+	keepCmd.Flags().StringVar(&keepMaster, "master-token", "", i18n.T("automation: store this master token directly instead of using the hidden oauth_token prompt"))
+	keepCmd.Flags().StringVar(&keepOAuth, "oauth-token", "", i18n.T("automation: browser accounts.google.com oauth_token cookie (value or whole cookie line) to exchange; prefer the hidden prompt"))
 	auth.AddCommand(keepCmd)
 
 	return auth
@@ -425,9 +425,10 @@ The default flow exchanges a browser oauth_token cookie:
   2. DevTools -> Application -> Cookies -> https://accounts.google.com
   3. Copy the oauth_token cookie value and paste it when prompted.
 
-Supply --oauth-token to skip the prompt, or --master-token to store a
-token minted elsewhere. Repeat for every account, with a distinct source
-name and email:
+The prompt hides typed input on a terminal; piped input still works for
+scripts. Prefer the prompt: --oauth-token and --master-token can appear in
+shell history and process listings, so use them only for automation.
+Repeat for every account, with a distinct source name and email:
 
   lodo auth keep --source personal --email me@gmail.com
   lodo auth keep --source family   --email family@gmail.com
@@ -442,15 +443,16 @@ const authGoogleLong = `Store Google's refresh token for ` + "`lodo forecast` an
 
 Before running, create an OAuth client in the Google Cloud console (a
 "Desktop app" is the dependable type; its redirect URI is http://127.0.0.1/)
-and supply client_id and client_secret via flags, environment
-(LODO_GOOGLE_CLIENT_ID and LODO_GOOGLE_CLIENT_SECRET), or credentials.json
-beside the Logseq token:
+and put client_id and client_secret in credentials.json beside the Logseq
+token (or set LODO_GOOGLE_CLIENT_ID and LODO_GOOGLE_CLIENT_SECRET):
 
   {"google": {"client_id": "…", "client_secret": "…"}}
 
-Pass --google-refresh-token with the pair to store the grant without
-running the browser flow (or set LODO_GOOGLE_REFRESH_TOKEN to skip the file
-at runtime entirely).
+Prefer those over --google-client-secret on the command line, which can
+appear in shell history and process listings. Run the browser flow below
+to mint the refresh token; --google-refresh-token with the pair is only
+for automation (or set LODO_GOOGLE_REFRESH_TOKEN to skip the file at
+runtime entirely).
 
 The flow binds a loopback listener, raises the authorization URL
 (calendar.events scope, offline access and a re-consent, so the grant is a
